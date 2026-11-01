@@ -1,6 +1,7 @@
 package com.audiosubs.audiosubs_reader
 
 import android.os.Build
+import android.os.StatFs
 import android.util.Log
 import android.view.View
 import android.view.ViewTreeObserver
@@ -9,9 +10,11 @@ import android.view.WindowInsetsController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var displayChannel: MethodChannel? = null
+    private var storageChannel: MethodChannel? = null
     private var fullscreenRequested = false
     private var normalPresentation: Presentation? = null
     private var pendingTransition: PendingTransition? = null
@@ -45,9 +48,36 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        storageChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "audiosubs_reader/remote_storage",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method != "freeBytes") {
+                    result.notImplemented()
+                } else {
+                    try {
+                        val path = call.argument<String>("path")
+                            ?: throw IllegalArgumentException("Missing storage path")
+                        val owned = File(applicationInfo.dataDir).canonicalPath
+                        val target = File(path).canonicalPath
+                        require(target == owned || target.startsWith("$owned/"))
+                        result.success(StatFs(target).availableBytes)
+                    } catch (_: Exception) {
+                        result.error(
+                            "storage_failed",
+                            "Cannot query available application storage.",
+                            null,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        storageChannel?.setMethodCallHandler(null)
+        storageChannel = null
         displayChannel?.setMethodCallHandler(null)
         displayChannel = null
         pendingTransition?.let { transition ->

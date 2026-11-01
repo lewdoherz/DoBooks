@@ -4,7 +4,8 @@
 Invoke with managed Python after PyInstaller and LGPL provenance validation.
 Python dependencies: standard library only. Exact source archives and generated
 build inputs are taken from the LGPL builder provenance. No model weights are
-fetched. Download caches and temporary notice trees are under .dart_tool/dependency-notices.
+fetched. Download caches remain under .dart_tool/dependency-notices; temporary
+notice trees use the per-user OS temp directory, outside source indexing.
 A failed run never replaces the existing notice directory. This is not a compliance opinion
 and does not grant or change the AudioSubs Reader application license.
 """
@@ -629,7 +630,7 @@ def main():
     require(args.provenance.is_file(), 'LGPL runtime provenance manifest is required before collecting notices')
     require((args.runtime / 'prepare.exe').is_file(), 'Packaged worker executable is required')
     args.cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='notices-', dir=args.cache) as temporary:
+    with tempfile.TemporaryDirectory(prefix='audiosubs-notices-') as temporary:
         c = Collector(args, Path(temporary))
         collect_python_packages(c)
         collect_cpython(c)

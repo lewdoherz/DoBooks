@@ -80,6 +80,57 @@ bool FlutterWindow::OnCreate() {
         result->Success();
       });
 
+  storage_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "audiosubs_reader/remote_storage",
+          &flutter::StandardMethodCodec::GetInstance());
+  storage_channel_->SetMethodCallHandler(
+      [](const auto& call, auto result) {
+        if (call.method_name() != "freeBytes") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* arguments =
+            call.arguments()
+                ? std::get_if<flutter::EncodableMap>(call.arguments())
+                : nullptr;
+        const auto field = arguments
+                               ? arguments->find(flutter::EncodableValue("path"))
+                               : flutter::EncodableMap::const_iterator{};
+        const auto* path =
+            arguments && field != arguments->end()
+                ? std::get_if<std::string>(&field->second)
+                : nullptr;
+        if (!path || path->empty() || path->size() > MAX_PATH * 1024) {
+          result->Error("invalid_argument", "A valid storage path is required.");
+          return;
+        }
+        const int length = MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, path->data(),
+            static_cast<int>(path->size()), nullptr, 0);
+        if (!length) {
+          result->Error("invalid_argument", "Storage path is not valid UTF-8.");
+          return;
+        }
+        std::wstring wide_path(length, L'\0');
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path->data(),
+                                 static_cast<int>(path->size()),
+                                 wide_path.data(), length)) {
+          result->Error("invalid_argument", "Storage path conversion failed.");
+          return;
+        }
+        ULARGE_INTEGER available{};
+        if (!GetDiskFreeSpaceExW(wide_path.c_str(), &available, nullptr,
+                                 nullptr)) {
+          result->Error("storage_failed",
+                        WindowsError("Checking storage", GetLastError()));
+          return;
+        }
+        result->Success(flutter::EncodableValue(
+            static_cast<int64_t>(available.QuadPart)));
+      });
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -93,6 +144,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (storage_channel_) {
+    storage_channel_->SetMethodCallHandler(nullptr);
+    storage_channel_.reset();
+  }
   if (display_channel_) {
     display_channel_->SetMethodCallHandler(nullptr);
     display_channel_.reset();

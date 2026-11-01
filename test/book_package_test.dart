@@ -98,7 +98,7 @@ void main() {
       );
       addTearDown(() => temporary.delete(recursive: true));
       final root = await Directory('${temporary.path}/books').create();
-      final library = BookLibrary(root);
+      final library = BookLibrary(root, freeSpaceProvider: () async => 1 << 40);
       final source = await package(temporary, manifest());
       final first = await library.importPackage(source.path);
       await library.saveProgress(
@@ -122,7 +122,7 @@ void main() {
       );
       addTearDown(() => temporary.delete(recursive: true));
       final root = await Directory('${temporary.path}/books').create();
-      final library = BookLibrary(root);
+      final library = BookLibrary(root, freeSpaceProvider: () async => 1 << 40);
       final missing = await package(temporary, manifest(), withAudio: false);
       await expectLater(
         library.importPackage(missing.path),

@@ -9,9 +9,15 @@ import 'book.dart';
 import 'library.dart';
 import 'preparation.dart';
 import 'reader.dart';
+import 'remote_screen.dart';
 import 'windows_terms.dart';
 
-Future<void> main(List<String> arguments) async {
+Future<void> main(List<String> arguments) => launchReader(arguments);
+
+Future<void> launchReader(
+  List<String> arguments, {
+  Widget Function(Directory)? serverScreenBuilder,
+}) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final library = await BookLibrary.open();
@@ -25,6 +31,7 @@ Future<void> main(List<String> arguments) async {
         library: library,
         appearance: appearance,
         initialPackage: arguments.isEmpty ? null : arguments.first,
+        serverScreenBuilder: serverScreenBuilder,
       ),
     );
   } catch (error) {
@@ -44,11 +51,13 @@ class ReaderApp extends StatelessWidget {
   final BookLibrary library;
   final AppearanceController appearance;
   final String? initialPackage;
+  final Widget Function(Directory)? serverScreenBuilder;
   const ReaderApp({
     super.key,
     required this.library,
     required this.appearance,
     this.initialPackage,
+    this.serverScreenBuilder,
   });
 
   @override
@@ -64,6 +73,7 @@ class ReaderApp extends StatelessWidget {
         library: library,
         appearance: appearance,
         initialPackage: initialPackage,
+        serverScreenBuilder: serverScreenBuilder,
       ),
     ),
   );
@@ -73,11 +83,13 @@ class LibraryScreen extends StatefulWidget {
   final BookLibrary library;
   final AppearanceController appearance;
   final String? initialPackage;
+  final Widget Function(Directory)? serverScreenBuilder;
   const LibraryScreen({
     super.key,
     required this.library,
     required this.appearance,
     this.initialPackage,
+    this.serverScreenBuilder,
   });
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -173,6 +185,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _remoteLibraries() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RemoteLibrariesScreen(
+          library: widget.library,
+          appearance: widget.appearance,
+          onRead: _read,
+        ),
+      ),
+    );
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _hostLibrary() async {
+    final builder = widget.serverScreenBuilder;
+    if (builder == null) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => builder(widget.library.root.parent)),
+    );
+  }
+
   Future<void> _prepare() async {
     final output = await Navigator.push<String>(
       context,
@@ -198,7 +233,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           onPressed: () => showLicensePage(
             context: context,
             applicationName: 'AudioSubs Reader',
-            applicationVersion: '0.5.0',
+            applicationVersion: '0.6.0',
           ),
           icon: const Icon(Icons.info_outline),
         ),
@@ -231,6 +266,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   icon: const Icon(Icons.file_open_outlined),
                   label: const Text('Open reading book'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _remoteLibraries,
+                  icon: const Icon(Icons.dns_outlined),
+                  label: const Text('Remote libraries'),
+                ),
+                if (widget.serverScreenBuilder != null)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _hostLibrary,
+                    icon: const Icon(Icons.wifi_tethering),
+                    label: const Text('Host library on this PC'),
+                  ),
                 if (Platform.isWindows)
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _prepare,

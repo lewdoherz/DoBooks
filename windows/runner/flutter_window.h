@@ -47,6 +47,8 @@ class FlutterWindow : public Win32Window {
   // Must be unregistered before its engine/messenger is destroyed.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       display_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      storage_channel_;
   WindowState windowed_state_;
   bool fullscreen_ = false;
   bool fullscreen_transition_ = false;

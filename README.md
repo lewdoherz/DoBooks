@@ -6,6 +6,8 @@ The ebook is the displayed source of truth. Local speech recognition supplies wo
 
 Downloads: [GitHub Releases](https://github.com/lewdoherz/AudioSubsReader/releases). Windows packages are portable ZIPs; Android packages are player-only APKs. Speech models and prepared books are not included.
 
+Remote libraries in **0.6.0+6**: [operating, hosting, build and verification guide](REMOTE_LIBRARY.md). Windows can explicitly host a read-only personal LAN library; Windows/Android/TV can pair, stream and download offline copies. Android remains player-only. This is local feature work, not a new publication.
+
 ## Workflow
 
 1. **Windows:** choose **Prepare on this PC**, a DRM-free EPUB, and its audiobook files. Files are naturally sorted when added; use **Move earlier** to correct their order.
@@ -52,7 +54,7 @@ Prerequisites: Flutter/Dart compatible with `pubspec.yaml`; Visual Studio C++ de
 ```powershell
 flutter pub get
 powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
-flutter run -d windows
+flutter run -d windows --target lib/main_windows.dart
 ```
 
 The setup script creates this project's own `worker/.venv`. To choose a Python installation:
@@ -132,7 +134,7 @@ For existing word-level timing, optional `transcript` names a UTF-8 JSON file co
 
 Imports stream audio to app-owned storage off the UI isolate, validate referenced assets and cue ranges, and reject unsafe paths, symbolic links, duplicate paths and incomplete packages. A provider-only Android URI is streamed into a temporary local package first. Reimporting the same book ID preserves the existing local copy and progress. Keep enough storage for the package, expanded audio, and temporary import copy.
 
-Reading positions are stored beside each imported book, independently on each device; they are not synchronized between devices. Uninstalling/clearing Android app data removes its imported library and progress. Keep the original `.abook` elsewhere.
+Reading positions are stored globally by stable book ID in app-owned storage, independently on each device; they are not synchronized between devices. Existing per-book `progress.json` is migrated and removed on access, so older downgraded apps cannot see migrated resume positions. Removing a remote server or downloaded copy retains progress; uninstalling/clearing Android app data removes the private library and progress. Keep the original `.abook` elsewhere. See [remote-library storage and downgrade limits](REMOTE_LIBRARY.md).
 
 ## Boundaries
 

@@ -1,0 +1,199 @@
+import 'book.dart';
+
+/// Safe, user-facing failures. Never includes upstream URLs or credentials.
+class RemoteLibraryException implements Exception {
+  final String code, message;
+  const RemoteLibraryException(this.code, this.message);
+  @override
+  String toString() => message;
+}
+
+String remoteText(dynamic value, String label, {int limit = 1000}) {
+  if (value is! String ||
+      value.isEmpty ||
+      value.length > limit ||
+      RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
+    throw RemoteLibraryException('protocol', 'Invalid $label.');
+  }
+  return value;
+}
+
+String remoteBookId(dynamic value) {
+  final id = remoteText(value, 'book ID', limit: 100);
+  if (!RegExp(r'^[a-zA-Z0-9_-]{1,100}$').hasMatch(id)) {
+    throw const RemoteLibraryException('protocol', 'Invalid book ID.');
+  }
+  try {
+    return safeBookPath(id);
+  } on FormatException {
+    throw const RemoteLibraryException('protocol', 'Invalid book ID.');
+  }
+}
+
+Uri remoteOrigin(String value, {required bool allowHttp}) {
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      !uri.hasAuthority ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      (uri.path.isNotEmpty && uri.path != '/') ||
+      !{'https', 'http'}.contains(uri.scheme) ||
+      uri.port < 1 ||
+      uri.port > 65535 ||
+      value.contains('\\') ||
+      RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(value)) {
+    throw const RemoteLibraryException(
+      'address',
+      'Enter a bare HTTP or HTTPS server address without a path or credentials.',
+    );
+  }
+  if (uri.scheme == 'http' && !allowHttp) {
+    throw const RemoteLibraryException(
+      'consent',
+      'HTTP requires explicit trusted-LAN consent.',
+    );
+  }
+  return uri.replace(path: '');
+}
+
+class RemoteServerConfig {
+  final String id, name, baseUrl, token, serverId;
+  final bool allowHttp;
+  const RemoteServerConfig({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    required this.token,
+    required this.serverId,
+    required this.allowHttp,
+  });
+
+  factory RemoteServerConfig.fromJson(Map<String, dynamic> json) {
+    final allowHttp = json['allowHttp'];
+    if (allowHttp is! bool) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'Invalid server configuration.',
+      );
+    }
+    final config = RemoteServerConfig(
+      id: remoteBookId(json['id']),
+      name: remoteText(json['name'], 'server name', limit: 200),
+      baseUrl: remoteText(json['baseUrl'], 'server address', limit: 2048),
+      token: remoteText(json['token'], 'server credentials', limit: 1024),
+      serverId: remoteText(json['serverId'], 'server identity', limit: 200),
+      allowHttp: allowHttp,
+    );
+    remoteOrigin(config.baseUrl, allowHttp: allowHttp);
+    if (RegExp(r'\s').hasMatch(config.token)) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'Invalid server credentials.',
+      );
+    }
+    return config;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'baseUrl': baseUrl,
+    'token': token,
+    'serverId': serverId,
+    'allowHttp': allowHttp,
+  };
+}
+
+class RemoteBookEntry {
+  final String id, title, author, revision, sha256;
+  final int packageBytes, expandedBytes;
+  final String? coverPath;
+  const RemoteBookEntry({
+    required this.id,
+    required this.title,
+    required this.author,
+    required this.revision,
+    required this.sha256,
+    required this.packageBytes,
+    required this.expandedBytes,
+    this.coverPath,
+  });
+
+  factory RemoteBookEntry.fromJson(Map<String, dynamic> json) {
+    final revision = json['revision'];
+    final hash = json['sha256'];
+    final packageBytes = json['packageBytes'];
+    final expandedBytes = json['expandedBytes'];
+    if (revision is! String ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(revision) ||
+        hash != revision ||
+        packageBytes is! int ||
+        packageBytes <= 0 ||
+        packageBytes > 64 * 1024 * 1024 * 1024 ||
+        expandedBytes is! int ||
+        expandedBytes <= 0 ||
+        expandedBytes > 64 * 1024 * 1024 * 1024) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'Invalid book revision or size.',
+      );
+    }
+    final title = remoteText(json['title'], 'book title', limit: 4096);
+    if (title.trim().isEmpty) {
+      throw const RemoteLibraryException('protocol', 'Invalid book title.');
+    }
+    final author = json['author'];
+    if (author is! String ||
+        author.length > 4096 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(author)) {
+      throw const RemoteLibraryException('protocol', 'Invalid book author.');
+    }
+    String? cover;
+    if (json['coverPath'] != null) {
+      try {
+        cover = safeBookPath(
+          remoteText(json['coverPath'], 'cover path', limit: 4096),
+        );
+      } on FormatException {
+        throw const RemoteLibraryException('protocol', 'Invalid cover path.');
+      }
+    }
+    return RemoteBookEntry(
+      id: remoteBookId(json['id']),
+      title: title,
+      author: author,
+      revision: revision,
+      sha256: revision,
+      packageBytes: packageBytes,
+      expandedBytes: expandedBytes,
+      coverPath: cover,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'author': author,
+    'revision': revision,
+    'sha256': sha256,
+    'packageBytes': packageBytes,
+    'expandedBytes': expandedBytes,
+    if (coverPath != null) 'coverPath': coverPath,
+  };
+}
+
+class RemoteDownloadStatus {
+  final String bookId;
+  final int receivedBytes, totalBytes;
+  final String phase;
+  final bool cancelling;
+  const RemoteDownloadStatus({
+    required this.bookId,
+    required this.receivedBytes,
+    required this.totalBytes,
+    required this.phase,
+    this.cancelling = false,
+  });
+}

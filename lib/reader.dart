@@ -133,6 +133,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   int _scrollRequest = 0;
   BookCue? _cue;
   String? _error;
+  bool _remoteTransportFailed = false;
   ReadingProgress? _lastSaved;
   late ReaderPreferences _preferences;
   late BookTimeline _timeline;
@@ -411,11 +412,21 @@ class _ReaderScreenState extends State<ReaderScreen>
     _cue = _hasAudio ? _book.cueAt(_track, _positionMs) : null;
     _subscriptions.addAll([
       _player.onPositionChanged.listen((position) {
-        if (!_acceptEvents || _trackComplete || !mounted) return;
+        if (!_acceptEvents ||
+            _remoteTransportFailed ||
+            _trackComplete ||
+            !mounted) {
+          return;
+        }
         _setPosition(position.inMilliseconds);
       }, onError: (Object error) => _reportError('Audio position', error)),
       _player.onDurationChanged.listen((duration) {
-        if (!_acceptEvents || !mounted || duration.inMilliseconds <= 0) return;
+        if (!_acceptEvents ||
+            _remoteTransportFailed ||
+            !mounted ||
+            duration.inMilliseconds <= 0) {
+          return;
+        }
         if (_durations[_track] == duration.inMilliseconds) return;
         setState(() {
           _durations[_track] = duration.inMilliseconds;
@@ -423,15 +434,19 @@ class _ReaderScreenState extends State<ReaderScreen>
         });
       }, onError: (Object error) => _reportError('Audio duration', error)),
       _player.onPlayerStateChanged.listen((state) {
-        if (!_acceptEvents || !mounted) return;
+        if (!_acceptEvents || _remoteTransportFailed || !mounted) return;
         setState(() => _playing = state == PlayerState.playing);
       }, onError: (Object error) => _reportError('Audio playback', error)),
       _player.onPlayerComplete.listen((_) {
-        if (!_acceptEvents || !mounted) return;
+        if (!_acceptEvents || _remoteTransportFailed || !mounted) return;
         final completedTrack = _track;
         unawaited(
           _runAudio(() async {
-            if (!mounted || _track != completedTrack) return;
+            if (!mounted ||
+                _remoteTransportFailed ||
+                _track != completedTrack) {
+              return;
+            }
             if (_track + 1 < _book.tracks.length) {
               await _loadTrack(_track + 1, play: true);
             } else {
@@ -448,6 +463,10 @@ class _ReaderScreenState extends State<ReaderScreen>
         );
       }, onError: (Object error) => _reportError('Audio completion', error)),
     ]);
+    final mediaErrors = _book.mediaErrors;
+    if (mediaErrors != null) {
+      _subscriptions.add(mediaErrors.listen(_remoteMediaFailed));
+    }
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_playing) unawaited(_saveProgress());
     });
@@ -514,6 +533,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     bool play = false,
   }) async {
     if (!_hasAudio || !mounted) return;
+    _remoteTransportFailed = false;
     _acceptEvents = false;
     _trackComplete = false;
     setState(() {
@@ -527,9 +547,14 @@ class _ReaderScreenState extends State<ReaderScreen>
       _cue = _book.cueAt(_track, _positionMs);
     });
     await _player.stop();
+    final path = _book.tracks[index].path;
+    final remote = _book.mediaUris[path];
     await _player.setSource(
-      DeviceFileSource(_book.resolve(_book.tracks[index].path)),
+      remote == null
+          ? DeviceFileSource(_book.resolve(path))
+          : UrlSource(remote.toString()),
     );
+    if (_remoteTransportFailed) throw StateError('Remote stream interrupted.');
     await _player.setPlaybackRate(_speed);
     final duration = await _player.getDuration();
     if (_disposed) return;
@@ -544,11 +569,13 @@ class _ReaderScreenState extends State<ReaderScreen>
         : math.max(0, positionMs);
     await _player.seek(Duration(milliseconds: target));
     if (_disposed) return;
+    if (_remoteTransportFailed) throw StateError('Remote stream interrupted.');
     _loadedTrack = index;
     _acceptEvents = true;
     _setPosition(target);
     if (play) await _player.resume();
     if (!mounted) return;
+    if (_remoteTransportFailed) throw StateError('Remote stream interrupted.');
     setState(() {
       _ready = true;
       _loading = false;
@@ -559,7 +586,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _setPosition(int positionMs) {
-    if (!mounted) return;
+    if (!mounted || _remoteTransportFailed) return;
     final position = _durationMs > 0
         ? positionMs.clamp(0, _durationMs)
         : math.max(0, positionMs);
@@ -597,11 +624,43 @@ class _ReaderScreenState extends State<ReaderScreen>
     return next;
   }
 
+  void _remoteMediaFailed(String message) {
+    if (_disposed || !mounted || _closing || _remoteTransportFailed) return;
+    _remoteTransportFailed = true;
+    _acceptEvents = false;
+    _ready = false;
+    setState(() {
+      _playing = false;
+      _loading = false;
+      _cue = null;
+      _error = message;
+    });
+    unawaited(
+      _runAudio(() async {
+        _acceptEvents = false;
+        _ready = false;
+        try {
+          await _player.pause();
+        } finally {
+          await _saveProgress();
+        }
+      }),
+    );
+  }
+
   void _reportError(String action, Object error) {
+    final remoteAudio = _book.isRemote && action.startsWith('Audio');
+    final message = remoteAudio
+        ? '$action: The remote audio stream is unavailable. Check the server and network, then retry Play. Your last position is retained.'
+        : '$action: $error';
+    if (remoteAudio && !_remoteTransportFailed) {
+      _remoteMediaFailed(message);
+      return;
+    }
     if (mounted && !_disposed) {
-      setState(() => _error = '$action: $error');
+      setState(() => _error = message);
     } else {
-      debugPrint('$action: $error');
+      debugPrint(message);
     }
   }
 
@@ -1387,6 +1446,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       );
     } else if (block.kind == 'image') {
       final image = block.image;
+      final remoteImage = _book.mediaUris[image];
       text = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1395,14 +1455,20 @@ class _ReaderScreenState extends State<ReaderScreen>
               image: true,
               label: block.text.isEmpty ? 'Book illustration' : block.text,
               child: ExcludeSemantics(
-                child: Image.file(
-                  File(_book.resolve(image)),
+                child: Image(
+                  image: remoteImage == null
+                      ? FileImage(File(_book.resolve(image)))
+                      : NetworkImage(remoteImage.toString()),
                   fit: BoxFit.contain,
                   height: 360,
                   errorBuilder: (context, error, stackTrace) => Container(
                     padding: const EdgeInsets.all(16),
                     color: theme.colorScheme.errorContainer,
-                    child: Text('Cannot display illustration: $error'),
+                    child: Text(
+                      _book.isRemote
+                          ? 'Cannot display illustration. Check the server connection.'
+                          : 'Cannot display illustration: $error',
+                    ),
                   ),
                 ),
               ),

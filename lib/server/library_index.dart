@@ -1,0 +1,467 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+
+import '../book.dart';
+import '../package_bounds.dart';
+
+const _gib = 1024 * 1024 * 1024;
+const _compressionMethods = {
+  0: CompressionType.none,
+  8: CompressionType.deflate,
+  12: CompressionType.bzip2,
+};
+const _entryTypes = {0, 0x4000, 0x8000};
+final _summaryControls = RegExp(r'[\x00-\x1f\x7f]');
+
+class ServerIndexLimits {
+  final int packageBytes,
+      expandedBytes,
+      cacheBytes,
+      entries,
+      packages,
+      metadataBytes;
+  const ServerIndexLimits({
+    this.packageBytes = 64 * _gib,
+    this.expandedBytes = 64 * _gib,
+    this.cacheBytes = 128 * _gib,
+    this.entries = 100000,
+    this.packages = 10000,
+    this.metadataBytes = 64 * 1024 * 1024,
+  });
+}
+
+class IndexedBook {
+  final String id, title, author, revision;
+  final String? coverPath;
+  final int packageBytes, expandedBytes, manifestBytes;
+  final File source, package, manifest;
+  final Directory cache;
+  final FileStat sourceStat;
+  final Map<String, int> assets;
+  IndexedBook(
+    this.id,
+    this.title,
+    this.author,
+    this.coverPath,
+    this.revision,
+    this.packageBytes,
+    this.expandedBytes,
+    this.manifestBytes,
+    this.source,
+    this.package,
+    this.manifest,
+    this.cache,
+    this.sourceStat,
+    this.assets,
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'title': title,
+    'author': author,
+    'revision': revision,
+    'sha256': revision,
+    'packageBytes': packageBytes,
+    'expandedBytes': expandedBytes,
+    if (coverPath != null) 'coverPath': coverPath,
+  };
+  File asset(String path) =>
+      File(p.joinAll([cache.path, 'content', ...path.split('/')]));
+}
+
+class _SourceRecord {
+  final FileStat stat;
+  final IndexedBook? book;
+  final String? warning;
+  _SourceRecord(this.stat, this.book, this.warning);
+}
+
+/// A read-only, top-level .abook catalog. Immutable file-backed snapshots prevent
+/// an in-place source writer from changing bytes under an advertised revision.
+class LibraryIndex {
+  final Directory sourceDirectory, cacheDirectory;
+  final ServerIndexLimits limits;
+  final Map<String, _SourceRecord> _sources = {};
+  final Map<String, IndexedBook> _books = {};
+  final Set<String> _knownIds = {};
+  final List<String> _warnings = [];
+  Future<void>? _refreshing;
+  int _cacheBytes = 0;
+  int _metadataBytes = 0;
+  bool _closed = false;
+  LibraryIndex(
+    this.sourceDirectory,
+    this.cacheDirectory, {
+    this.limits = const ServerIndexLimits(),
+  });
+
+  List<IndexedBook> get books => List.unmodifiable(_books.values);
+  List<String> get warnings => List.unmodifiable(_warnings);
+  IndexedBook? book(String id) => _books[id];
+  bool knownId(String id) => _knownIds.contains(id);
+
+  Future<bool> isCurrent(IndexedBook entry) async {
+    if (await FileSystemEntity.type(entry.source.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    final canonical = await entry.source.resolveSymbolicLinks();
+    return p.equals(p.dirname(canonical), sourceDirectory.path) &&
+        _sameStat(entry.sourceStat, await entry.source.stat());
+  }
+
+  Future<void> refresh() {
+    if (_closed) throw StateError('Library index is closed.');
+    return _refreshing ??= _scan().whenComplete(() => _refreshing = null);
+  }
+
+  Future<void> _scan() async {
+    await cacheDirectory.create(recursive: true);
+    final files = <File>[];
+    var overflow = false;
+    await for (final entity in sourceDirectory.list(followLinks: false)) {
+      if (entity is File &&
+          p.extension(entity.path).toLowerCase() == '.abook') {
+        if (files.length >= limits.packages) {
+          overflow = true;
+          break;
+        }
+        files.add(entity);
+      }
+    }
+    files.sort((a, b) => a.path.compareTo(b.path));
+    _warnings.clear();
+    if (overflow) {
+      _books.clear();
+      _warnings.add(
+        'Library exceeds the configured package count limit; no books are published.',
+      );
+      return; // Never choose an OS-enumeration-dependent subset or miss conflicts.
+    }
+    final live = files.map((file) => file.path).toSet();
+    for (final path in _sources.keys.toList()) {
+      if (!live.contains(path)) {
+        await _discard(_sources.remove(path)!.book);
+      }
+    }
+    for (var i = 0; i < files.length; i++) {
+      final file = files[i];
+      final stat = await file.stat();
+      final old = _sources[file.path];
+      if (old != null && _sameStat(old.stat, stat)) continue;
+      await _discard(old?.book);
+      try {
+        if (await FileSystemEntity.type(file.path, followLinks: false) !=
+                FileSystemEntityType.file ||
+            !p.equals(
+              p.dirname(await file.resolveSymbolicLinks()),
+              sourceDirectory.path,
+            )) {
+          throw const FormatException('Source is not a regular library file.');
+        }
+        final entry = await _load(file, stat);
+        _sources[file.path] = _SourceRecord(stat, entry, null);
+        _knownIds.add(entry.id);
+        if (_knownIds.length > limits.packages * 2) {
+          _knownIds.remove(_knownIds.first);
+        }
+      } catch (_) {
+        // No archive paths, local source paths or parser details cross the wire.
+        _sources[file.path] = _SourceRecord(
+          stat,
+          null,
+          'Package ${i + 1} is invalid, changed while indexing, or exceeds server limits.',
+        );
+      }
+    }
+    _books.clear();
+    final conflicts = <String>{};
+    for (final source in _sources.values) {
+      if (source.warning != null) _warnings.add(source.warning!);
+      final entry = source.book;
+      if (entry == null || conflicts.contains(entry.id)) continue;
+      final previous = _books[entry.id];
+      if (previous != null && previous.revision != entry.revision) {
+        _books.remove(entry.id);
+        conflicts.add(entry.id);
+        _warnings.add(
+          'Conflicting packages use book ID ${entry.id}; none is published.',
+        );
+      } else {
+        _books[entry.id] = entry;
+      }
+    }
+  }
+
+  Future<IndexedBook> _load(File source, FileStat stat) async {
+    if (stat.size <= 0 ||
+        stat.size > limits.packageBytes ||
+        _cacheBytes + stat.size > limits.cacheBytes) {
+      throw const FormatException('Package exceeds cache limits.');
+    }
+    final cache = await cacheDirectory.createTemp('book-');
+    final snapshot = File(p.join(cache.path, 'package.abook'));
+    InputFileStream? input;
+    var retained = false;
+    var expanded = 0;
+    var manifestBytes = 0;
+    try {
+      // Copy/hash with bounded streams, never readAsBytes on package or media.
+      final sink = snapshot.openWrite();
+      try {
+        await sink.addStream(source.openRead(0, stat.size));
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (await snapshot.length() != stat.size ||
+          !_sameStat(stat, await source.stat())) {
+        throw const FormatException('Source changed during indexing.');
+      }
+      final revision = (await sha256.bind(snapshot.openRead()).first)
+          .toString();
+      await boundPackageDirectory(snapshot);
+      input = InputFileStream(snapshot.path);
+      final directory = ZipDirectory()..read(input);
+      if (directory.fileHeaders.isEmpty ||
+          directory.fileHeaders.length > limits.entries ||
+          directory.fileHeaders.length !=
+              directory.totalCentralDirectoryEntries ||
+          directory.numberOfThisDisk != 0 ||
+          directory.diskWithTheStartOfTheCentralDirectory != 0) {
+        throw const FormatException('Invalid package directory.');
+      }
+      final names = <String, bool>{};
+      for (final header in directory.fileHeaders) {
+        final zip = header.file!;
+        final isDirectory = zip.filename.endsWith('/');
+        final name = isDirectory
+            ? zip.filename.substring(0, zip.filename.length - 1)
+            : zip.filename;
+        safeBookPath(name);
+        if (name.length > 1024) {
+          throw const FormatException('Package path is too long.');
+        }
+        if (name == 'book.json') {
+          manifestBytes = zip.uncompressedSize;
+          if (_metadataBytes + manifestBytes > limits.metadataBytes) {
+            throw const FormatException('Catalog metadata exceeds limits.');
+          }
+        }
+        // ZIP Zstandard can advertise an attacker-controlled decoder window.
+        // Personal .abook packages use stored/deflate; bzip2 has a bounded block.
+        if (!_compressionMethods.containsKey(header.compressionMethod) ||
+            zip.compressionMethod !=
+                _compressionMethods[header.compressionMethod]) {
+          throw const FormatException('Unsupported package compression.');
+        }
+        if (header.filename != zip.filename ||
+            header.uncompressedSize != zip.uncompressedSize ||
+            header.compressedSize != zip.compressedSize ||
+            header.crc32 != zip.crc32 ||
+            header.diskNumberStart != 0 ||
+            (header.generalPurposeBitFlag & 1) != 0) {
+          throw const FormatException('Inconsistent package headers.');
+        }
+        if (isDirectory && zip.uncompressedSize != 0) {
+          throw const FormatException('Directory contains file data.');
+        }
+        if (name.split('/').any((part) => part == '.' || part == '..') ||
+            !_entryTypes.contains(
+              (header.externalFileAttributes >> 16) & 0xf000,
+            ) ||
+            (zip.flags & 1) != 0 ||
+            names.containsKey(name.toLowerCase()) ||
+            name.toLowerCase() == 'progress.json' ||
+            name.toLowerCase() == 'progress.json.tmp') {
+          throw const FormatException('Unsafe package entry.');
+        }
+        names[name.toLowerCase()] = isDirectory;
+        expanded += zip.uncompressedSize;
+        if (zip.uncompressedSize < 0 ||
+            expanded > limits.expandedBytes ||
+            _cacheBytes + stat.size + expanded > limits.cacheBytes ||
+            (name == 'book.json' && zip.uncompressedSize > 64 * 1024 * 1024)) {
+          throw const FormatException('Expanded package exceeds limits.');
+        }
+      }
+      if (manifestBytes <= 0 || names['book.json'] != false) {
+        throw const FormatException(
+          'Package requires a regular book.json manifest.',
+        );
+      }
+      for (final name in names.keys) {
+        final parts = name.split('/');
+        for (var i = 1; i < parts.length; i++) {
+          if (names[parts.take(i).join('/')] == false) {
+            throw const FormatException('File is also an archive directory.');
+          }
+        }
+      }
+      final content = await Directory(p.join(cache.path, 'content')).create();
+      for (final header in directory.fileHeaders) {
+        final zip = header.file!;
+        if (zip.filename.endsWith('/')) continue;
+        final target = File(
+          p.joinAll([content.path, ...zip.filename.split('/')]),
+        );
+        await target.parent.create(recursive: true);
+        final output = _CheckedOutput(target.path, zip.uncompressedSize);
+        try {
+          zip.decompress(output);
+          if (output.length != zip.uncompressedSize ||
+              output.crc != zip.crc32) {
+            throw const FormatException('Invalid package checksum or size.');
+          }
+        } finally {
+          output.closeSync();
+        }
+      }
+      final book = await ReaderBook.load(content.path);
+      if (book.title.trim().isEmpty ||
+          book.title.length > 4096 ||
+          book.author.length > 4096 ||
+          _summaryControls.hasMatch(book.title) ||
+          _summaryControls.hasMatch(book.author)) {
+        throw const FormatException('Book summary exceeds limits.');
+      }
+      String? coverPath;
+      for (final block in book.blocks) {
+        if (block.image != null) {
+          coverPath = block.image;
+          break;
+        }
+      }
+      final assets = <String>{
+        ...book.tracks.map((track) => track.path),
+        ...book.blocks
+            .where((block) => block.image != null)
+            .map((block) => block.image!),
+      };
+      final assetBytes = <String, int>{};
+      for (final asset in assets) {
+        final assetStat = await File(book.resolve(asset)).stat();
+        if (asset == 'book.json' ||
+            asset.split('/').any((s) => s == '.' || s == '..') ||
+            assetStat.type != FileSystemEntityType.file) {
+          throw const FormatException('Missing or invalid referenced media.');
+        }
+        assetBytes[asset] = assetStat.size;
+      }
+      if (!_sameStat(stat, await source.stat()) ||
+          await FileSystemEntity.type(source.path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        throw const FormatException('Source changed during indexing.');
+      }
+      _cacheBytes += stat.size + expanded;
+      _metadataBytes += manifestBytes;
+      retained = true;
+      return IndexedBook(
+        book.id,
+        book.title,
+        book.author,
+        coverPath,
+        revision,
+        stat.size,
+        expanded,
+        manifestBytes,
+        source,
+        snapshot,
+        File(p.join(content.path, 'book.json')),
+        cache,
+        stat,
+        Map.unmodifiable(assetBytes),
+      );
+    } finally {
+      input?.closeSync();
+      if (!retained && await cache.exists()) {
+        await cache.delete(recursive: true);
+      }
+    }
+  }
+
+  Future<void> _discard(IndexedBook? entry) async {
+    if (entry == null) return;
+    _metadataBytes -= entry.manifestBytes;
+    try {
+      await entry.cache.delete(recursive: true);
+      _cacheBytes -= entry.packageBytes + entry.expandedBytes;
+    } on FileSystemException {
+      // An open Windows response may retain a snapshot until stop. Its bytes
+      // remain charged to the budget; never delete outside our owned cache.
+    }
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    await _refreshing;
+    if (await cacheDirectory.exists()) {
+      await cacheDirectory.delete(recursive: true);
+    }
+  }
+}
+
+bool _sameStat(FileStat a, FileStat b) =>
+    a.type == b.type &&
+    a.size == b.size &&
+    a.modified == b.modified &&
+    a.changed == b.changed;
+
+class _CheckedOutput extends OutputStream {
+  final OutputFileStream _output;
+  final int maximum;
+  int _crc = 0xffffffff;
+  int get crc => _crc ^ 0xffffffff;
+  _CheckedOutput(String path, this.maximum)
+    : _output = OutputFileStream(path),
+      super(byteOrder: ByteOrder.littleEndian);
+  @override
+  int get length => _output.length;
+  void _bound(int count) {
+    if (count < 0 || length + count > maximum) {
+      throw const FormatException('Decoded entry exceeds advertised size.');
+    }
+  }
+
+  @override
+  void writeByte(int value) {
+    _bound(1);
+    _crc = getCrc32Byte(_crc, value);
+    _output.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    final count = length ?? bytes.length;
+    _bound(count);
+    if (count == bytes.length) {
+      _crc = getCrc32(bytes, crc) ^ 0xffffffff;
+    } else {
+      for (var i = 0; i < count; i++) {
+        _crc = getCrc32Byte(_crc, bytes[i]);
+      }
+    }
+    _output.writeBytes(bytes, length: count);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    while (!stream.isEOS) {
+      final bytes = stream.readBytes(65536).toUint8List();
+      if (bytes.isEmpty) break;
+      writeBytes(bytes);
+    }
+  }
+
+  @override
+  Uint8List subset(int start, [int? end]) => _output.subset(start, end);
+  @override
+  void clear() => throw UnsupportedError('Cannot clear validated output.');
+  @override
+  void flush() => _output.flush();
+  @override
+  void closeSync() => _output.closeSync();
+}

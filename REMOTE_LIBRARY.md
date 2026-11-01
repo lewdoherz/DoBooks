@@ -1,0 +1,107 @@
+# Remote libraries — 0.6.0
+
+Personal, read-only LAN sharing for prepared `.abook` books. Windows can host; Windows, Android and AudioSubs Reader TV can pair, browse, stream or keep offline copies. Android/TV remain player-only. No cloud account, discovery scan, router configuration, firewall modification or automatic server startup is provided.
+
+## Windows GUI host
+
+Build with `scripts/build_windows.ps1`, which targets **`lib/main_windows.dart`**. For development use `flutter run -d windows --target lib/main_windows.dart`; the generic `main.dart` entry point does not add hosting.
+
+1. Open **Host library on this PC**. Select a source folder containing top-level `.abook` files; subfolders are not indexed. Source files are never changed.
+2. Choose a public name, explicit bind IP and port (default `127.0.0.1:8765`; port `0` chooses an available port). Loopback is reachable only on this PC. For another device, explicitly bind the PC's LAN address or `0.0.0.0`, but give the client the PC's real LAN address, not `0.0.0.0`.
+3. Either explicitly consent to trusted-LAN HTTP, or enable HTTPS and select a PEM certificate chain and private key. Press **Start server**.
+4. Generate a pairing code privately and enter it on the intended client. Revoke paired clients from the host controls when required.
+5. The host is app-scoped: leaving its settings to read/browse does not stop it. Use **Stop server** to stop sharing; closing the application ends the host. It is not an installed service or boot task.
+
+HTTP is **unencrypted**: network observers can read books and bearer credentials. Use it only on a trusted private LAN, never public Wi-Fi or an Internet-exposed port. HTTPS uses normal certificate/hostname validation; there is no accept-any-certificate switch. A self-signed certificate is not trusted merely because it was selected on the server. Clients use a direct per-app transport that ignores OS proxy settings; global proxy settings are unchanged.
+
+## Standalone pure-Dart host
+
+The separate `server/` package shares the server implementation without importing Flutter platform packages or their unrelated native build hooks. Use Dart **3.13.2** and its committed lockfile (archive **4.5.2**, crypto **3.0.8**, path **1.9.1**).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_library_server.ps1
+build/library_server/library_server.exe --help
+build/library_server/library_server.exe --library C:/Books --config C:/Private/AudioSubsHost --bind 192.168.1.10 --port 8765 --allow-lan-http --pair-file first-device.json
+```
+
+The address and folders above are examples; choose your own existing source and separate private configuration location. The build script accepts `-Dart C:/path/to/dart.exe` and `-SkipPubGet` (only with already-resolved pinned dependencies). It compiles `server/bin/library_server.dart` to `build/library_server/library_server.exe`; building does not start a listener. For source execution, from `server/` run `dart pub get --enforce-lockfile`, then `dart run bin/library_server.dart` with the same arguments.
+
+| Argument | Meaning |
+|---|---|
+| `--library DIRECTORY` | Required source folder; top-level `.abook` only |
+| `--config DIRECTORY` | Required private configuration location, separate from source |
+| `--bind IP` | Explicit interface IP; default `127.0.0.1` |
+| `--port PORT` | Default `8765`; `0` selects an available port |
+| `--name NAME` | Public name; default `AudioSubs library` |
+| `--allow-lan-http` | Explicit consent to plaintext trusted-LAN HTTP |
+| `--tls-cert FILE`, `--tls-key FILE` | PEM chain and private key; supply together for HTTPS instead of plaintext |
+| `--pair-file NAME.json` | Write a code into a **new** owner-only `CONFIG/private/NAME.json`, never stdout |
+| `--revoke-clients` | Revoke all paired clients before accepting requests |
+| `--help` | Show help without starting |
+
+While running, owner stdin accepts `pair NAME.json`, `revoke`, `refresh`, and `stop`. Use a new filename for each pairing file. Read/share its code privately; files are deleted on expiry or shutdown. Ctrl+C also stops the server. `refresh` rebuilds the bounded catalog; `stop` cleans the owned session cache. Restart retains server identity and paired clients, but rebuilds snapshots.
+
+Codes contain **six digits**, expire after **two minutes**, are **single-use**, and are invalidated after **five failed attempts**. At most **64 clients** may be paired; revoke old access when necessary. Server authentication persists as hashed credentials under owner-only Windows DACL protection. Client bearer credentials and host configuration are private app data. Never publish configuration, pairing files, tokens, TLS keys, signing material or private books. Credentials, codes and Authorization headers are not logged; the explicit owner display/private pairing file is not a diagnostic log.
+
+## Pair, browse, listen and download
+
+1. In **Remote libraries**, add a server using its bare origin, for example `http://192.168.1.10:8765` (no path, query, userinfo or fragment). Explicitly consent to HTTP if used. Enter the owner's fresh six-digit code and pair.
+2. Check/refresh the server and browse books and covers. Catalogs are cached for offline browsing; cached metadata alone does not make audio available offline. Refresh after source changes; a changed source can invalidate an older revision rather than serving mixed content.
+3. Open/stream a book without downloading the complete package. A complete existing local copy is preferred. Metadata opens the existing reader first; native playback receives bounded authenticated loopback asset URLs, not server credentials. Only the active book is exposed through the owned loopback bridge; it closes with the reader. Range/If-Range support enables seeking without whole-audio buffering.
+4. Use **Download** for offline reading. One transfer runs at a time, with progress and cancellation. Free app storage must cover **compressed package + expanded book + 64 MiB reserve**; actual free space is checked again at extraction. Length, ETag and SHA256 are verified while streaming, then safe ZIP extraction checks paths, bounds and CRC. A failed download cannot replace a good existing copy.
+5. Cancel if needed. No append-resume is attempted: canceled/restarted partials and owned abandoned staging are cleaned, and retry starts a fresh verified transfer. Never treat a partial as an offline book.
+6. Remove a downloaded copy to free its local storage, or remove the server configuration to forget access. Removing a server **retains downloaded books and reading progress**. Removing only the copy also retains progress. Uninstall/clear-data still deletes private app data.
+
+Book identity is the stable manifest book ID across local and remote copies; progress remains device-local, not server-synchronized. Progress now lives in a global per-book-ID progress directory, independent of the local book folder. On access, old local `progress.json` is migrated and removed: **downgrading to an older app cannot see that migrated resume position**. Back up app data before a deliberate downgrade.
+
+The existing reader's speed, whole-book jumps, following, fullscreen and first-Back-exits-fullscreen behavior remain. Failed/aborted media transfers surface errors, pause playback and clear stale highlighting; retry retains the reading position rather than silently pretending playback succeeded.
+
+## Bounds and storage
+
+The host builds session snapshots containing package copies plus expanded audio, not fresh extraction for every request. Shared snapshot storage is bounded at **128 GiB aggregate**, with **64 GiB per package** and **64 GiB expanded per book**, **100,000 entries/package**, **10,000 packages**, and **64 MiB total catalog manifests**. These are rejection ceilings, not recommended device sizes or guaranteed free capacity. Keep room for source books and the separate cache. Covers are bounded to **8 MiB encoded**, with a **32 MiB / 128-entry** client cache. No arbitrary filesystem route is offered.
+
+## Builds and local artifacts
+
+Main **0.6.0+6** uses Flutter **3.47.2 / Dart 3.13.2**. Preserve `pubspec.lock`: audioplayers **6.8.1** (Android **5.3.0**, Windows **4.4.1**), file_picker **12.3.0**, path_provider **2.1.6** (Android **2.3.1**), archive **4.5.2**, path **1.9.1**, crypto **3.0.8**, scrollable_positioned_list **0.3.8**. Windows needs Visual Studio C++ desktop tools; preparation packaging still uses its private Python3.12/LGPL runtime as described in README.
+
+`scripts/build_android.ps1` builds the main ARM64/x86_64 player APK. Its development signing key is not a production/store identity; an in-place update requires the same application ID/key and a higher versionCode. A mismatched signer cannot update existing data in place. Local artifact destination is `dist/0.6.0/`; this guide does not authorize publication or alter previous releases.
+
+TV **1.1.0+2** deliberately keeps Flutter **3.32.8 / Dart 3.8.1**, API23 minimum, API35 compile/target and ARMv7; do not build it with the main Flutter SDK. Its README records the full pinned Java/Gradle/native dependencies and private stable signing/update procedure. TV artifacts belong in `dist/1.1.0/` in that checkout. Neither Android app contains the host or preparation runtime.
+
+### Final local artifact identities
+
+The usable Windows portable bundle is the **entire** `build/windows/x64/runner/Release/` directory: **1,369 files, 2,510,705,198 bytes**. It is retained in place rather than duplicating 2.5 GB into `dist`. Copy that directory intact, then launch `audiosubs_reader.exe`; never distribute the player executable alone. It includes Flutter data/native DLLs, the private preparation runtime and `preparation_runtime/_internal/THIRD-PARTY-LICENSES/`. Speech models, books and private host configuration are not included.
+
+`dist/0.6.0/AudioSubsReader-0.6.0-windows-x64.SHA256SUMS.txt` hashes every bundle file (paths relative to `dist/0.6.0`). Its own identity is **245,441 bytes**, SHA256 `12df1aaddaf6ba5caf5b40689e4df5b8356c0eb78fb6b4b935075f809311e245`. A directory has no single file SHA256; this manifest identifies its complete contents. For reference, the player executable is **140,800 bytes**, SHA256 `fa9ef898d324c1fcbac09361977ecae63356e63fc8f13b78e6951f2eaf153809`; compiled Flutter `data/app.so` is **8,078,216 bytes**, SHA256 `355e122288f408dc58e172054af9ed4078d4ed468f4744869ddf2c402d5e3847`.
+
+| File under `dist/0.6.0/` | Bytes | SHA256 |
+|---|---:|---|
+| `AudioSubsReader-0.6.0-library-server-windows-x64.exe` | 7,333,888 | `2d918822084724e44d761fbde5eb23562f3b2cf2ed59db3ab77d78253f40b307` |
+| `AudioSubsReader-0.6.0-ffmpeg-lgpl-source.zip` | 16,504,067 | `d7da0712e4f7144dc541e59c86df26a3496dc4f9d035610afe00c71447a5577b` |
+| `AudioSubsReader-0.6.0-android-arm64-x86_64.apk` | 40,934,141 | `3098891fb3f62caaeb0574ac935343fdbdc527e22b8f973009659a8bdc1f08ec` |
+
+The named server EXE is standalone: use it in place of `build/library_server/library_server.exe` in the operating commands above; it does not require the Windows player bundle. `SHA256SUMS.txt` records these files and the bundle checksum manifest. The source ZIP includes FFmpeg/PyAV source, provenance, local changes, configuration and `REBUILD.txt`; retain it alongside any copied Windows bundle and follow that rebuilding workflow. Retain component notices and replaceable shared FFmpeg libraries. The recorded upstream release URL is not evidence of publication; these are local artifacts only. Collected notices do not grant an application licence or resolve publisher review obligations.
+
+Package inspection established main APK minimum **API24**, complete **ARM64/x86_64** Flutter payloads and **development/debug signer, v2 only**. An extra ARMv7 `libdartjni` is not a complete ARMv7 Flutter build. The TV checkout's `dist/1.1.0/AudioSubsReaderTV-1.1.0-android6-armeabi-v7a.apk` is **17,391,711 bytes**, SHA256 `72c3c164f7840b6a80f0f9844df7a3071ffbdf8fe6b0ce0fd5a082ab3f380c26`, with complete **API23/ARMv7** payload and the private stable signer, **v1/v2**. Package inspection alone does not establish runtime network behavior.
+
+## Verification: observed facts and limits
+
+Source checks reported **115 main tests passed, plus one Windows symlink-privilege skip**, **107 TV tests passed**, and clean analyzers. These are automated checks, not physical-device proof.
+
+The actual standalone server returned exact bytes for closed/open/suffix HTTP ranges with **206** and a **778,444-byte HEAD length**. Changed source returned **409**. Real self-signed HTTPS was rejected by default; explicitly trusting the fixture CA through normal validation succeeded. This does not establish that every client/device trusts a private CA.
+
+An actual Windows release paired, browsed a cover and streamed before a local copy existed. A per-process WASAPI meter sampled nonzero PCM peaks up to **0.8404**, without recording audio; the displayed clock advanced **0:03 → 0:06** with changing phrase highlights. ±15-second jumps crossed both tracks; at **2×**, native playback automatically advanced track1 → track2 at whole-book **0:27**. The owner confirmed hearing the PC sample.
+
+Windows also opened the chapter list and sought to chapter 1. Manual wheel scrolling cleared the current cue and exposed **Resume following**; activating it restored following. F11 entered actual **3440×1440** text-only fullscreen and Escape returned to the reader. Existing global appearance was preserved. A native download completed validation and displayed its local-copy badge; after the actual server stopped, the downloaded copy opened and played at **0:03**, **2×**, with highlighting.
+
+After restarting the final Windows process, the paired server, **4,428 ms** resume position, **2×**, and existing appearance returned. Both downloaded WAV files and the artwork matched their source archive SHA256s.
+
+The final native Windows **Host library on this PC** screen started a separate loopback host serving the selected public fixture. Its real `/v1/info` returned **200**, remained reachable after navigating away, and was stopped explicitly through the host screen; closing the owned player exited normally. No firewall rule was added.
+
+The main release also ran on an owned **API35/x86_64 emulator**: pairing, artwork, streaming before download, changing highlights (**0:03 → 0:07**), cross-track jumps, chapters, **2×** automatic advancement, validated download and restart persistence were observed. AudioFlinger identified the app's active **16 kHz mono PCM16** track and non-standby output; this is digital-output evidence, not physical handset-speaker confirmation. With the actual server stopped, cached browsing remained available, connection checking reported an error, and downloaded media played **0:15 → 0:20** at **2×** with changing highlights.
+
+A bounded fixture proxy exercised native Android errors: **401** required pairing again; a **188,653 / 754,614-byte** truncated transfer installed no copy; synthetic **60 GiB package + 60 GiB expanded** metadata triggered insufficient-space handling before any package request, without filling the disk. Fresh retry downloaded without appending or a Range header. The first interruption diagnostic incorrectly blamed storage; the source-stream error boundary and cleanup handling were repaired, with the typed network-error regression failing before and passing after. Final full suites passed without the isolated Windows test's shutdown socket-handle warning; that warning was not suppressed.
+
+The repaired final Android APK was installed in place and the native truncated-transfer scenario repeated: the UI correctly reported a network interruption, offered no local copy, and Retry completed validation from a fresh GET. With emulator networking disabled, process restart retained **0:20, 2×, Phrase**; local playback advanced **0:22 → 0:25** across the track boundary with highlighting. Emulator networking was then restored.
+
+TV identity was rechecked as **MiTV4-ANSM0/xmen, API23/ARMv7**, logical **1920×1080**, density **320**, with **845.8 MiB** free before this session's installation. Physical TV runtime results are recorded separately in the TV checkout's `VERIFICATION.md`; historical 1.0.0 results are not new-feature evidence. No credentials, private books, configurations or screenshots are included here.

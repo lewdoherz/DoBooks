@@ -1,0 +1,12 @@
+name: audiosubs_library_server
+description: Pure Dart build graph for the standalone AudioSubs library server.
+publish_to: 'none'
+version: 0.6.0
+
+environment:
+  sdk: ^3.13.2
+
+dependencies:
+  archive: 4.5.2
+  crypto: 3.0.8
+  path: 1.9.1

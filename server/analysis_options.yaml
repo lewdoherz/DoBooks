@@ -1,0 +1,8 @@
+analyzer:
+  language:
+    strict-casts: true
+
+linter:
+  rules:
+    - curly_braces_in_flow_control_structures
+    - depend_on_referenced_packages

@@ -1,0 +1,566 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import '../book.dart';
+import 'auth.dart';
+import 'library_index.dart';
+
+export 'auth.dart' show PairingCode;
+export 'library_index.dart' show ServerIndexLimits;
+
+class LibraryServerOptions {
+  final Directory libraryDirectory, configurationDirectory;
+  final String bindAddress, name;
+  final int port;
+  final bool allowLanHttp, revokeClientsOnStart;
+  final String? certificatePath, privateKeyPath;
+  final ServerIndexLimits limits;
+  const LibraryServerOptions({
+    required this.libraryDirectory,
+    required this.configurationDirectory,
+    this.bindAddress = '127.0.0.1',
+    this.port = 8765,
+    this.name = 'AudioSubs library',
+    this.allowLanHttp = false,
+    this.revokeClientsOnStart = false,
+    this.certificatePath,
+    this.privateKeyPath,
+    this.limits = const ServerIndexLimits(),
+  });
+}
+
+class ByteRange {
+  final int start, end;
+  const ByteRange(this.start, this.end);
+  int get length => end - start + 1;
+
+  /// Throws FormatException for malformed, multiple or unsatisfiable ranges.
+  static ByteRange parse(String value, int length) {
+    final match = RegExp(r'^bytes=([0-9]*)-([0-9]*)$').firstMatch(value);
+    if (match == null || length <= 0) {
+      throw const FormatException('Invalid range.');
+    }
+    final first = match.group(1)!;
+    final last = match.group(2)!;
+    if (first.isEmpty) {
+      if (last.isEmpty) throw const FormatException('Invalid range.');
+      final suffix = _number(last, length);
+      if (suffix == 0) throw const FormatException('Invalid range.');
+      return ByteRange(suffix >= length ? 0 : length - suffix, length - 1);
+    }
+    final start = _number(first, length);
+    final end = last.isEmpty ? length - 1 : _number(last, length - 1);
+    if (start >= length || end < start) {
+      throw const FormatException('Invalid range.');
+    }
+    return ByteRange(start, end >= length ? length - 1 : end);
+  }
+
+  // Saturate arbitrary-length decimal HTTP numerals without integer overflow.
+  static int _number(String value, int ceiling) {
+    var first = 0;
+    while (first < value.length - 1 && value.codeUnitAt(first) == 48) {
+      first++;
+    }
+    final digits = first == 0 ? value : value.substring(first);
+    final maximum = ceiling.toString();
+    if (digits.length > maximum.length ||
+        (digits.length == maximum.length && digits.compareTo(maximum) > 0)) {
+      return ceiling;
+    }
+    return int.parse(digits);
+  }
+}
+
+/// Pure Dart owner-controlled server. No autostart, writes to source, arbitrary
+/// filesystem routes, firewall changes, credentials in URLs, or diagnostic logs.
+class LibraryServer {
+  final LibraryServerOptions options;
+  final ServerAuth _auth;
+  final LibraryIndex _index;
+  final HttpServer _http;
+  final Set<Future<void>> _requests = {};
+  final Set<HttpResponse> _responses = {};
+  bool _stopping = false;
+  int _active = 0;
+  int _authEpoch = 0;
+  Future<void>? _stopped;
+  LibraryServer._(this.options, this._auth, this._index, this._http);
+
+  String get serverId => _auth.serverId;
+  int get port => _http.port;
+  String get boundAddress => _http.address.address;
+  bool get usesTls => options.certificatePath != null;
+  bool get isRunning => !_stopping;
+  int get clientCount => _auth.clientCount;
+  PairingCode? get activePairingCode => _auth.activePairingCode;
+  Directory get privateDirectory => _auth.privateDirectory;
+  List<String> get warnings => _index.warnings;
+
+  static Future<LibraryServer> start(LibraryServerOptions options) async {
+    if (options.port < 0 ||
+        options.port > 65535 ||
+        options.name.trim().isEmpty ||
+        options.name.length > 80 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(options.name)) {
+      throw const FormatException('Invalid server name or port.');
+    }
+    final address = InternetAddress.tryParse(options.bindAddress);
+    if (address == null || address.isMulticast) {
+      throw const FormatException(
+        'Bind address must be an explicit local IP address.',
+      );
+    }
+    final tls =
+        options.certificatePath != null || options.privateKeyPath != null;
+    if (tls &&
+        (options.certificatePath == null || options.privateKeyPath == null)) {
+      throw const FormatException(
+        'TLS requires both certificate and private key.',
+      );
+    }
+    if (!tls && !address.isLoopback && !options.allowLanHttp) {
+      throw const FormatException(
+        'LAN HTTP requires explicit trusted-LAN consent.',
+      );
+    }
+    final source = Directory(
+      await options.libraryDirectory.resolveSymbolicLinks(),
+    );
+    await options.configurationDirectory.create(recursive: true);
+    final configuration = Directory(
+      await options.configurationDirectory.resolveSymbolicLinks(),
+    );
+    if (p.equals(source.path, configuration.path) ||
+        p.isWithin(source.path, configuration.path) ||
+        p.isWithin(configuration.path, source.path)) {
+      throw const FormatException(
+        'Library and private configuration must be separate directories.',
+      );
+    }
+    final auth = await ServerAuth.open(configuration);
+    Directory? cache;
+    LibraryIndex? index;
+    HttpServer? http;
+    try {
+      if (options.revokeClientsOnStart) await auth.revokeAll();
+      // The exclusive owner lock makes abandoned runs safe to reclaim. Only
+      // this implementation's reserved cache namespace inside private config
+      // is touched, never a user-selected source or unrelated config file.
+      await for (final entity in auth.privateDirectory.list(
+        followLinks: false,
+      )) {
+        if (entity is Directory &&
+            RegExp(r'^cache-[A-Za-z0-9]+$').hasMatch(p.basename(entity.path))) {
+          await entity.delete(recursive: true);
+        }
+      }
+      cache = await auth.privateDirectory.createTemp('cache-');
+      index = LibraryIndex(source, cache, limits: options.limits);
+      await index.refresh();
+      if (tls) {
+        final context = SecurityContext()
+          ..useCertificateChain(options.certificatePath!)
+          ..usePrivateKey(options.privateKeyPath!);
+        http = await HttpServer.bindSecure(
+          address,
+          options.port,
+          context,
+          shared: false,
+        );
+      } else {
+        http = await HttpServer.bind(address, options.port, shared: false);
+      }
+      http.autoCompress = false;
+      http.idleTimeout = const Duration(seconds: 15);
+      final server = LibraryServer._(options, auth, index, http);
+      http.listen(server._accept, onError: (Object _) {});
+      return server;
+    } catch (_) {
+      await http?.close(force: true);
+      if (index != null) {
+        await index.close();
+      } else if (cache != null && await cache.exists()) {
+        await cache.delete(recursive: true);
+      }
+      await auth.close();
+      rethrow;
+    }
+  }
+
+  PairingCode generatePairingCode() => _auth.generatePairingCode();
+  Future<File> writePairingFile(String filename, PairingCode code) =>
+      _auth.writePairingFile(filename, code);
+  Future<void> revokeAllClients() async {
+    await _auth.revokeAll();
+    _authEpoch++;
+    // Revocation also cuts off already-authenticated media transfers.
+    for (final response in _responses.toList()) {
+      try {
+        await response.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> refresh() => _index.refresh();
+
+  void _accept(HttpRequest request) {
+    if (_stopping || _active >= 64) {
+      request.response.statusCode = HttpStatus.serviceUnavailable;
+      request.response.contentLength = 0;
+      unawaited(request.response.close());
+      return;
+    }
+    _active++;
+    _responses.add(request.response);
+    late Future<void> operation;
+    operation = _handle(request).whenComplete(() {
+      _active--;
+      _responses.remove(request.response);
+      _requests.remove(operation);
+    });
+    _requests.add(operation);
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    final response = request.response;
+    StreamIterator<List<int>>? bodyReader;
+    var bodyComplete = false;
+    response.headers.set(HttpHeaders.cacheControlHeader, 'private, no-store');
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    try {
+      final parts = request.uri.pathSegments;
+      if (request.uri.hasQuery ||
+          parts.any((s) => s.isEmpty || s.contains('/') || s.contains('\\'))) {
+        await _error(response, 400, 'Invalid request path.');
+        return;
+      }
+      if (parts.length == 2 && parts[0] == 'v1' && parts[1] == 'info') {
+        if (request.method != 'GET') {
+          await _method(response, 'GET');
+          return;
+        }
+        await _json(response, {
+          'protocol': 1,
+          'serverId': serverId,
+          'name': options.name,
+        });
+        return;
+      }
+      if (parts.length == 2 && parts[0] == 'v1' && parts[1] == 'pair') {
+        if (request.method != 'POST') {
+          await _method(response, 'POST');
+          return;
+        }
+        if (request.headers.contentLength > 4096) {
+          throw const _PairingBodyTooLarge();
+        }
+        bodyReader = StreamIterator<List<int>>(request);
+        final body = await _pairingBody(bodyReader);
+        bodyComplete = true;
+        final decoded = jsonDecode(utf8.decode(body));
+        if (decoded is! Map<String, dynamic> ||
+            decoded['code'] is! String ||
+            !RegExp(r'^[0-9]{6}$').hasMatch(decoded['code'] as String) ||
+            decoded['deviceName'] is! String ||
+            (decoded['deviceName'] as String).trim().isEmpty ||
+            (decoded['deviceName'] as String).length > 80) {
+          await _error(response, 400, 'Invalid pairing request.');
+          return;
+        }
+        final token = await _auth.pair(
+          decoded['code'] as String,
+          decoded['deviceName'] as String,
+        );
+        if (token == null) {
+          await _error(
+            response,
+            403,
+            'Pairing code is unavailable or incorrect.',
+          );
+          return;
+        }
+        await _json(response, {'token': token, 'serverId': serverId});
+        return;
+      }
+      if (!_auth.accepts(_header(request, HttpHeaders.authorizationHeader))) {
+        response.headers.set(HttpHeaders.wwwAuthenticateHeader, 'Bearer');
+        await _error(response, 401, 'Authentication required.');
+        return;
+      }
+      if (parts.length < 2 || parts[0] != 'v1' || parts[1] != 'books') {
+        await _error(response, 404, 'Unknown resource.');
+        return;
+      }
+      if (parts.length == 2) {
+        if (request.method != 'GET') {
+          await _method(response, 'GET');
+          return;
+        }
+        await _index.refresh();
+        await _json(response, {
+          'books': _index.books.map((book) => book.toJson()).toList(),
+          'warnings': _index.warnings,
+        });
+        return;
+      }
+      if (!RegExp(r'^[A-Za-z0-9_-]{1,100}$').hasMatch(parts[2])) {
+        await _error(response, 400, 'Invalid book ID.');
+        return;
+      }
+      if (parts.length < 5 || !RegExp(r'^[a-f0-9]{64}$').hasMatch(parts[3])) {
+        await _error(response, 409, 'A current content revision is required.');
+        return;
+      }
+      // Refresh stats, not archive decoding/hashing, for unchanged sources.
+      await _index.refresh();
+      final book = _index.book(parts[2]);
+      if (book == null) {
+        await _error(
+          response,
+          _index.knownId(parts[2]) ? 409 : 404,
+          'Book is unavailable.',
+        );
+        return;
+      }
+      if (book.revision != parts[3] || !await _index.isCurrent(book)) {
+        await _error(
+          response,
+          409,
+          'Book source changed; refresh the catalog.',
+        );
+        return;
+      }
+      if (request.method != 'GET' && request.method != 'HEAD') {
+        await _method(response, 'GET, HEAD');
+        return;
+      }
+      if (parts.length == 5 && parts[4] == 'manifest') {
+        await _file(
+          request,
+          book.manifest,
+          book.revision,
+          'application/json; charset=utf-8',
+          book.manifestBytes,
+        );
+      } else if (parts.length == 5 && parts[4] == 'package') {
+        await _file(
+          request,
+          book.package,
+          book.revision,
+          'application/octet-stream',
+          book.packageBytes,
+        );
+      } else if (parts.length >= 6 && parts[4] == 'assets') {
+        final asset = parts.skip(5).join('/');
+        safeBookPath(asset);
+        if (!book.assets.containsKey(asset)) {
+          await _error(response, 404, 'Unknown book asset.');
+          return;
+        }
+        await _file(
+          request,
+          book.asset(asset),
+          book.revision,
+          _mime(asset),
+          book.assets[asset]!,
+        );
+      } else {
+        await _error(response, 404, 'Unknown resource.');
+      }
+    } on _PairingBodyTooLarge {
+      response.persistentConnection = false;
+      await _tryError(response, 413, 'Pairing request is too large.');
+    } on FormatException {
+      await _tryError(response, 400, 'Invalid request.');
+    } on TimeoutException {
+      response.persistentConnection = false;
+      await _tryError(response, 408, 'Request timed out.');
+    } on HttpException {
+      await _tryError(response, 400, 'Invalid request.');
+    } on SocketException {
+      // A disconnected/cancelled reader is not a server failure.
+    } catch (_) {
+      await _tryError(response, 500, 'Library request failed.');
+    } finally {
+      try {
+        await response.close();
+      } catch (_) {}
+      // Cancelling HttpRequest before flushing its response can close the
+      // connection before the client receives pairing/error headers.
+      if (!bodyComplete && bodyReader != null) {
+        try {
+          await bodyReader.cancel();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> _file(
+    HttpRequest request,
+    File file,
+    String revision,
+    String mime,
+    int expectedLength,
+  ) async {
+    final epoch = _authEpoch;
+    if (!_auth.accepts(_header(request, HttpHeaders.authorizationHeader))) {
+      await _error(request.response, 401, 'Authentication required.');
+      return;
+    }
+    final response = request.response;
+    final length = await file.length();
+    if (length != expectedLength) {
+      await _error(response, 500, 'Cached content is unavailable.');
+      return;
+    }
+    final etag = '"$revision"';
+    response.headers.set(HttpHeaders.etagHeader, etag);
+    response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    response.headers.set(HttpHeaders.contentTypeHeader, mime);
+    final rangeHeader = _header(request, HttpHeaders.rangeHeader);
+    final ifRange = _header(request, HttpHeaders.ifRangeHeader);
+    ByteRange? range;
+    if (rangeHeader != null && (ifRange == null || ifRange == etag)) {
+      try {
+        range = ByteRange.parse(rangeHeader, length);
+      } on FormatException {
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$length');
+        response.statusCode = 416;
+        response.contentLength = 0;
+        return;
+      }
+    }
+    if (range != null) {
+      response.statusCode = 206;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes ${range.start}-${range.end}/$length',
+      );
+      response.contentLength = range.length;
+    } else {
+      response.contentLength = length;
+    }
+    if (request.method == 'HEAD') return;
+    // addStream preserves backpressure. A short/error/cancelled transfer must
+    // abort the connection, never masquerade as a successful media EOF.
+    var sent = 0;
+    try {
+      await response.addStream(
+        file
+            .openRead(range?.start ?? 0, range == null ? length : range.end + 1)
+            .map((chunk) {
+              if (_stopping || epoch != _authEpoch) {
+                throw const HttpException('Transfer cancelled.');
+              }
+              sent += chunk.length;
+              return chunk;
+            }),
+      );
+      if (sent != (range?.length ?? length)) {
+        throw const HttpException('Truncated cached media.');
+      }
+    } catch (_) {
+      try {
+        (await response.detachSocket(writeHeaders: false)).destroy();
+      } catch (_) {
+        try {
+          await response.close();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> stop() => _stopped ??= _stop();
+
+  Future<void> _stop() async {
+    _stopping = true;
+    await _http.close(force: true);
+    for (final response in _responses.toList()) {
+      try {
+        await response.close();
+      } catch (_) {}
+    }
+    await Future.wait(_requests.toList());
+    try {
+      await _index.close();
+    } finally {
+      await _auth.close();
+    }
+  }
+}
+
+class _PairingBodyTooLarge implements Exception {
+  const _PairingBodyTooLarge();
+}
+
+Future<List<int>> _pairingBody(StreamIterator<List<int>> iterator) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  final body = <int>[];
+  while (true) {
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('Pairing body timed out.');
+    }
+    if (!await iterator.moveNext().timeout(remaining)) break;
+    final chunk = iterator.current;
+    if (body.length + chunk.length > 4096) throw const _PairingBodyTooLarge();
+    body.addAll(chunk);
+  }
+  return body;
+}
+
+String? _header(HttpRequest request, String name) {
+  final values = request.headers[name];
+  if (values == null) return null;
+  if (values.length != 1) throw const FormatException('Repeated header.');
+  return values.single;
+}
+
+Future<void> _method(HttpResponse response, String allowed) async {
+  response.headers.set(HttpHeaders.allowHeader, allowed);
+  await _error(response, 405, 'Method not allowed.');
+}
+
+Future<void> _error(HttpResponse response, int status, String message) =>
+    _json(response, {'error': message}, status: status);
+Future<void> _tryError(
+  HttpResponse response,
+  int status,
+  String message,
+) async {
+  try {
+    await _error(response, status, message);
+  } catch (_) {}
+}
+
+Future<void> _json(
+  HttpResponse response,
+  Object value, {
+  int status = 200,
+}) async {
+  final bytes = utf8.encode(jsonEncode(value));
+  response.statusCode = status;
+  response.headers.contentType = ContentType.json;
+  response.contentLength = bytes.length;
+  response.add(bytes);
+}
+
+String _mime(String path) => switch (p.extension(path).toLowerCase()) {
+  '.mp3' => 'audio/mpeg',
+  '.m4a' || '.m4b' || '.mp4' => 'audio/mp4',
+  '.wav' => 'audio/wav',
+  '.flac' => 'audio/flac',
+  '.ogg' || '.oga' => 'audio/ogg',
+  '.opus' => 'audio/ogg',
+  '.aac' => 'audio/aac',
+  '.png' => 'image/png',
+  '.jpg' || '.jpeg' => 'image/jpeg',
+  '.webp' => 'image/webp',
+  '.gif' => 'image/gif',
+  '.svg' => 'image/svg+xml',
+  _ => 'application/octet-stream',
+};

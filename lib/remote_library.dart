@@ -1,0 +1,740 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import 'book.dart';
+import 'library.dart';
+import 'remote_cover.dart';
+import 'remote_media.dart';
+import 'remote_models.dart';
+
+export 'remote_models.dart';
+
+class RemoteLibrary extends ChangeNotifier {
+  final BookLibrary library;
+  final Directory _directory;
+  final Map<ReaderBook, RemoteMediaBridge> _bridges = {};
+  List<RemoteServerConfig> _servers = [];
+  Map<String, List<RemoteBookEntry>> _catalogs = {};
+  Future<void> _changing = Future.value();
+  RemoteDownloadStatus? _download;
+  HttpClient? _downloadClient;
+  Future<ReaderBook>? _downloadFuture;
+  bool _cancelled = false;
+  bool _closed = false;
+  int _playbackGeneration = 0;
+  static final Set<String> _activeDownloadRoots = {};
+  RemoteCoverCache? _covers;
+  RemoteCoverCache get covers => _covers ??= RemoteCoverCache(library);
+
+  RemoteLibrary._(this.library, this._directory);
+
+  static Future<RemoteLibrary> open(BookLibrary library) async {
+    final directory = Directory(
+      p.join(library.root.parent.path, 'remote-library'),
+    );
+    final result = RemoteLibrary._(library, directory);
+    return result._safe(() async {
+      await directory.create(recursive: true);
+      final state = File(p.join(directory.path, 'state.json'));
+      if (await state.exists()) {
+        if (await state.length() > 32 * 1024 * 1024) {
+          throw const RemoteLibraryException(
+            'storage',
+            'Saved remote-library settings are too large.',
+          );
+        }
+        final data =
+            jsonDecode(await state.readAsString()) as Map<String, dynamic>;
+        if (data['schemaVersion'] != 1) {
+          throw const RemoteLibraryException(
+            'storage',
+            'Unsupported saved remote-library settings.',
+          );
+        }
+        final ids = <String>{};
+        result._servers = (data['servers'] as List).map((value) {
+          final config = RemoteServerConfig.fromJson(
+            value as Map<String, dynamic>,
+          );
+          if (!ids.add(config.id)) throw const FormatException();
+          return config;
+        }).toList();
+        final catalogs = data['catalogs'] as Map<String, dynamic>;
+        for (final config in result._servers) {
+          final raw = catalogs[config.id];
+          if (raw != null) result._catalogs[config.id] = _decodeCatalog(raw);
+        }
+      }
+      final downloads = Directory(p.join(directory.path, 'downloads'));
+      await downloads.create(recursive: true);
+      if (!_activeDownloadRoots.contains(
+        p.normalize(library.root.absolute.path),
+      )) {
+        await for (final entry in downloads.list(followLinks: false)) {
+          if (entry is Directory &&
+              RegExp(r'^download-[a-zA-Z0-9_-]{43}$')
+                  .hasMatch(p.basename(entry.path))) {
+            await entry.delete(recursive: true);
+          }
+        }
+      }
+      return result;
+    });
+  }
+
+  List<RemoteServerConfig> get servers => List.unmodifiable(_servers);
+  RemoteDownloadStatus? get download => _download;
+  List<RemoteBookEntry> cachedBooks(String serverId) =>
+      List.unmodifiable(_catalogs[serverId] ?? const <RemoteBookEntry>[]);
+
+  void _ensureOpen() {
+    if (_closed) {
+      throw const RemoteLibraryException('closed', 'Remote library is closed.');
+    }
+  }
+
+  Future<T> _safe<T>(Future<T> Function() operation) async {
+    try {
+      return await operation();
+    } on RemoteLibraryException {
+      rethrow;
+    } on FileSystemException {
+      throw const RemoteLibraryException(
+        'storage',
+        'Cannot read or save this book. Check available storage and permissions.',
+      );
+    } on FormatException {
+      throw const RemoteLibraryException(
+        'protocol',
+        'Invalid book or server metadata.',
+      );
+    } catch (_) {
+      throw const RemoteLibraryException(
+        'network',
+        'The operation could not be completed. Check the server connection and try again.',
+      );
+    }
+  }
+
+  static List<RemoteBookEntry> _decodeCatalog(dynamic value) {
+    if (value is! List || value.length > 10000) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'Invalid or oversized book catalog.',
+      );
+    }
+    final ids = <String>{};
+    return value.map((raw) {
+      final entry = RemoteBookEntry.fromJson(raw as Map<String, dynamic>);
+      if (!ids.add(entry.id)) {
+        throw const RemoteLibraryException(
+          'protocol',
+          'The server returned conflicting book IDs.',
+        );
+      }
+      return entry;
+    }).toList();
+  }
+
+  Future<T> _change<T>(Future<T> Function() operation) {
+    final result = _changing.then((_) {
+      _ensureOpen();
+      return operation();
+    });
+    _changing = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<void> _persist(
+    List<RemoteServerConfig> servers,
+    Map<String, List<RemoteBookEntry>> catalogs,
+  ) async {
+    final temporary = File(p.join(_directory.path, 'state.json.tmp'));
+    final bytes = utf8.encode(
+      jsonEncode({
+        'schemaVersion': 1,
+        'servers': servers.map((server) => server.toJson()).toList(),
+        'catalogs': catalogs.map(
+          (id, entries) =>
+              MapEntry(id, entries.map((entry) => entry.toJson()).toList()),
+        ),
+      }),
+    );
+    if (bytes.length > 32 * 1024 * 1024) {
+      throw const RemoteLibraryException(
+        'storage',
+        'Saved catalogs exceed the cache limit. Remove an unused server before caching more books.',
+      );
+    }
+    await temporary.writeAsBytes(bytes, flush: true);
+    // Rename replaces atomically; never delete the previous settings first.
+    await temporary.rename(p.join(_directory.path, 'state.json'));
+    _servers = servers;
+    _catalogs = catalogs;
+    if (!_closed) notifyListeners();
+  }
+
+  RemoteServerConfig _validateServer(RemoteServerConfig server) =>
+      RemoteServerConfig.fromJson(server.toJson());
+
+  Future<void> _identity(HttpClient client, RemoteServerConfig server) async {
+    final info = await RemoteTransport.json(client, server, [
+      'v1',
+      'info',
+    ], authenticated: false);
+    if (info['protocol'] != 1) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'This server uses an unsupported protocol.',
+      );
+    }
+    if (info['serverId'] != server.serverId) {
+      throw const RemoteLibraryException(
+        'identity',
+        'The server identity changed. Do not send credentials; verify and pair with the intended server.',
+      );
+    }
+  }
+
+  Future<void> check(RemoteServerConfig server) => _safe(() async {
+    _ensureOpen();
+    server = _validateServer(server);
+    final client = RemoteTransport.client();
+    try {
+      await _identity(client, server);
+      final catalog = await RemoteTransport.json(client, server, [
+        'v1',
+        'books',
+      ]);
+      _decodeCatalog(catalog['books']);
+    } finally {
+      client.close(force: true);
+    }
+  });
+
+  Future<void> saveServer(RemoteServerConfig config) => _safe(() async {
+    _ensureOpen();
+    config = _validateServer(config);
+    final previous = _servers.where((server) => server.id == config.id);
+    if (previous.isNotEmpty && previous.first.serverId != config.serverId) {
+      throw const RemoteLibraryException(
+        'identity',
+        'Editing a saved server cannot change its paired identity. Add a separate server instead.',
+      );
+    }
+    await check(config);
+    await _change(() async {
+      final next = [
+        ..._servers.where((server) => server.id != config.id),
+        config,
+      ];
+      await _persist(next, Map.of(_catalogs));
+    });
+  });
+
+  Future<void> removeServer(String configId) => _safe(
+    () => _change(() async {
+      final catalogs = Map<String, List<RemoteBookEntry>>.of(_catalogs)
+        ..remove(configId);
+      await _persist(
+        _servers.where((server) => server.id != configId).toList(),
+        catalogs,
+      );
+      for (final bridge in _bridges.values.toList()) {
+        await bridge.close();
+      }
+      _bridges.clear();
+    }),
+  );
+
+  Future<RemoteServerConfig> pair({
+    required String name,
+    required String baseUrl,
+    required String code,
+    required bool allowHttp,
+    String? configId,
+  }) => _safe(() async {
+    _ensureOpen();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      throw const RemoteLibraryException(
+        'pairing',
+        'Enter the six-digit pairing code shown by the server owner.',
+      );
+    }
+    remoteOrigin(baseUrl, allowHttp: allowHttp);
+    remoteText(name, 'server name', limit: 200);
+    final id = configId ?? 'server-${remoteNonce()}';
+    remoteBookId(id);
+    final probe = RemoteServerConfig(
+      id: id,
+      name: name,
+      baseUrl: baseUrl,
+      token: 'unpaired',
+      serverId: 'unpaired',
+      allowHttp: allowHttp,
+    );
+    final client = RemoteTransport.client();
+    try {
+      final info = await RemoteTransport.json(client, probe, [
+        'v1',
+        'info',
+      ], authenticated: false);
+      if (info['protocol'] != 1) {
+        throw const RemoteLibraryException(
+          'protocol',
+          'This server uses an unsupported protocol.',
+        );
+      }
+      final identity = remoteText(
+        info['serverId'],
+        'server identity',
+        limit: 200,
+      );
+      final previous = _servers.where((server) => server.id == id);
+      if (previous.isNotEmpty && previous.first.serverId != identity) {
+        throw const RemoteLibraryException(
+          'identity',
+          'The server identity changed. Add a separate server only after verifying it.',
+        );
+      }
+      final response = await RemoteTransport.json(
+        client,
+        probe,
+        ['v1', 'pair'],
+        authenticated: false,
+        body: {'code': code, 'deviceName': 'AudioSubs Reader'},
+      );
+      if (response['serverId'] != identity) {
+        throw const RemoteLibraryException(
+          'identity',
+          'Pairing returned a different server identity.',
+        );
+      }
+      final config = _validateServer(
+        RemoteServerConfig(
+          id: id,
+          name: name,
+          baseUrl: remoteOrigin(baseUrl, allowHttp: allowHttp).toString(),
+          token: remoteText(
+            response['token'],
+            'server credentials',
+            limit: 1024,
+          ),
+          serverId: identity,
+          allowHttp: allowHttp,
+        ),
+      );
+      await saveServer(config);
+      return config;
+    } finally {
+      client.close(force: true);
+    }
+  });
+
+  Future<List<RemoteBookEntry>> refresh(RemoteServerConfig server) =>
+      _safe(() async {
+        _ensureOpen();
+        server = _validateServer(server);
+        final client = RemoteTransport.client();
+        try {
+          await _identity(client, server);
+          final response = await RemoteTransport.json(client, server, [
+            'v1',
+            'books',
+          ]);
+          final entries = _decodeCatalog(response['books']);
+          await _change(() async {
+            if (!_servers.any(
+              (saved) =>
+                  saved.id == server.id && saved.serverId == server.serverId,
+            )) {
+              throw const RemoteLibraryException(
+                'configuration',
+                'Save this paired server before refreshing its catalog.',
+              );
+            }
+            final catalogs = Map<String, List<RemoteBookEntry>>.of(_catalogs)
+              ..[server.id] = entries;
+            await _persist(List.of(_servers), catalogs);
+          });
+          return List.unmodifiable(entries);
+        } finally {
+          client.close(force: true);
+        }
+      });
+
+  Future<ReaderBook?> _local(String id) async {
+    remoteBookId(id);
+    final directory = Directory(p.join(library.root.path, id));
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return null;
+    }
+    try {
+      final book = await ReaderBook.load(directory.path);
+      if (book.id != id) return null;
+      for (final path in {
+        ...book.tracks.map((track) => track.path),
+        ...book.blocks
+            .where((block) => block.image != null)
+            .map((block) => block.image!),
+      }) {
+        if (await FileSystemEntity.type(
+              book.resolve(path),
+              followLinks: false,
+            ) !=
+            FileSystemEntityType.file) {
+          return null;
+        }
+      }
+      return book;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> isDownloaded(String bookId) => _safe(() async {
+    _ensureOpen();
+    return await _local(bookId) != null;
+  });
+
+  Future<ReaderBook> openBook(
+    RemoteServerConfig server,
+    RemoteBookEntry entry,
+  ) => _safe(() async {
+    _ensureOpen();
+    final generation = ++_playbackGeneration;
+    entry = RemoteBookEntry.fromJson(entry.toJson());
+    final local = await _local(entry.id);
+    _ensureOpen();
+    if (local != null) return local;
+    server = _validateServer(server);
+    final client = RemoteTransport.client();
+    try {
+      await _identity(client, server);
+      final manifest = await RemoteTransport.json(client, server, [
+        'v1',
+        'books',
+        entry.id,
+        entry.revision,
+        'manifest',
+      ], maximumBytes: 64 * 1024 * 1024);
+      final book = ReaderBook.fromJson(
+        manifest,
+        p.join(_directory.path, 'metadata', server.id, entry.id),
+      );
+      if (book.id != entry.id ||
+          book.title != entry.title ||
+          book.author != entry.author) {
+        throw const RemoteLibraryException(
+          'protocol',
+          'The book manifest does not match its catalog. Refresh the catalog.',
+        );
+      }
+      final images = book.blocks
+          .where((block) => block.image != null)
+          .map((block) => block.image!);
+      if (entry.coverPath != null && !images.contains(entry.coverPath)) {
+        throw const RemoteLibraryException(
+          'protocol',
+          'The catalog cover is not referenced by the book.',
+        );
+      }
+      _ensureOpen();
+      if (generation != _playbackGeneration) {
+        throw const RemoteLibraryException(
+          'cancelled',
+          'This playback request was replaced.',
+        );
+      }
+      for (final previous in _bridges.values.toList()) {
+        await previous.close();
+      }
+      _bridges.clear();
+      final bridge = await RemoteMediaBridge.open(server, entry, book);
+      if (_closed || generation != _playbackGeneration) {
+        await bridge.close();
+        throw const RemoteLibraryException(
+          'cancelled',
+          'This playback request was closed or replaced.',
+        );
+      }
+      final remote = ReaderBook(
+        id: book.id,
+        title: book.title,
+        author: book.author,
+        directory: book.directory,
+        blocks: book.blocks,
+        tracks: book.tracks,
+        cues: book.cues,
+        alignment: book.alignment,
+        mediaUris: bridge.mediaUris,
+        mediaErrors: bridge.errors,
+      );
+      _bridges[remote] = bridge;
+      return remote;
+    } finally {
+      client.close(force: true);
+    }
+  });
+
+  Future<void> releasePlayback(ReaderBook book) async {
+    await _bridges.remove(book)?.close();
+  }
+
+  Future<ReaderBook> downloadBook(
+    RemoteServerConfig server,
+    RemoteBookEntry entry,
+  ) => _safe(() async {
+    _ensureOpen();
+    entry = RemoteBookEntry.fromJson(entry.toJson());
+    final local = await _local(entry.id);
+    if (local != null) return local;
+    _ensureOpen();
+    server = _validateServer(server);
+    final key = p.normalize(library.root.absolute.path);
+    if (_downloadFuture != null || !_activeDownloadRoots.add(key)) {
+      throw const RemoteLibraryException(
+        'busy',
+        'Another book download is already active.',
+      );
+    }
+    _cancelled = false;
+    final future = _downloadBook(server, entry);
+    _downloadFuture = future;
+    try {
+      return await future;
+    } finally {
+      _activeDownloadRoots.remove(key);
+      _downloadFuture = null;
+      _downloadClient?.close(force: true);
+      _downloadClient = null;
+      _download = null;
+      if (!_closed) notifyListeners();
+    }
+  });
+
+  void _downloadState(RemoteBookEntry entry, int received, String phase) {
+    _download = RemoteDownloadStatus(
+      bookId: entry.id,
+      receivedBytes: received,
+      totalBytes: entry.packageBytes,
+      phase: phase,
+      cancelling: _cancelled,
+    );
+    if (!_closed) notifyListeners();
+  }
+
+  void _checkCancelled() {
+    if (_cancelled || _closed) {
+      throw const RemoteLibraryException(
+        'cancelled',
+        'Book download cancelled.',
+      );
+    }
+  }
+
+  Future<ReaderBook> _downloadBook(
+    RemoteServerConfig server,
+    RemoteBookEntry entry,
+  ) async {
+    Directory? staging;
+    final client = RemoteTransport.client();
+    _downloadClient = client;
+    var received = 0;
+    try {
+      _downloadState(entry, 0, 'checking');
+      if (await Directory(p.join(library.root.path, entry.id)).exists()) {
+        throw const RemoteLibraryException(
+          'storage',
+          'An incomplete local copy already exists. Remove that copy before downloading again.',
+        );
+      }
+      await _identity(client, server);
+      _checkCancelled();
+      if (await library.freeBytes() <
+          entry.packageBytes + entry.expandedBytes + importReserveBytes) {
+        throw const RemoteLibraryException(
+          'storage',
+          'Not enough free space. The package, expanded book and 64 MiB reserve are required.',
+        );
+      }
+      _checkCancelled();
+      staging = await Directory(
+        p.join(_directory.path, 'downloads', 'download-${remoteNonce()}'),
+      ).create();
+      final partial = File(p.join(staging.path, 'package.part'));
+      final response = await RemoteTransport.request(client, server, [
+        'v1',
+        'books',
+        entry.id,
+        entry.revision,
+        'package',
+      ]);
+      if (response.statusCode != HttpStatus.ok) {
+        throw remoteHttpFailure(response.statusCode);
+      }
+      if (response.contentLength != entry.packageBytes ||
+          response.headers.value(HttpHeaders.etagHeader) !=
+              '"${entry.revision}"') {
+        throw const RemoteLibraryException(
+          'integrity',
+          'The package length or revision does not match the catalog. Refresh and try again.',
+        );
+      }
+      _downloadState(entry, 0, 'downloading');
+      var lastUpdate = DateTime.now();
+      final sink = partial.openWrite();
+      // addStream applies filesystem backpressure and propagates disk failures.
+      Stream<List<int>> checked() async* {
+        await for (final chunk
+            in response.timeout(const Duration(seconds: 30)).handleError((
+              Object _,
+            ) {
+              // Socket reads can report FileSystemException on Windows too.
+              throw const RemoteLibraryException(
+                'network',
+                'The package transfer was interrupted. No partial copy was installed.',
+              );
+            })) {
+          _checkCancelled();
+          received += chunk.length;
+          if (received > entry.packageBytes) {
+            throw const RemoteLibraryException(
+              'integrity',
+              'The package exceeds its advertised length.',
+            );
+          }
+          if (DateTime.now().difference(lastUpdate).inMilliseconds >= 100) {
+            _downloadState(entry, received, 'downloading');
+            lastUpdate = DateTime.now();
+          }
+          yield chunk;
+        }
+      }
+
+      try {
+        await sink.addStream(checked());
+        await sink.flush();
+      } catch (error, stack) {
+        try {
+          await sink.close();
+        } catch (_) {
+          // Preserve the original transfer/write failure over close cleanup.
+        }
+        Error.throwWithStackTrace(error, stack);
+      }
+      await sink.close();
+      _checkCancelled();
+      if (received != entry.packageBytes ||
+          await partial.length() != entry.packageBytes) {
+        throw const RemoteLibraryException(
+          'integrity',
+          'The downloaded package is incomplete.',
+        );
+      }
+      _downloadState(entry, received, 'verifying');
+      final digest = await crypto.sha256
+          .bind(
+            partial.openRead().map((chunk) {
+              _checkCancelled();
+              return chunk;
+            }),
+          )
+          .first;
+      _checkCancelled();
+      if (digest.toString() != entry.sha256) {
+        throw const RemoteLibraryException(
+          'integrity',
+          'The downloaded package checksum does not match.',
+        );
+      }
+      _downloadState(entry, received, 'importing');
+      // This performs a fresh native free-space query after validated ZIP
+      // metadata, and cancellation checks before every entry and final commit.
+      final book = await library.importPackage(
+        partial.path,
+        expectedBookId: entry.id,
+        maximumExpandedBytes: entry.expandedBytes,
+        isCancelled: () => _cancelled || _closed,
+      );
+      return book;
+    } catch (error) {
+      _checkCancelled();
+      if (error is RemoteLibraryException) rethrow;
+      if (error is FormatException) {
+        throw const RemoteLibraryException(
+          'integrity',
+          'The downloaded package failed safe book validation.',
+        );
+      }
+      if (error is FileSystemException) {
+        throw const RemoteLibraryException(
+          'storage',
+          'Cannot save or extract this book. Check current free space and permissions.',
+        );
+      }
+      throw const RemoteLibraryException(
+        'network',
+        'The package transfer was interrupted. No partial copy was installed.',
+      );
+    } finally {
+      client.close(force: true);
+      if (staging != null && await staging.exists()) {
+        await staging.delete(recursive: true);
+      }
+    }
+  }
+
+  void cancelDownload() {
+    if (_downloadFuture == null || _cancelled) return;
+    _cancelled = true;
+    _downloadClient?.close(force: true);
+    final current = _download;
+    if (current != null) {
+      _download = RemoteDownloadStatus(
+        bookId: current.bookId,
+        receivedBytes: current.receivedBytes,
+        totalBytes: current.totalBytes,
+        phase: current.phase,
+        cancelling: true,
+      );
+      if (!_closed) notifyListeners();
+    }
+  }
+
+  Future<void> removeDownload(String bookId) => _safe(() async {
+    _ensureOpen();
+    remoteBookId(bookId);
+    if (_download?.bookId == bookId) {
+      throw const RemoteLibraryException(
+        'busy',
+        'Cancel the active download before removing its local copy.',
+      );
+    }
+    await library.removeBook(bookId);
+    if (!_closed) notifyListeners();
+  });
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _playbackGeneration++;
+    cancelDownload();
+    await _covers?.close();
+    try {
+      await _downloadFuture;
+    } catch (_) {}
+    await _changing;
+    for (final bridge in _bridges.values.toList()) {
+      await bridge.close();
+    }
+    _bridges.clear();
+    super.dispose();
+  }
+}

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -139,6 +140,8 @@ class ReaderBook {
   final List<AudioTrack> tracks;
   final List<BookCue> cues;
   final Map<String, dynamic> alignment;
+  final Map<String, Uri> mediaUris;
+  final Stream<String>? mediaErrors;
   ReaderBook({
     required this.id,
     required this.title,
@@ -148,6 +151,8 @@ class ReaderBook {
     required this.tracks,
     required this.cues,
     required this.alignment,
+    this.mediaUris = const {},
+    this.mediaErrors,
   });
 
   factory ReaderBook.fromJson(Map<String, dynamic> json, String directory) {
@@ -221,6 +226,8 @@ class ReaderBook {
       directory,
     );
   }
+
+  bool get isRemote => mediaUris.isNotEmpty;
 
   String resolve(String relative) =>
       p.joinAll([directory, ...safeBookPath(relative).split('/')]);
