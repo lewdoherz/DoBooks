@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,6 +10,7 @@ import 'book.dart';
 import 'library.dart';
 import 'remote_input.dart';
 import 'remote_library.dart';
+import 'remote_upload.dart';
 
 String _safeMessage(Object error) {
   if (error is RemoteLibraryException) return error.message;
@@ -112,7 +114,11 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
 
   String _message(Object error) => _safeMessage(error);
 
-  Future<void> _run(Future<void> Function() action, {String? success}) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    String? success,
+    String? Function()? result,
+  }) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -124,7 +130,7 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
       await action();
       if (mounted) {
         setState(() {
-          _notice = success;
+          _notice = result?.call() ?? success;
           _localRevision++;
           _localCopies.clear();
         });
@@ -132,12 +138,16 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          if (error is RemoteLibraryException && error.code == 'cancelled') {
+          if (error is RemoteLibraryException &&
+              error.code == 'upload-cancelled') {
+            _notice = error.message;
+          } else if (error is RemoteLibraryException &&
+              error.code == 'cancelled') {
             _notice =
                 'Download cancelled. No incomplete copy is available offline.';
           } else {
             _error = _message(error);
-            _retry = () => _run(action, success: success);
+            _retry = () => _run(action, success: success, result: result);
           }
         });
       }
@@ -149,7 +159,33 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
     }
   }
 
+  Future<void> _chooseUpload(RemoteServerConfig server) async {
+    if (_busy) return;
+    String? path;
+    try {
+      path = (await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['abook'],
+        dialogTitle: 'Upload a prepared book to ${server.name}',
+      ))?.path;
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not open the file picker.');
+    }
+    if (path == null || !mounted || server != _selected) return;
+    final file = File(path);
+    var added = false;
+    await _run(
+      () async {
+        added = await _remote!.uploadBook(server, file);
+      },
+      result: () => added
+          ? 'Book added to your online library.'
+          : 'This book is already in your online library.',
+    );
+  }
+
   void _backToServers() {
+    if (_remote?.upload != null) return;
     setState(() {
       _selected = null;
       _error = null;
@@ -531,6 +567,15 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                           icon: Icons.refresh,
                                           primary: true,
                                         ),
+                                        if (Platform.isWindows &&
+                                            remote!.canUpload(server))
+                                          _button(
+                                            'Upload book',
+                                            _busy || _updating == server.id
+                                                ? null
+                                                : () => _chooseUpload(server),
+                                            icon: Icons.cloud_upload_outlined,
+                                          ),
                                         _button(
                                           'Check connection',
                                           _busy
@@ -789,6 +834,8 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                         ],
                       ),
                     ),
+                    if (remote?.upload case final transfer?)
+                      _uploadPanel(transfer),
                     if (remote?.download case final status?)
                       _downloadPanel(status),
                   ],
@@ -796,6 +843,48 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _uploadPanel(RemoteUpload transfer) {
+    final sending = transfer.phase == 'Uploading' && transfer.total > 0;
+    final progress = sending ? transfer.sent / transfer.total : null;
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    transfer.file.uri.pathSegments.last,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(value: progress),
+                  const SizedBox(height: 6),
+                  Text(
+                    progress == null
+                        ? transfer.phase
+                        : 'Uploading · ${(progress * 100).floor()}% · ${(transfer.sent / 1048576).toStringAsFixed(1)} of ${(transfer.total / 1048576).toStringAsFixed(1)} MiB',
+                  ),
+                ],
+              ),
+            ),
+            if (!transfer.committing)
+              TextButton(
+                onPressed: transfer.cancelled ? null : transfer.cancel,
+                child: const Text('Pause upload'),
+              ),
+          ],
         ),
       ),
     );

@@ -101,6 +101,16 @@ class HybridTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review(dict(row, **change))
 
+    def test_model_reviews_cannot_be_imported_as_human_labels(self):
+        record = dict(source_sha256='c', track='0', block_id='r', start_utf16='3',
+                      end_utf16='7', model_start_ms='18')
+        args = ([record], 'c', {(0, 'r', 3, 7): {'startMs': 38}}, [{'durationMs': 300}])
+        with self.assertRaises(ValueError):
+            benchmark.score(*args)
+        result, absent = benchmark.score(*args, field='model_start_ms')
+        self.assertEqual(result['median_signed_ms'], 20)
+        self.assertEqual(absent, 0)
+
     def run_preparation(self, failure=None):
         blocks, ref, fast = fixture()
         ebook = Ebook('Test', '', blocks, {}, [])

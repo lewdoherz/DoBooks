@@ -2,6 +2,12 @@
 
 For an always-on personal server, use the [Ubuntu setup guide](deploy/ubuntu/README.md). The 0.8.0 PC and Android clients accept one HTTPS invite per device. A single saved library opens automatically. The Ubuntu unit enables position sync. The Windows GUI host and legacy servers keep local-only behavior.
 
+## Desktop uploads
+
+The Ubuntu service advertises `uploads: 1` only in its authenticated catalog when `--allow-uploads` is enabled. Every device paired to that personal library can add books. Windows exposes the file picker. Refresh the catalog on any other device to see additions. One paired device at a time can upload an .abook up to 8 GiB. Selecting an unchanged file resumes its incomplete transfer within 30 minutes. A server restart clears incomplete data. Books already published cannot be removed or overwritten through this interface. A new edition needs a new book ID.
+
+Existing SFTP sources stay read-only. Completed uploads are stored under the private server state. The [nightly backup instructions](deploy/ubuntu/README.md#encrypted-nightly-backups) cover both locations.
+
 ## Shared positions
 
 Use `--sync-progress` only for one person's devices. Every paired device can read and change that person's position. The flag is off by default for standalone hosts. Older clients can still browse the catalog. The separate TV app does not sync positions.

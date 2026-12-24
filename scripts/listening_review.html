@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; img-src data:">
+<title>Listening review · DoBooks</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172f32;background:#f5f3ed;font:16px/1.55 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:clamp(14px,4vw,42px)}
+header,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:36px}
+.brand{font:bold 22px Georgia,serif}.tag{color:#476360;font-size:14px}
+h1{font:normal clamp(28px,5vw,43px) Georgia,serif;letter-spacing:-.5px;margin:8px 0}
+progress{accent-color:#126759;width:100%;height:8px}
+article{background:white;border:1px solid #d9e1dc;border-radius:18px;padding:clamp(14px,4vw,30px);margin:16px 0}
+blockquote{margin:0 0 20px;font:clamp(21px,4vw,29px)/1.55 Georgia,serif}
+mark{background:#f8d58d;color:#362716;border-radius:5px;padding:1px 3px}
+button,select{font:inherit;cursor:pointer;color:#163939;border:1px solid #c0d1ca;background:white;border-radius:9px;padding:9px 14px}
+button:disabled{opacity:.46;cursor:default}button:hover:enabled{border-color:#0b6758}
+.primary{background:#0c5f54;color:white;border-color:#0c5f54}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #d59a54;outline-offset:3px}
+canvas{display:block;cursor:crosshair;width:100%;height:145px;background:#e7f1ee;border-radius:10px}
+input{width:100%;accent-color:#0c5f54;margin:13px 0}
+.time{font-variant-numeric:tabular-nums;margin-left:auto}.row+.row{margin-top:12px}
+.actions{border-top:1px solid #dae3df;margin-top:20px;padding-top:18px}
+#saved{color:#0c5f54;font-weight:600}p{margin:.45rem 0}footer{margin-top:18px;color:#526863;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<header><span class="brand">DoBooks <span class="tag"> / Listening review</span></span><button id="export">Save labels as CSV</button></header>
+<div class="row"><span id="counter" class="tag"></span><span id="count" class="tag time"></span></div>
+<progress id="progress" aria-label="Samples reviewed"></progress>
+<h1>When does the word begin?</h1>
+<p>Listen first. Place the marker at the first audible sound of the highlighted word.</p>
+<article>
+<blockquote><span id="before"></span><mark id="word"></mark><span id="after"></span></blockquote>
+<canvas id="wave" width="1600" height="290" aria-label="Waveform of the narration clip"></canvas>
+<input id="time" type="range" min="0" max="5000" step="1" value="0" aria-label="Review point in milliseconds">
+<div class="row">
+<button id="listen" class="primary">Play clip</button><button id="from">From marker</button>
+<button id="around">Around marker</button>
+<select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".75">0.75×</option><option value=".5">0.5×</option></select>
+<span id="ms" class="time"></span>
+</div>
+<div class="row"><button id="earlier">−10 ms</button><button id="later">+10 ms</button><span id="saved" role="status" class="time"></span></div>
+<div class="actions row">
+<button id="save" class="primary">Mark onset</button><button id="absent">Word absent</button><button id="skip">Unsure</button><button id="clear">Clear</button>
+</div>
+</article>
+<div class="row"><button id="prev">Previous</button><button id="next">Next</button>
+<span class="tag time" id="storage"></span></div>
+<footer>Use “Word absent” for a clear omission or substitution. Leave unclear words unscored. Clip times are relative to the excerpt. Export converts them to track times. Save your CSV before closing. This page contains private audio and text. Keep it offline.</footer>
+</main>
+<script>
+const session=/*SESSION*/null;
+const $=id=>document.getElementById(id);
+const list=session.items, key='dobooks.review.'+session.id, player=new Audio();
+let index=0, answers={}, url, stopAt=Infinity, bins=[], positioned=false;
+try{ answers=JSON.parse(localStorage.getItem(key)||'{}'); }catch{}
+function stop(){player.pause(); $('listen').textContent='Play clip';}
+player.onended=stop;
+player.ontimeupdate=()=>{if(player.currentTime>=stopAt)stop()};
+function play(start,end=Infinity){
+  stop(); stopAt=end/1000; player.currentTime=start/1000; player.playbackRate=Number($('speed').value);
+  player.play().then(()=>$('listen').textContent='Pause').catch(()=>{$('saved').textContent='Cannot play this clip';});
+}
+function draw(){
+  const canvas=$('wave'),ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#287062';
+  bins.forEach((a,i)=>ctx.fillRect(i*2,145-a,1.7,Math.max(1,2*a)));
+  ctx.fillStyle='#be511e';
+  ctx.fillRect(1596*Number($('time').value)/Number($('time').max),0,4,290);
+  $('ms').textContent=$('time').value+' ms';
+  $('save').disabled=!positioned;
+}
+function point(t){$('time').value=t;positioned=true;draw()}
+function show(){
+  stop();
+  const item=list[index],answer=answers[index], count=Object.keys(answers).length;
+  $('before').textContent=item.before;
+  $('word').textContent=item.word;
+  $('after').textContent=item.after;
+  $('counter').textContent='Clip '+(index+1)+' of '+list.length;
+  $('count').textContent=count+' reviewed';
+  $('progress').max=list.length;$('progress').value=count;
+  $('prev').disabled=index===0;$('next').disabled=index===list.length-1;
+  const data=Uint8Array.from(atob(item.clip),c=>c.charCodeAt(0));
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(new Blob([data],{type:'audio/wav'}));player.src=url;
+  const samples=new Int16Array(data.buffer,44), size=Math.ceil(samples.length/800);
+  bins=Array.from({length:800},(_,i)=>{
+    let peak=0;for(let j=i*size;j<Math.min((i+1)*size,samples.length);j++)peak=Math.max(peak,Math.abs(samples[j]));
+    return 135*Math.sqrt(peak/32768);
+  });
+  $('time').max=Math.max(1,Math.floor(samples.length/16)-1);
+  positioned=typeof answer==='number';$('time').value=positioned?answer:0;
+  $('saved').textContent=positioned?'Marked at '+answer+' ms':answer==='absent'?'Word absent':answer==='skip'?'Unsure':'';
+  draw();
+}
+function mark(answer){
+  if(answer===undefined)delete answers[index];else answers[index]=answer;
+  try{localStorage.setItem(key,JSON.stringify(answers));$('storage').textContent='Saved in this browser';}
+  catch{$('storage').textContent='Save a CSV before closing';}
+  if(answer!==undefined&&index<list.length-1)index++;
+  show();
+}
+$('listen').onclick=()=>player.paused?play(0):stop();
+$('speed').onchange=()=>player.playbackRate=Number($('speed').value);
+$('from').onclick=()=>play(+$('time').value);
+$('around').onclick=()=>play(Math.max(0,$('time').value-400),Number($('time').value)+550);
+$('time').oninput=()=>point(+$('time').value);
+$('wave').onclick=e=>{const r=$('wave').getBoundingClientRect();point(Math.round((e.clientX-r.left)*$('time').max/r.width));};
+$('earlier').onclick=()=>point(+$('time').value-10);$('later').onclick=()=>point(+$('time').value+10);
+$('save').onclick=()=>mark(+$('time').value);
+$('absent').hidden=session.fields.includes('group');
+$('absent').onclick=()=>mark('absent');$('skip').onclick=()=>mark('skip');$('clear').onclick=()=>mark();
+$('prev').onclick=()=>{index--;show()};$('next').onclick=()=>{index++;show()};
+$('export').onclick=()=>{
+  const col=session.fields.indexOf('human_start_ms');
+  const rows=list.map((item,i)=>{
+    const row=item.row.slice(),a=answers[i];
+    row[col]=typeof a==='number'?item.start+a:a==='absent'?'absent':'';
+    return row;
+  });
+  const csv=[session.fields,...rows].map(row=>row.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(',')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download='review-'+session.id.slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+show();
+</script>
+</body>
+</html>

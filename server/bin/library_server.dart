@@ -18,6 +18,7 @@ Usage: library_server --library DIRECTORY --config DIRECTORY [options]
   --tls-key FILE        PEM private key; requires --tls-cert
   --pair-file NAME.json Generate a one-use, two-minute pairing code in a NEW
                         owner-only CONFIG/private/NAME.json; never stdout
+  --allow-uploads       Allow paired devices to add validated books to private storage
   --sync-progress       Share per-edition positions among paired devices
   --invite-inbox        Accept local invite requests in the private directory
                         when running unattended behind an HTTPS proxy
@@ -56,6 +57,7 @@ Future<void> main(List<String> arguments) async {
     '--revoke-clients',
     '--invite-inbox',
     '--sync-progress',
+    '--allow-uploads',
   };
   const options = {
     '--library',
@@ -95,6 +97,7 @@ Future<void> main(List<String> arguments) async {
         name: values['--name'] ?? defaultLibraryName,
         allowLanHttp: switches.contains('--allow-lan-http'),
         syncProgress: switches.contains('--sync-progress'),
+        allowUploads: switches.contains('--allow-uploads'),
         revokeClientsOnStart: switches.contains('--revoke-clients'),
         certificatePath: values['--tls-cert'],
         privateKeyPath: values['--tls-key'],

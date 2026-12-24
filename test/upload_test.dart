@@ -1,0 +1,156 @@
+import 'dart:io';
+
+import 'package:audiosubs_reader/library.dart';
+import 'package:audiosubs_reader/remote_library.dart';
+import 'package:audiosubs_reader/server/library_server.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'server_fixtures.dart';
+
+void main() {
+  late Directory books, root, config;
+  late LibraryServer server;
+  late RemoteLibrary app;
+  late RemoteServerConfig remote;
+
+  Future<void> start(bool enabled) async {
+    server = await LibraryServer.start(
+      LibraryServerOptions(
+        libraryDirectory: books,
+        configurationDirectory: config,
+        port: 0,
+        allowUploads: enabled,
+        syncProgress: true,
+      ),
+    );
+    addTearDown(server.stop);
+    remote = await app.pair(
+      name: 'Local',
+      baseUrl: 'http://127.0.0.1:${server.port}',
+      code: server.generatePairingCode().code,
+      allowHttp: true,
+    );
+    await app.refresh(remote);
+  }
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('dobooks-upload-');
+    addTearDown(() => root.delete(recursive: true));
+    books = await Directory('${root.path}/books').create();
+    config = Directory('${root.path}/server');
+    app = await RemoteLibrary.open(
+      BookLibrary(
+        await Directory('${root.path}/app/books').create(recursive: true),
+      ),
+    );
+    addTearDown(app.close);
+    await start(true);
+  });
+
+  test('publish validated package once, reopen after restart with uploads disabled', () async {
+    final file = await serverPackage(root);
+    expect(app.canUpload(remote), isTrue);
+    expect(await app.uploadBook(remote, file), isTrue);
+    expect(await app.uploadBook(remote, file), isFalse);
+    final book = app.cachedBooks(remote.id).single;
+    expect(book.id, 'lan-book');
+    expect(book.syncManifest, isNotNull);
+    expect(await books.list().isEmpty, isTrue);
+    await server.stop();
+    await start(false);
+    expect(app.canUpload(remote), isFalse);
+    expect(app.cachedBooks(remote.id).single.revision, book.revision);
+    await expectLater(
+      app.uploadBook(remote, file),
+      throwsA(isA<RemoteLibraryException>()),
+    );
+  });
+
+  test(
+    'malformed packages and colliding IDs cannot replace existing originals',
+    () async {
+      final old = await serverPackage(books);
+      final before = await old.readAsBytes();
+      final duplicate = await serverPackage(root, title: 'Different');
+      final bad = await serverPackage(
+        root,
+        filename: 'bad.abook',
+        id: 'bad',
+        audio: false,
+      );
+      for (final f in [duplicate, bad]) {
+        await expectLater(
+          app.uploadBook(remote, f),
+          throwsA(isA<RemoteLibraryException>()),
+        );
+      }
+      expect((await app.refresh(remote)).single.title, 'LAN book');
+      expect(await old.readAsBytes(), before);
+      expect(
+        await Directory('${server.privateDirectory.path}/uploads')
+            .list()
+            .isEmpty,
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'only the sending device can resume and a bad digest never publishes',
+    () async {
+      final file = await serverPackage(root);
+      final data = await file.readAsBytes();
+      final digest = sha256.convert(data).toString();
+      final client = serverTestClient();
+      addTearDown(() => client.close(force: true));
+      final second = await wire(
+        client,
+        server.port,
+        '/v1/pair',
+        method: 'POST',
+        body: {
+          'deviceName': 'Other',
+          'code': server.generatePairingCode().code,
+        },
+      );
+      Future<int> send(
+        String? token,
+        String revision,
+        int start,
+        int end, {
+        String method = 'PUT',
+      }) async {
+        final q = await client.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:${server.port}/v1/uploads/$revision'),
+        );
+        if (token != null) q.headers.set('authorization', 'Bearer $token');
+        q.headers.set('x-dobooks-size', data.length);
+        q.headers.set('x-dobooks-offset', start);
+        q.contentLength = end - start;
+        if (end > start) q.add(data.sublist(start, end));
+        final r = await q.close();
+        await r.drain<void>();
+        return r.statusCode;
+      }
+
+      expect(await send(null, digest, 0, 33), 401);
+      expect(await send(remote.token, digest, 0, 33), 200);
+      expect(await send(second.json['token'], digest, 33, 60), 423);
+      expect(await send(remote.token, digest, 0, 33), 409);
+      expect(await send(remote.token, digest, 0, 0, method: 'POST'), 409);
+      expect(await app.refresh(remote), isEmpty);
+      final offsets = <int>[];
+      app.addListener(() {
+        if (app.upload != null) offsets.add(app.upload!.sent);
+      });
+      expect(await app.uploadBook(remote, file), isTrue);
+      expect(offsets, contains(33));
+      final wrong = '0' * 64;
+      expect(await send(remote.token, wrong, 0, data.length), 200);
+      expect(await send(remote.token, wrong, 0, 0, method: 'POST'), 422);
+      expect((await app.refresh(remote)).length, 1);
+    },
+  );
+}

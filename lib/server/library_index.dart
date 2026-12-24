@@ -17,6 +17,31 @@ const _compressionMethods = {
 const _entryTypes = {0, 0x4000, 0x8000};
 final _summaryControls = RegExp(r'[\x00-\x1f\x7f]');
 
+class UploadConflict implements Exception {
+  const UploadConflict();
+}
+
+class UploadSpace implements Exception {
+  const UploadSpace();
+}
+
+// Originals, snapshots and expanded media are on the same state filesystem.
+// Keep space available for positions and the other services on the VPS.
+Future<void> reserveUploadSpace(Directory dir, int bytes) async {
+  if (!Platform.isLinux) return;
+  final df = await Process.run(
+    '/usr/bin/df',
+    ['--output=avail', '-B1', '--', dir.path],
+    environment: {'LC_ALL': 'C'},
+  );
+  final free = int.tryParse(
+    df.stdout.toString().trim().split('\n').last.trim(),
+  );
+  if (df.exitCode != 0 || free == null || free < bytes + 2 * _gib) {
+    throw const UploadSpace();
+  }
+}
+
 class ServerIndexLimits {
   final int packageBytes,
       expandedBytes,
@@ -87,6 +112,7 @@ class _SourceRecord {
 /// an in-place source writer from changing bytes under an advertised revision.
 class LibraryIndex {
   final Directory sourceDirectory, cacheDirectory;
+  final Directory? uploads;
   final ServerIndexLimits limits;
   final Map<String, _SourceRecord> _sources = {};
   final Map<String, IndexedBook> _books = {};
@@ -100,6 +126,7 @@ class LibraryIndex {
     this.sourceDirectory,
     this.cacheDirectory, {
     this.limits = const ServerIndexLimits(),
+    this.uploads,
   });
 
   List<IndexedBook> get books => List.unmodifiable(_books.values);
@@ -113,9 +140,56 @@ class LibraryIndex {
       return false;
     }
     final canonical = await entry.source.resolveSymbolicLinks();
-    return p.equals(p.dirname(canonical), sourceDirectory.path) &&
+    return _allowed(canonical) &&
         _sameStat(entry.sourceStat, await entry.source.stat());
   }
+
+  bool _allowed(String canonical) =>
+      p.equals(p.dirname(canonical), sourceDirectory.path) ||
+      (uploads != null && p.equals(p.dirname(canonical), uploads!.path));
+
+  // Serialize final validation and publication with normal catalog scans.
+  // Readers waiting on refresh must not inherit a failed upload's error.
+  Future<IndexedBook> publish(
+    File partial,
+    String digest,
+    bool Function() authorized,
+  ) async {
+    if (_closed || uploads == null) throw StateError('No writable catalog');
+    while (_refreshing != null) {
+      await _refreshing;
+    }
+    final result = _publish(partial, digest, authorized);
+    _refreshing = result
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() => _refreshing = null);
+    return result;
+  }
+
+  Future<IndexedBook> _publish(
+    File partial,
+    String digest,
+    bool Function() authorized,
+  ) async {
+    await _scan();
+    if (_sources.length >= limits.packages || _overflow) {
+      throw const FormatException('Catalog full');
+    }
+    final target = File(p.join(uploads!.path, '$digest.abook'));
+    final entry = await _load(
+      partial,
+      await partial.stat(),
+      publishTo: target,
+      expectedDigest: digest,
+      authorized: authorized,
+    );
+    _sources[target.path] = _SourceRecord(entry.sourceStat, entry, null);
+    _books[entry.id] = entry;
+    _knownIds.add(entry.id);
+    return entry;
+  }
+
+  bool _overflow = false;
 
   Future<void> refresh() {
     if (_closed) throw StateError('Library index is closed.');
@@ -126,16 +200,19 @@ class LibraryIndex {
     await cacheDirectory.create(recursive: true);
     final files = <File>[];
     var overflow = false;
-    await for (final entity in sourceDirectory.list(followLinks: false)) {
-      if (entity is File &&
-          p.extension(entity.path).toLowerCase() == '.abook') {
-        if (files.length >= limits.packages) {
-          overflow = true;
-          break;
+    for (final directory in [sourceDirectory, ?uploads]) {
+      await for (final entity in directory.list(followLinks: false)) {
+        if (entity is File &&
+            p.extension(entity.path).toLowerCase() == '.abook') {
+          if (files.length >= limits.packages) {
+            overflow = true;
+            break;
+          }
+          files.add(entity);
         }
-        files.add(entity);
       }
     }
+    _overflow = overflow;
     files.sort((a, b) => a.path.compareTo(b.path));
     _warnings.clear();
     if (overflow) {
@@ -160,10 +237,7 @@ class LibraryIndex {
       try {
         if (await FileSystemEntity.type(file.path, followLinks: false) !=
                 FileSystemEntityType.file ||
-            !p.equals(
-              p.dirname(await file.resolveSymbolicLinks()),
-              sourceDirectory.path,
-            )) {
+            !_allowed(await file.resolveSymbolicLinks())) {
           throw const FormatException('Source is not a regular library file.');
         }
         final entry = await _load(file, stat);
@@ -200,7 +274,13 @@ class LibraryIndex {
     }
   }
 
-  Future<IndexedBook> _load(File source, FileStat stat) async {
+  Future<IndexedBook> _load(
+    File source,
+    FileStat stat, {
+    File? publishTo,
+    String? expectedDigest,
+    bool Function()? authorized,
+  }) async {
     if (stat.size <= 0 ||
         stat.size > limits.packageBytes ||
         _cacheBytes + stat.size > limits.cacheBytes) {
@@ -227,6 +307,9 @@ class LibraryIndex {
       }
       final revision = (await sha256.bind(snapshot.openRead()).first)
           .toString();
+      if (expectedDigest != null && revision != expectedDigest) {
+        throw const FormatException('Upload checksum mismatch');
+      }
       await boundPackageDirectory(snapshot);
       input = InputFileStream(snapshot.path);
       final directory = ZipDirectory()..read(input);
@@ -305,6 +388,7 @@ class LibraryIndex {
           }
         }
       }
+      if (publishTo != null) await reserveUploadSpace(uploads!, expanded);
       final content = await Directory(p.join(cache.path, 'content')).create();
       for (final header in directory.fileHeaders) {
         final zip = header.file!;
@@ -362,6 +446,18 @@ class LibraryIndex {
       }
       final manifestFile = File(p.join(content.path, 'book.json'));
       final digest = await sha256.bind(manifestFile.openRead()).first;
+      if (publishTo != null) {
+        if (_sources.values.any((s) => s.book?.id == book.id) ||
+            await FileSystemEntity.type(publishTo.path, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+          throw const UploadConflict();
+        }
+        if (!authorized!()) throw const UploadConflict();
+        // Only this service owns the private upload directory. Files appear
+        // under their final name only after all manifest and CRC checks pass.
+        source = await source.rename(publishTo.path);
+        stat = await source.stat();
+      }
       _cacheBytes += stat.size + expanded;
       _metadataBytes += manifestBytes;
       retained = true;

@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly DoBooks encrypted snapshot
+
+[Timer]
+OnCalendar=*-*-* 20:35:00 UTC
+Persistent=true
+Unit=dobooks-backup.service
+
+[Install]
+WantedBy=timers.target

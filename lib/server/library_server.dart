@@ -8,6 +8,7 @@ import '../book.dart';
 import '../branding.dart';
 import 'auth.dart';
 import 'library_index.dart';
+import 'uploads.dart';
 
 export 'auth.dart' show PairingCode;
 export 'library_index.dart' show ServerIndexLimits;
@@ -16,7 +17,7 @@ class LibraryServerOptions {
   final Directory libraryDirectory, configurationDirectory;
   final String bindAddress, name;
   final int port;
-  final bool allowLanHttp, revokeClientsOnStart, syncProgress;
+  final bool allowLanHttp, revokeClientsOnStart, syncProgress, allowUploads;
   final String? certificatePath, privateKeyPath;
   final ServerIndexLimits limits;
   const LibraryServerOptions({
@@ -28,6 +29,7 @@ class LibraryServerOptions {
     this.allowLanHttp = false,
     this.revokeClientsOnStart = false,
     this.syncProgress = false,
+    this.allowUploads = false,
     this.certificatePath,
     this.privateKeyPath,
     this.limits = const ServerIndexLimits(),
@@ -84,6 +86,7 @@ class LibraryServer {
   final ServerAuth _auth;
   final LibraryIndex _index;
   final HttpServer _http;
+  Uploads? _uploads;
   final Set<Future<void>> _requests = {};
   final Set<HttpResponse> _responses = {};
   bool _stopping = false;
@@ -162,7 +165,16 @@ class LibraryServer {
         }
       }
       cache = await auth.privateDirectory.createTemp('cache-');
-      index = LibraryIndex(source, cache, limits: options.limits);
+      final uploads = await Uploads.prepare(
+        auth.privateDirectory,
+        options.allowUploads,
+      );
+      index = LibraryIndex(
+        source,
+        cache,
+        limits: options.limits,
+        uploads: uploads,
+      );
       await index.refresh();
       if (tls) {
         final context = SecurityContext()
@@ -180,6 +192,7 @@ class LibraryServer {
       http.autoCompress = false;
       http.idleTimeout = const Duration(seconds: 15);
       final server = LibraryServer._(options, auth, index, http);
+      if (options.allowUploads) server._uploads = Uploads(index, uploads!);
       http.listen(server._accept, onError: (Object _) {});
       return server;
     } catch (_) {
@@ -294,6 +307,19 @@ class LibraryServer {
         await _error(response, 401, 'Authentication required.');
         return;
       }
+      if (_uploads != null &&
+          parts.length == 3 &&
+          parts[0] == 'v1' &&
+          parts[1] == 'uploads') {
+        final epoch = _authEpoch;
+        final result = await _uploads!.handle(
+          request,
+          parts[2],
+          () => !_stopping && epoch == _authEpoch,
+        );
+        await _json(response, result);
+        return;
+      }
       if (parts.length < 2 || parts[0] != 'v1' || parts[1] != 'books') {
         await _error(response, 404, 'Unknown resource.');
         return;
@@ -313,6 +339,7 @@ class LibraryServer {
               },
           ],
           'warnings': _index.warnings,
+          if (_uploads != null) 'uploads': 1,
         });
         return;
       }
@@ -411,6 +438,9 @@ class LibraryServer {
       } else {
         await _error(response, 404, 'Unknown resource.');
       }
+    } on UploadFailure catch (e) {
+      response.persistentConnection = false;
+      await _tryError(response, e.status, 'Upload could not be accepted.');
     } on _BodyTooLarge {
       response.persistentConnection = false;
       await _tryError(response, 413, 'Request is too large.');
@@ -584,6 +614,7 @@ class LibraryServer {
     }
     await Future.wait(_requests.toList());
     try {
+      await _uploads?.close();
       await _index.close();
     } finally {
       await _auth.close();

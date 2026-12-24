@@ -1,0 +1,26 @@
+[Unit]
+Description=Encrypted DoBooks library and position backup
+After=dobooks.service
+RequiresMountsFor=/srv/dobooks/books /var/lib/dobooks/private /var/backups/dobooks
+StartLimitIntervalSec=2h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/flock -n /run/dobooks-backup/lock /usr/bin/python3 /opt/dobooks/backup.py save
+RuntimeDirectory=dobooks-backup
+RuntimeDirectoryMode=0700
+TimeoutStartSec=6h
+Restart=on-failure
+RestartSec=10min
+Nice=15
+IOSchedulingClass=idle
+ProtectSystem=strict
+ReadWritePaths=/var/backups/dobooks
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH

@@ -20,8 +20,8 @@ Budget for originals in /srv, private snapshots and expanded assets in /var, plu
 Upload just the Ubuntu tarball by SFTP to your home directory. Compare its SHA-256 against the local checksum list. From a regular login with sudo access, in a fresh directory, run the following commands. The installer creates the service account and sets the logged-in user as upload owner. It starts or restarts only DoBooks. Re-running it replaces the service files.
 
 ```bash
-sha256sum DoBooks-0.9.0-ubuntu-x64.tar.gz
-tar xzf DoBooks-0.9.0-ubuntu-x64.tar.gz
+sha256sum DoBooks-0.10.0-ubuntu-x64.tar.gz
+tar xzf DoBooks-0.10.0-ubuntu-x64.tar.gz
 cd dobooks
 sudo ./install.sh "$(id -un)"
 sudo systemctl status dobooks --no-pager
@@ -67,7 +67,9 @@ Allow time for DNS and certificate issuance. Expect the same public info and 401
 
 ## 4 · Add books
 
-On Windows choose **Library tools → Export books and reading data** or use an existing prepared .abook. Upload only the desired book to /srv/dobooks/books via SFTP, initially as `sample.abook.partial`. Once the transfer finishes, ensure the file belongs to group dobooks and is readable by that group. The directory normally supplies the group. Rename the file to publish it.
+After pairing, open **Online library → Upload book** on Windows and choose a prepared .abook. The Ubuntu unit enables `--allow-uploads` for all paired devices. The desktop command line server defaults to read-only. Transfers use the existing authenticated connection in 4 MiB chunks. Pause and select the same unchanged package again within 30 minutes to resume. One sending device can transfer at a time. Restarting the service discards an unfinished transfer. The size limit is 8 GiB per upload. The server checks free space on Linux, validates the SHA-256 and archive, then publishes the new book in `/var/lib/dobooks/private/uploads`. Duplicate files are skipped and conflicting IDs are rejected. There is no network delete or replace operation. Remove the flag and restart to disable new uploads while keeping completed books available.
+
+You can also transfer a file to /srv/dobooks/books via SFTP, initially as `sample.abook.partial`. Once the transfer finishes, ensure the file belongs to group dobooks and is readable by that group. The directory normally supplies the group. Rename the file to publish it.
 
 ```bash
 cd /srv/dobooks/books
@@ -75,7 +77,7 @@ chmod 640 sample.abook.partial
 sudo -u dobooks test -r sample.abook.partial && mv -n sample.abook.partial sample.abook
 ```
 
-Use **Refresh** in DoBooks. Only top-level .abook files are indexed. Use one edition per book ID. Keep partial transfers, reading backups, credentials and raw source materials out of the catalog. The service has no public upload interface.
+Use **Refresh** in DoBooks. Only top-level .abook files are indexed. Use one edition per book ID. Keep partial transfers, reading backups, credentials and raw source materials out of the catalog. Unauthenticated clients cannot upload books.
 
 ## 5 · Connect each device once
 
@@ -90,6 +92,30 @@ Copy the entire line into **Online library → Library invite** and tap **Connec
 ## Progress sync
 
 The unit enables `--sync-progress`. Readers exchange track and position on book open and save. Changes made offline are checked against the server when the book reconnects. If two readers changed position independently, choose which place to keep on reopening. Back up /var/lib/dobooks securely to preserve positions and registrations. Replacing a book package creates a separate server position for the new revision. The original .abook files stay read-only.
+
+## Encrypted nightly backups
+
+Install `age` on Ubuntu. On a trusted recovery machine, create a dedicated key with `age-keygen -o recovery.key` or use a protected existing recovery key. Keep the secret on the recovery machine and store a second copy securely elsewhere. Transfer only the public recipient file to the server. Each line should contain a public age recipient or an SSH public key.
+
+```bash
+sudo ./install-backup.sh /absolute/path/recipients.pub
+sudo systemctl list-timers dobooks-backup.timer
+sudo journalctl -u dobooks-backup.service -n 10 --no-pager
+```
+
+The installer makes the first encrypted snapshot and enables the timer at 20:35 UTC every day. A missed run is caught up at boot. The service keeps 14 completed snapshots under `/var/backups/dobooks`, including the source packages, uploaded books, server identity, registrations and reading positions. Incomplete uploads, pairing requests, logs and regenerated caches are excluded. Unchanged books use hard links to checked encrypted objects when recipients are unchanged. Each snapshot directory is complete. Rotation is performed only after the next snapshot is written. Check unit failures and disk capacity regularly.
+
+These snapshots reside on the same VPS. Copy a complete dated directory to a separate trusted machine to protect against disk or server loss. Preserve the directory name. Its contents include encrypted books and encrypted metadata with checksums. Never upload a decryption key to the server.
+
+### Restore drill
+
+Use the included Python script on a trusted recovery machine with Python 3.11+ and age on PATH. Specify the dated directory and a destination that does not exist. The script checks decrypted book hashes before publishing the restored directory. Keep decrypted contents private.
+
+```bash
+python3 backup.py restore /path/to/dobooks-TIMESTAMP-ID --identity /secure/recovery.key --dest /private/new-restore
+```
+
+For a real restore, stop DoBooks, preserve existing data for rollback and restore the verified `books/` to `/srv/dobooks/books` and `private/` to `/var/lib/dobooks/private`. Restore the configured upload owner's group-readable originals and restrict private data to the dobooks user. Restart DoBooks and check that a previously paired reader can open a title and see its position. Restoring an older identity can also restore revoked device access. Revoke and pair again if needed.
 
 ## Maintenance and rollback
 

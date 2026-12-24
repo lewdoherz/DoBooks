@@ -6,7 +6,7 @@ RequiresMountsFor=/srv/dobooks/books
 [Service]
 User=dobooks
 Group=dobooks
-ExecStart=/opt/dobooks/dobooks-server --bind 127.0.0.1 --port 8765 --library /srv/dobooks/books --config /var/lib/dobooks --name DoBooks --invite-inbox --sync-progress
+ExecStart=/opt/dobooks/dobooks-server --bind 127.0.0.1 --port 8765 --library /srv/dobooks/books --config /var/lib/dobooks --name DoBooks --invite-inbox --sync-progress --allow-uploads
 StateDirectory=dobooks
 StateDirectoryMode=0700
 Restart=on-failure

@@ -69,6 +69,7 @@ void main() {
           key,
           '--invite-inbox',
           '--sync-progress',
+          '--allow-uploads',
           '--name',
           'Smoke',
         ]);
@@ -186,9 +187,44 @@ void main() {
         await remote.releasePlayback(book);
       }
       await remote.downloadBook(saved, entry);
+      if (env['DOBOOKS_UPLOAD_SAMPLE'] case final sample?) {
+        final file = File(sample);
+        expect(await file.length(), greaterThan(4 * 1024 * 1024));
+        expect(remote.canUpload(saved), isTrue);
+        void pause() {
+          final upload = remote.upload;
+          if (upload != null && upload.sent > 0 && !upload.cancelled) {
+            upload.cancel();
+          }
+        }
+
+        remote.addListener(pause);
+        await expectLater(
+          remote.uploadBook(saved, file),
+          throwsA(
+            isA<RemoteLibraryException>().having(
+              (e) => e.code,
+              'code',
+              'upload-cancelled',
+            ),
+          ),
+        );
+        remote.removeListener(pause);
+        expect((await copy.refresh(paired)).length, 1);
+        expect(await remote.uploadBook(saved, file), isTrue);
+        expect(await remote.uploadBook(saved, file), isFalse);
+        final uploaded = (await copy.refresh(paired))
+            .singleWhere((e) => e.id != entry.id);
+        final streamed = await copy.openBook(paired, uploaded);
+        expect(streamed.isRemote, isTrue);
+        await copy.releasePlayback(streamed);
+        await stop();
+        await start();
+        expect((await copy.refresh(paired)).length, 2);
+      }
       await stop();
       expect((await remote.openBook(saved, entry)).isRemote, isFalse);
     },
-    timeout: const Timeout(Duration(minutes: 2)),
+    timeout: const Timeout(Duration(minutes: 6)),
   );
 }

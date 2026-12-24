@@ -69,6 +69,9 @@ class RemoteTransport {
     Map<String, dynamic>? body,
     Map<String, String> headers = const {},
     void Function(HttpClientRequest request)? onRequest,
+    Stream<List<int>>? data,
+    int? size,
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     try {
       final request = await client
@@ -90,7 +93,12 @@ class RemoteTransport {
         request.contentLength = bytes.length;
         request.add(bytes);
       }
-      return await request.close().timeout(const Duration(seconds: 20));
+      if (data != null) {
+        request.headers.contentType = ContentType.binary;
+        request.contentLength = size!;
+        await request.addStream(data).timeout(timeout);
+      }
+      return await request.close().timeout(timeout);
     } catch (_) {
       throw const RemoteLibraryException(
         'network',
@@ -118,6 +126,13 @@ class RemoteTransport {
     if (response.statusCode != HttpStatus.ok) {
       throw remoteHttpFailure(response.statusCode);
     }
+    return readJson(response, maximumBytes);
+  }
+
+  static Future<Map<String, dynamic>> readJson(
+    HttpClientResponse response,
+    int maximumBytes,
+  ) async {
     if (response.contentLength > maximumBytes) {
       throw const RemoteLibraryException(
         'protocol',

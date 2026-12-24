@@ -12,6 +12,7 @@ import 'library.dart';
 import 'remote_cover.dart';
 import 'remote_media.dart';
 import 'remote_models.dart';
+import 'remote_upload.dart';
 
 export 'remote_models.dart';
 
@@ -22,6 +23,10 @@ class RemoteLibrary extends ChangeNotifier {
   List<RemoteServerConfig> _servers = [];
   Map<String, List<RemoteBookEntry>> _catalogs = {};
   Future<void> _changing = Future.value();
+  RemoteUpload? _upload;
+  RemoteUpload? get upload => _upload;
+  final _writable = <String>{};
+  bool canUpload(RemoteServerConfig server) => _writable.contains(server.id);
   RemoteDownloadStatus? _download;
   HttpClient? _downloadClient;
   Future<ReaderBook>? _downloadFuture;
@@ -388,6 +393,11 @@ class RemoteLibrary extends ChangeNotifier {
             'books',
           ]);
           final entries = _decodeCatalog(response['books']);
+          if (response['uploads'] == 1) {
+            _writable.add(server.id);
+          } else {
+            _writable.remove(server.id);
+          }
           await _change(() async {
             if (!_servers.any(
               (saved) =>
@@ -407,6 +417,54 @@ class RemoteLibrary extends ChangeNotifier {
           client.close(force: true);
         }
       });
+
+  Future<bool> uploadBook(RemoteServerConfig server, File file) => _safe(
+    () async {
+      _ensureOpen();
+      server = _validateServer(server);
+      if (_upload != null) {
+        throw const RemoteLibraryException(
+          'busy',
+          'An upload is already running.',
+        );
+      }
+      if (!canUpload(server) ||
+          !_servers.any(
+            (s) =>
+                s.id == server.id &&
+                s.serverId == server.serverId &&
+                s.baseUrl == server.baseUrl &&
+                s.token == server.token,
+          )) {
+        throw const RemoteLibraryException(
+          'upload',
+          'Refresh a paired library with uploads enabled.',
+        );
+      }
+      final operation = _upload = RemoteUpload(server, file, () {
+        if (!_closed) notifyListeners();
+      });
+      notifyListeners();
+      try {
+        await _identity(operation.client, server);
+        final added = await operation.send();
+        await refresh(server);
+        return added;
+      } catch (_) {
+        if (operation.cancelled) {
+          throw const RemoteLibraryException(
+            'upload-cancelled',
+            'Upload paused. Choose the same book within 30 minutes to resume.',
+          );
+        }
+        rethrow;
+      } finally {
+        operation.client.close(force: true);
+        _upload = null;
+        if (!_closed) notifyListeners();
+      }
+    },
+  );
 
   Future<ReaderBook?> _local(String id) async {
     remoteBookId(id);
@@ -771,6 +829,7 @@ class RemoteLibrary extends ChangeNotifier {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _upload?.cancel();
     _playbackGeneration++;
     cancelDownload();
     await _covers?.close();

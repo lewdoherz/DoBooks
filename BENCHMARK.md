@@ -51,6 +51,20 @@ A second pass uses all available Precision cues. It checks that no original cue 
 
 Check that book and narration cover the same chapters. With partial recordings, prepare both packages from an EPUB whose reading order covers just the recorded chapters. The matcher can reject a chapter excerpt paired with a full novel.
 
+### Listen without seeing predictions
+
+The offline review tool uses PyAV from the preparation worker. Supply one blank review sheet and a package with exactly the same ordered audio, text blocks and durations. For a multi-book comparison, split the sheet by book first. Use a new file for each independent reviewer.
+
+```powershell
+& $python scripts/listening_review.py path/to/precision.abook build/bench/hybrid/review.csv --out build/bench/listen.html --seed 92
+```
+
+Open the generated HTML locally. It randomizes the review order and the position of each word within a five-second window. Only clip-relative times are shown. Listen to the whole clip and then place the marker on the waveform. Use **From marker** and **Around marker** to check it. Adjust in 10 ms steps or with the slider. Mark the first audible onset of the highlighted word, choose **Word absent** for a clear substitution or omission, or choose **Unsure** for an ambiguous boundary. The ordinary shared-span comparison only accepts onset labels or blanks. Export the CSV before closing. It converts the marks to track-relative milliseconds and preserves the original fields. Browser storage is optional.
+
+**Keep this page private.** Unlike the numeric reports, it contains short clips from the book and the surrounding text. It runs without a server. The clips can be heard by anyone with the file. Do not commit or distribute generated review pages.
+
+Use the exported CSV with `--labels`. For a separate machine-assisted review, a sheet with a `model_start_ms` column instead of `human_start_ms` can be passed with `--model-labels`. It is scored separately. Blank entries remain uncertain, and omissions are counted separately from onset errors. A label recorded with model assistance should never be treated as an independent human measurement.
+
 ### Check playback indexing after preparation
 
 The optional Flutter smoke test imports a finished Hybrid package into a disposable library. It reopens the book, checks local track files, and verifies highlight lookup at the start and last millisecond of every cue. Ensure the temporary directory has space for the unpacked book.
