@@ -1,19 +1,19 @@
 # DoBooks
 
-**DoBooks 0.8.0** adds shared reading positions to personal libraries, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.9.0 preview** adds optional Hybrid timing. [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
-The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with either **Precision** speech recognition or **Fast** acoustic matching. Both produce the same portable `.abook` format.
+The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local 0.8.0 packages live in `dist/0.8.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.9.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Use **Online library** to stream from a [personal Ubuntu VPS](deploy/ubuntu/README.md) or keep an offline copy on Windows or Android. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
-Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision on matching packages. The benchmark works offline.
+Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision, measure Hybrid recovery and score independent listening reviews. The benchmark works offline.
 
 ## Workflow
 
 1. **Windows:** choose **Prepare on this PC**, a DRM-free EPUB, and its audiobook files. Files are naturally sorted when added; use **Move earlier** to correct their order.
-2. Choose **Precision** (default) or **Fast** (experimental). Fast works offline without a model download or a GPU. It uses the EPUB language for `auto` and accepts an explicit narration language. For Precision in English leave **small.en + English word timing** selected and the language on `auto`. If the models are missing, use **Download selected model** once. The app selects **CUDA** and **float16** on detected compatible NVIDIA systems with the required runtime, otherwise **CPU** and **int8**. For other languages use a multilingual model.
+2. Choose **Precision** (default), **Fast** or **Hybrid** (experimental). Fast works offline without a model download or a GPU. It uses the EPUB language for `auto` and accepts an explicit narration language. For Precision in English leave **small.en + English word timing** selected and the language on `auto`. If the models are missing, use **Download selected model** once. The app selects **CUDA** and **float16** on detected compatible NVIDIA systems with the required runtime, otherwise **CPU** and **int8**. For other languages use a multilingual model.
 3. Press **Create reading book** and choose an output folder. Preparation writes a new `.abook` file, with a numbered name if necessary; original inputs and existing packages are not overwritten.
 4. Press **Import and read**. The package contains the ebook text, illustrations, encoded audio and timing. Source files are left intact. Copy the package to another computer or Android device for playback.
 5. **Android:** transfer the `.abook`, press **Open reading book**, and select it with the document picker. Android imports and plays prepared books only; it contains no Python, transcription worker, speech models, translation, or secondary subtitle controls.
@@ -28,13 +28,19 @@ Select a word or passage (long press on Android, select and right-click on Windo
 
 On Android, Media3 keeps playback running when you leave the app or turn off the screen. Use system media controls to pause and resume. Closing the reader or dismissing the app from Recents ends the session. Reopening a book restores progress in a paused state.
 
+### Hybrid preparation
+
+Select **Hybrid** on Windows or set `"engine": "hybrid"` in a Precision request. DoBooks keeps every Precision timing and uses Fast to look for short, complete runs of one to four missing words. Both engines must agree on nearby words within the same track and paragraph. A poor match or an unavailable Fast runtime leaves the Precision result intact and adds a warning. The second pass takes extra time.
+
+Open **Alignment details** to see how many timings were estimated separately from recognized words. Compare the **(Hybrid)** copy before making it your preferred book. It has its own ID and progress. Existing books are left intact. See the [preview notes](RELEASE_0.9.0.md).
+
 ### Fast preparation
 
 Use Fast for a matching, unabridged ebook and recording. This Windows worker runs the full Libri matching pass before writing a portable package. It analyzes speech patterns in a stream of overlapping audio windows and maps reliable intervals to the original text. A book needs at least 135 seconds of audio and sufficient Latin or Cyrillic text. Short inputs, different editions and abridgements may fail. English, Spanish and Romanian have dedicated spelling rules. Other supported scripts use general rules.
 
 **Alignment details** reports the share of audio mapped by Fast. Precision displays matched recognition words. These percentages measure different things. Neither measures word timing accuracy. Try Precision if highlights jump in dialogue or around pauses. Fast writes a separate file with a **(Fast)** suffix and a new book ID. Both versions can stay in the library.
 
-For the CLI, set `"engine": "fast"` in the request below and omit the model, device and compute type. Supplied transcripts are only accepted with Precision, the default when `engine` is omitted.
+For the CLI, set `"engine": "fast"` in the request below and omit the model, device and compute type. Precision and Hybrid accept supplied transcripts. Precision is the default when `engine` is omitted.
 
 The [Fast implementation notes](worker/fast/README.md) describe build tools, upstream sources and verification.
 
@@ -95,9 +101,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.8.0/DoBooks-0.8.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.9.0/DoBooks-0.9.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.8.0/DoBooks-Preview-0.8.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.9.0/DoBooks-Preview-0.9.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
@@ -166,7 +172,7 @@ Each device keeps a local position by book ID. On a personal server with `--sync
 - Audio selection accepts MP3, M4B, M4A, WAV, FLAC, OGG and AAC. Preparation uses PyAV; playback uses native platform decoders, so recognition of an extension does not guarantee that a particular encoding will play. Native failures are displayed.
 - Precision matches recognized speech conservatively. Ambiguous passages, narration additions, different editions and recognition errors can leave gaps. Precision coverage measures the fraction of recognized words matched.
 - The English timing path processes 180 seconds at a time. Whisper clips split near quiet spots and retain the audio timeline. A second recognizer checks nearby words against acoustic letter peaks and can recover missing matches between anchors in the same track. This avoids applying one timing offset to an entire book.
-- Standard preparation uses 90-second chunks. It trims early highlights after clear pauses and can delay a chunk by up to 120 ms when several gaps show a consistent lead. Word boundaries remain estimates in both modes.
+- Standard preparation uses 90-second chunks. It trims early highlights after clear pauses and can delay a chunk by up to 120 ms when several gaps show a consistent lead. Word boundaries remain estimates.
 - On Android, a coarse MP3 seek table can make playback diverge from its reported position after seeking or resuming. For verified constant-bitrate MPEG-1 Layer III tracks with a supported LAME Info header, packaging omits that optional table and updates the tag checksum. The encoded frames are copied unchanged. Variable-bitrate and unrecognized formats are copied as supplied. Existing packages need rebuilding to benefit from this change.
 - Chapter names come from the EPUB 3 navigation table or EPUB 2 NCX, including links to sections within a file. The importer also uses headings, groups untitled continuations and falls back to readable section labels. Existing packages retain the chapter names and timings stored when they were prepared.
 - EPUB limits: 20,000 entries, 128 MiB per expanded entry and 512 MiB total expanded content. Reader packages allow 100,000 entries, a 64 MiB manifest and 64 GiB expanded content.

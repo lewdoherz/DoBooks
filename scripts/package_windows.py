@@ -40,6 +40,13 @@ def main():
     for src, dst in [('libri/LICENSE', 'Libri-MIT.txt'), ('NOTICE.txt', 'NOTICE.txt')]:
         if digest(ROOT/'worker/fast'/src) != digest(runtime/'fast'/dst):
             parser.error('Incorrect Fast attribution')
+    java_notice = (runtime/'fast/TEMURIN-SOURCE.txt').read_text(encoding='ascii')
+    java_source = 'OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz'
+    java_hash = '427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c'
+    if (f'https://github.com/lewdoherz/DoBooks/releases/download/v{version}/{java_source}' not in java_notice
+            or java_hash not in java_notice or not (dist/java_source).is_file()
+            or digest(dist/java_source) != java_hash):
+        parser.error('Missing or incorrect Temurin source archive or notice')
     files = {}
     for path in sorted(release.rglob('*')):
         if not path.is_file():

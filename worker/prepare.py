@@ -13,6 +13,7 @@ import zipfile
 
 from alignment import align
 from fast_alignment import align_fast
+from hybrid import fill_gaps
 from epub import read_epub
 from cuda_runtime import configure_windows_cuda
 from timing import frame_levels, refine_times
@@ -179,8 +180,15 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
         batched = BatchedInferencePipeline(model=engine)
         timing = None
     transcripts = []
+    total_ms = sum(durations)
+    elapsed_ms = 0
     for track, path in enumerate(paths):
-        progress(f"Transcribing track {track + 1}/{len(paths)}: {path.name}", 0.2 + 0.6 * track / len(paths))
+        # Intro tracks can be a few seconds beside hour-long chapters.
+        # Weight progress by the recorded duration, including silent chunks.
+        def position(ms=0):
+            return 0.2 + 0.6 * (elapsed_ms + min(durations[track], max(0, ms))) / total_ms
+
+        progress(f"Transcribing track {track + 1}/{len(paths)}: {path.name}", position())
         words = []
         acoustic_track = []
         known_english = timing_available and (language == "en" or not engine.model.is_multilingual)
@@ -192,10 +200,12 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
                 precise = detected == "en" and confidence >= 0.8
             if precise:
                 if timing is None:
-                    progress("Loading English acoustic word timing", 0.2 + 0.6 * track / len(paths))
+                    progress("Loading English acoustic word timing", position())
                     timing = acoustic.load_model(companion, device)
                 clips = acoustic.speech_clips(samples)
                 if not clips:
+                    progress(f"Transcribing track {track + 1}/{len(paths)}",
+                             position(1000 * (offset + len(samples) / 16000)))
                     continue
                 segments, _ = batched.transcribe(
                     samples, language="en", word_timestamps=True, beam_size=3,
@@ -213,8 +223,8 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
                     if (0 <= word.start < word.end <= chunk_duration
                             and round(end * 1000) <= durations[track]):
                         chunk_words.append({"word": word.word, "start": start, "end": end})
-                fraction = min(1.0, max(0.0, (offset + segment.end) * 1000 / durations[track]))
-                progress(f"Transcribing track {track + 1}/{len(paths)}", 0.2 + 0.6 * (track + fraction) / len(paths))
+                progress(f"Transcribing track {track + 1}/{len(paths)}",
+                         position(1000 * (offset + min(segment.end, chunk_duration))))
             timed = normalize_words(chunk_words, durations[track], f"transcription track {track + 1}")
             stop_ms = min(durations[track], round((offset + chunk_duration) * 1000))
             offset_ms = round(offset * 1000)
@@ -226,6 +236,7 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
                 refine_times(timed, frame_levels(samples), offset_ms, stop_ms)
             words.extend(timed)
         transcripts.append(words)
+        elapsed_ms += durations[track]
         if secondary is not None and timing_available:
             secondary.append(acoustic_track)
     return transcripts
@@ -294,7 +305,7 @@ def prepare(request_path: Path):
         if not path.is_file():
             raise PreparationError(f"Input file does not exist: {path}")
     engine = request.get("engine", "precision")
-    if engine not in ("precision", "fast"):
+    if engine not in ("precision", "fast", "hybrid"):
         raise PreparationError("Unknown preparation engine")
     if engine == "fast" and request.get("transcript"):
         raise PreparationError("Use Precision with supplied transcript timing")
@@ -311,8 +322,26 @@ def prepare(request_path: Path):
         transcripts = transcribe(audio, durations, request, secondary)
         progress("Aligning unique ebook anchors and timed words", 0.82)
         cues, alignment = align_transcripts(ebook.blocks, transcripts, secondary)
+    if engine == "hybrid":
+        # Keep Precision diagnostics separate. Recovered cues are estimates,
+        # not additional recognized words.
+        alignment.update(engine="hybrid", hybridAdded=0)
+        try:
+            def hybrid_progress(message, value=None):
+                progress(message, 0.83 + 0.08 * max(0, min(1, value or 0)))
+            supplemental, details = align_fast(
+                ebook, audio, durations, request.get("language") or "auto", hybrid_progress)
+            merged = fill_gaps(ebook.blocks, cues, supplemental)
+            alignment["hybridAdded"] = len(merged) - len(cues)
+            alignment["hybridMappedAudioFraction"] = details["mappedAudioFraction"]
+            cues = merged
+            progress(f"Hybrid recovered {alignment['hybridAdded']} additional word cues", 0.91)
+        except (ValueError, OSError) as error:
+            warning = f"Fast pass unavailable. Kept Precision cues. {error}"
+            alignment["warnings"].append(warning)
+            progress(warning, 0.91)
     alignment["warnings"] = ebook.warnings + alignment["warnings"]
-    if engine == "precision" and not request.get("transcript"):
+    if engine in ("precision", "hybrid") and not request.get("transcript"):
         alignment["warnings"].append("Boundary words or out-of-range recognizer timestamps may be omitted.")
     tracks = []
     for index, (path, duration) in enumerate(zip(audio, durations)):
@@ -325,6 +354,7 @@ def prepare(request_path: Path):
     progress("Packaging portable book and original audio", 0.92)
     adjusted = publish_archive(output, book, audio, ebook.images)
     emit("done", output=str(output), engine=engine, mappedAudioFraction=alignment.get("mappedAudioFraction"),
+         hybridAdded=alignment.get("hybridAdded"),
          matchedWords=alignment["matchedWords"], recognizedWords=alignment.get("recognizedWords"),
          englishTiming=any(secondary), mp3SeekTablesRemoved=adjusted)
 

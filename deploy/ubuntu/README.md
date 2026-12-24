@@ -1,6 +1,6 @@
 # DoBooks on Ubuntu x86_64
 
-This private setup assumes Ubuntu 24.04, systemd, Python 3, and a Caddy gateway using host networking in an existing Compose directory. The service only listens on 127.0.0.1 port 8765. DoBooks on PC, phone and tablet can all stream from it. Version 0.8 clients share a position for each book revision across all paired devices. Use this as one person's library. Downloads, playback speed and appearance stay on each device. No Windows host needs to stay running.
+This private setup assumes Ubuntu 24.04, systemd, Python 3, and a Caddy gateway using host networking in an existing Compose directory. The service only listens on 127.0.0.1 port 8765. DoBooks on PC, phone and tablet can all stream from it. Clients since 0.8 share a position for each book revision across all paired devices. Use this as one person's library. Downloads, playback speed and appearance stay on each device. No Windows host needs to stay running.
 
 ## 1 · Before installing
 
@@ -20,8 +20,8 @@ Budget for originals in /srv, private snapshots and expanded assets in /var, plu
 Upload just the Ubuntu tarball by SFTP to your home directory. Compare its SHA-256 against the local checksum list. From a regular login with sudo access, in a fresh directory, run the following commands. The installer creates the service account and sets the logged-in user as upload owner. It starts or restarts only DoBooks. Re-running it replaces the service files.
 
 ```bash
-sha256sum DoBooks-0.8.0-ubuntu-x64.tar.gz
-tar xzf DoBooks-0.8.0-ubuntu-x64.tar.gz
+sha256sum DoBooks-0.9.0-ubuntu-x64.tar.gz
+tar xzf DoBooks-0.9.0-ubuntu-x64.tar.gz
 cd dobooks
 sudo ./install.sh "$(id -un)"
 sudo systemctl status dobooks --no-pager

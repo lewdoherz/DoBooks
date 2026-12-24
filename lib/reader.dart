@@ -1142,7 +1142,9 @@ class _ReaderScreenState extends State<ReaderScreen>
           else
             '${_book.alignment['matchedWords'] ?? _book.cues.length} of '
                 '${_book.alignment['recognizedWords'] ?? 'unknown'} recognized words have ebook timing.',
-          'This is matching coverage, not an accuracy score. Unmatched passages remain readable without highlights.',
+          if (_book.alignment['hybridAdded'] case final int count)
+            'Hybrid · $count additional timings from Fast. Precision timings are unchanged.',
+          'Coverage measures how much could be matched. Unmatched passages remain readable without highlights.',
           ...(_book.alignment['warnings'] is List
               ? (_book.alignment['warnings'] as List).whereType<String>()
               : <String>[]),

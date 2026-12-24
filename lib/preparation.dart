@@ -26,7 +26,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
   String _device = 'cpu';
   String _compute = 'int8';
   bool _deviceChosen = false;
-  bool _fast = false;
+  String _engine = 'precision';
+  bool get _fast => _engine == 'fast';
   bool _busy = false;
   bool _cancelled = false;
   String? _error;
@@ -168,7 +169,11 @@ class _PreparationScreenState extends State<PreparationScreen> {
         );
         if (folder == null || !mounted) return;
         final stem = p.basenameWithoutExtension(_ebook!);
-        final name = _fast ? '$stem (Fast)' : stem;
+        final name = switch (_engine) {
+          'fast' => '$stem (Fast)',
+          'hybrid' => '$stem (Hybrid)',
+          _ => stem,
+        };
         output = p.join(folder, '$name.abook');
         var number = 2;
         while (await File(output!).exists()) {
@@ -219,7 +224,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
             'ebook': _ebook,
             'audio': _audio,
             'output': output,
-            'engine': _fast ? 'fast' : 'precision',
+            'engine': _engine,
             'language': language,
             if (!_fast) ...{
               'model': model,
@@ -268,6 +273,9 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 _logs.add(
                   'Android seeking corrected for $adjusted MP3 ${adjusted == 1 ? "track" : "tracks"}.',
                 );
+              }
+              if (event['hybridAdded'] case final int added) {
+                _logs.add('Hybrid added $added word timings.');
               }
               final fraction = event['mappedAudioFraction'];
               _logs.add(
@@ -338,7 +346,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Choose an EPUB and its matching audiobook. Both modes work locally and keep the original ebook text and formatting.',
+                'Choose an EPUB and its matching audiobook. All three modes work locally and preserve the original ebook text and formatting.',
               ),
               const SizedBox(height: 24),
               Wrap(
@@ -405,25 +413,37 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 12),
-              SegmentedButton<bool>(
+              SegmentedButton<String>(
                 segments: const [
                   ButtonSegment(
-                    value: false,
+                    value: 'precision',
                     label: Text('Precision'),
                     icon: Icon(Icons.graphic_eq),
                   ),
                   ButtonSegment(
-                    value: true,
+                    value: 'fast',
                     label: Text('Fast'),
                     icon: Icon(Icons.bolt_outlined),
                   ),
+                  ButtonSegment(
+                    value: 'hybrid',
+                    label: Text('Hybrid'),
+                    icon: Icon(Icons.auto_fix_high),
+                  ),
                 ],
-                selected: {_fast},
+                selected: {_engine},
                 onSelectionChanged: _busy
                     ? null
-                    : (selection) => setState(() => _fast = selection.single),
+                    : (selection) => setState(() => _engine = selection.single),
               ),
               const SizedBox(height: 12),
+              if (_engine == 'hybrid')
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Experimental · Runs Precision first, then uses Fast to fill short gaps between matching words. Existing timings stay fixed. Requires a speech model and takes longer than Precision.',
+                  ),
+                ),
               if (_fast)
                 const Text(
                   'Experimental · Matches speech patterns to the ebook offline, with no model download. Best for unabridged books in Latin or Cyrillic scripts. Auto uses the EPUB language. Use Precision for short recordings or if word timing drifts.',

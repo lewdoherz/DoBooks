@@ -35,3 +35,27 @@ A positive signed difference means Fast starts later. Absolute gaps use the medi
 Human-reference errors use each engine's predicted onset minus the supplied time. Duplicate, unrelated, ambiguous and out-of-track labels fail validation. The report shows the number of usable labels. Scores apply to the reviewed shared spans. Check omissions separately.
 
 Before changing defaults, compare several independent titles including dialogue, long silences, multiple narrators and chapter changes. Reuse labels for subsequent engine builds only with the same audio and text fingerprint. Measure preparation runtime separately on the same hardware.
+
+## Hybrid recovery test
+
+Use the original Precision and Fast packages from the same edition. The script runs the Hybrid merge itself. It accepts older Precision exports with no engine label and expects the second input to carry Fast metadata. No model or GPU is needed.
+
+```powershell
+& $python scripts/hybrid_benchmark.py path/to/precision.abook path/to/fast.abook --gaps 200 --seed 80 --out build/bench/hybrid
+& $python scripts/hybrid_benchmark.py path/to/precision.abook path/to/fast.abook --gaps 200 --seed 80 --labels build/bench/hybrid/review.csv --out build/bench/hybrid-scored
+```
+
+The first pass hides up to 200 disjoint spans of each length from one to four Precision cues. It chooses them before consulting Fast, keeps an anchor on each side and stays inside each track and block. See `report.html` for complete gaps, recovered words and median and 95th percentile absolute start offsets. Only recovered cues contribute to those timing differences. They measure agreement with the hidden Precision cues. Real gaps can have different causes.
+
+A second pass uses all available Precision cues. It checks that no original cue changed and rejects overlaps or duplicate new spans. The review sheet samples up to 60 **new** timings. It contains no text or exact predictions. Locate the word as described above and enter the audible onset in `human_start_ms`, enter `absent` for a clearly unspoken word or leave uncertain rows empty. Save a copy. The second command scores it with the same inputs. Unspoken words are counted separately from the timing statistics.
+
+Check that book and narration cover the same chapters. With partial recordings, prepare both packages from an EPUB whose reading order covers just the recorded chapters. The matcher can reject a chapter excerpt paired with a full novel.
+
+### Check playback indexing after preparation
+
+The optional Flutter smoke test imports a finished Hybrid package into a disposable library. It reopens the book, checks local track files, and verifies highlight lookup at the start and last millisecond of every cue. Ensure the temporary directory has space for the unpacked book.
+
+```powershell
+$env:DOBOOKS_HYBRID_PACKAGE = 'D:\Books\sample (Hybrid).abook'
+flutter test tool/hybrid_smoke_test.dart
+```

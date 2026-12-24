@@ -39,6 +39,34 @@ if ($BundleJava -and !(Test-Path "$out\java\bin\java.exe")) {
     & "$jdk\bin\jlink.exe" --add-modules java.base --strip-debug --no-man-pages --no-header-files --output "$out\java"
     if ($LASTEXITCODE) { throw 'Fast Java runtime creation failed.' }
 }
+if ($BundleJava) {
+    $metadata = "$out\java\TEMURIN-BUILD.txt"
+    $versionFile = "$jdk\release"
+    $jdkInfo = Get-Content -Raw -LiteralPath $versionFile
+    if ($jdkInfo -match '(?m)^IMPLEMENTOR_VERSION="Temurin-21\.0\.13\.1\+2"\r?$') {
+        # The jlink release file contains only the Java version and modules.
+        # Check the actual runtime before advertising a specific source build.
+        $runtimeVersion = & "$out\java\bin\java.exe" --version
+        if ($LASTEXITCODE -or ($runtimeVersion -join ' ') -notmatch 'Temurin-21\.0\.13\.1\+2\b') {
+            throw 'The cached Fast runtime differs from the JDK. Rebuild worker/build/fast/java.'
+        }
+        Copy-Item -LiteralPath $versionFile -Destination $metadata -Force
+        $version = ([regex]::Match((Get-Content (Join-Path (Split-Path -Parent $worker) 'pubspec.yaml') -Raw), '(?m)^version:\s*(\d+\.\d+\.\d+)')).Groups[1].Value
+        @"
+DoBooks Fast includes a reduced Eclipse Temurin Java runtime.
+Eclipse Adoptium, Windows x64, 21.0.13.1+2-LTS
+OpenJDK sources for the bundled runtime
+https://github.com/lewdoherz/DoBooks/releases/download/v$version/OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz
+SHA-256 427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c
+The upstream build metadata is in java/TEMURIN-BUILD.txt.
+See java/legal/java.base for licence texts.
+The DoBooks runtime is generated from that JDK using
+jlink --add-modules java.base --strip-debug --no-man-pages --no-header-files --output java
+"@ | Set-Content -LiteralPath "$out\TEMURIN-SOURCE.txt" -Encoding ascii
+    } else {
+        Write-Warning 'For redistribution, supply the corresponding source of your Java runtime.'
+    }
+}
 if (!$Zig) {
     $Zig = @("$worker\build\compilers\ziglang\zig.exe", "$worker\build\zig-tools\ziglang\zig.exe", (Get-Command zig.exe -ErrorAction SilentlyContinue).Source) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 }

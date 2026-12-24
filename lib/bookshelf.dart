@@ -23,7 +23,11 @@ class ShelfBook extends StatelessWidget {
     final timeline = BookTimeline(book.tracks.map((t) => t.durationMs));
     final total = timeline.totalMs;
     final files = book.tracks.length;
-    final mode = book.alignment['engine'] == 'fast' ? 'Fast · ' : '';
+    final mode = switch (book.alignment['engine']) {
+      'fast' => 'Fast · ',
+      'hybrid' => 'Hybrid · ',
+      _ => '',
+    };
     final minutes = total == null ? 0 : total ~/ 60000;
     final duration = total == null
         ? '$files audio ${files == 1 ? "file" : "files"}'
