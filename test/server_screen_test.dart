@@ -37,6 +37,10 @@ void main() {
       );
       expect(fields.any((field) => field.controller?.text == '8765'), isTrue);
       expect(
+        fields.any((field) => field.controller?.text == 'DoBooks library'),
+        isTrue,
+      );
+      expect(
         tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
         isFalse,
       );

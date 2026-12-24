@@ -1,0 +1,105 @@
+# DoBooks on Ubuntu x86_64
+
+This private setup assumes Ubuntu 24.04, systemd, Python 3, and a Caddy gateway using host networking in an existing Compose directory. The service only listens on 127.0.0.1 port 8765. DoBooks on PC, phone and tablet can all stream from it. Version 0.8 clients share a position for each book revision across all paired devices. Use this as one person's library. Downloads, playback speed and appearance stay on each device. No Windows host needs to stay running.
+
+## 1 · Before installing
+
+Choose a dedicated DNS name such as `books.example.com` and point it at the gateway. Substitute the actual name in the commands below. Only publish an AAAA record if IPv6 reaches this gateway. Keep TCP 8765 closed externally. Use the gateway's existing HTTPS ports. Confirm this is the intended machine and that the service name, paths and local port are free before first installation.
+
+```bash
+uname -m
+df -h /srv /var
+sudo ss -ltn 'sport = :8765'
+command -v python3
+```
+
+Budget for originals in /srv, private snapshots and expanded assets in /var, plus headroom. For packages containing compressed audio this can approach three times the uploaded size. The default shared snapshot cache limit is 128 GiB. Start with one book. Keep separate backups of originals.
+
+## 2 · Copy and start the service
+
+Upload just the Ubuntu tarball by SFTP to your home directory. Compare its SHA-256 against the local checksum list. From a regular login with sudo access, in a fresh directory, run the following commands. The installer creates the service account and sets the logged-in user as upload owner. It starts or restarts only DoBooks. Re-running it replaces the service files.
+
+```bash
+sha256sum DoBooks-0.8.0-ubuntu-x64.tar.gz
+tar xzf DoBooks-0.8.0-ubuntu-x64.tar.gz
+cd dobooks
+sudo ./install.sh "$(id -un)"
+sudo systemctl status dobooks --no-pager
+curl -fsS http://127.0.0.1:8765/v1/info
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/v1/books
+```
+
+Wait for the first scan to finish. The info response should identify DoBooks and the books request should return 401. Use `sudo journalctl -u dobooks -n 40 --no-pager` if startup fails. The read-only service uses /srv/dobooks/books for input. Its private state and device registrations live in /var/lib/dobooks. Keep that directory private.
+
+## 3 · Add one site to the shared gateway
+
+These commands assume the Compose service is called gateway, uses host networking, has admin disabled, and bind mounts ./Caddyfile to /etc/caddy/Caddyfile. Substitute your gateway directory for ~/gateway-stack and check the actual Compose file first. The loopback upstream requires host networking. Recreating this gateway briefly affects all sites using it. Schedule that step accordingly.
+
+```bash
+cd ~/gateway-stack
+sudo docker compose ps gateway
+backup="Caddyfile.before-dobooks-$(date +%Y%m%d-%H%M%S)"
+cp -p Caddyfile "$backup"
+echo "$backup"
+```
+
+Append this site once, preserving existing blocks and global options. Do not add another authentication layer that consumes Authorization headers.
+
+```caddyfile
+books.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Validate the edited file from a new container so it sees the current bind mount. Proceed to recreation only after validation succeeds. Keep the backup filename.
+
+```bash
+sudo docker compose run --rm --no-deps -T gateway caddy validate --config /etc/caddy/Caddyfile
+```
+
+```bash
+sudo docker compose up -d --no-deps --force-recreate gateway
+curl -fsS https://books.example.com/v1/info
+curl -s -o /dev/null -w '%{http_code}\n' https://books.example.com/v1/books
+```
+
+Allow time for DNS and certificate issuance. Expect the same public info and 401 as on loopback. Check the existing sites too. For Caddy's upstream settings see its [reverse proxy documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy).
+
+## 4 · Add books
+
+On Windows choose **Library tools → Export books and reading data** or use an existing prepared .abook. Upload only the desired book to /srv/dobooks/books via SFTP, initially as `sample.abook.partial`. Once the transfer finishes, ensure the file belongs to group dobooks and is readable by that group. The directory normally supplies the group. Rename the file to publish it.
+
+```bash
+cd /srv/dobooks/books
+chmod 640 sample.abook.partial
+sudo -u dobooks test -r sample.abook.partial && mv -n sample.abook.partial sample.abook
+```
+
+Use **Refresh** in DoBooks. Only top-level .abook files are indexed. Use one edition per book ID. Keep partial transfers, reading backups, credentials and raw source materials out of the catalog. The service has no public upload interface.
+
+## 5 · Connect each device once
+
+Run this command in a private SSH terminal for each device.
+
+```bash
+sudo -u dobooks /opt/dobooks/invite books.example.com
+```
+
+Copy the entire line into **Online library → Library invite** and tap **Connect**. Each invite expires in two minutes and works once. Generating another replaces the previous code. Do not include an invite in a URL, shell history or shared log. The client remembers the connection and opens a single saved library directly. Tap a title to read or choose **Book options → Download for offline use**. Test a seek, then check a downloaded title in airplane mode. Restore network access when finished.
+
+## Progress sync
+
+The unit enables `--sync-progress`. Readers exchange track and position on book open and save. Changes made offline are checked against the server when the book reconnects. If two readers changed position independently, choose which place to keep on reopening. Back up /var/lib/dobooks securely to preserve positions and registrations. Replacing a book package creates a separate server position for the new revision. The original .abook files stay read-only.
+
+## Maintenance and rollback
+
+* Check logs with `sudo journalctl -u dobooks -n 40 --no-pager`. If the catalog is empty, check the file suffix, group read permission and disk space.
+* To invalidate all registered devices, stop the service, then run the executable in the foreground as shown below. After it reports that it is listening, type `stop` and press Enter. Restart with `sudo systemctl start dobooks`. Issue a new invite for each remaining device. Downloaded copies stay on those devices.
+
+```bash
+sudo systemctl stop dobooks
+sudo -u dobooks /opt/dobooks/dobooks-server --library /srv/dobooks/books --config /var/lib/dobooks --bind 127.0.0.1 --port 8765 --revoke-clients
+```
+
+* To undo the gateway change, restore the saved Caddyfile in ~/gateway-stack if no one has since edited it, or remove just the DoBooks block. Repeat validation and the gateway-only recreation. Remove the new DNS record if no longer needed. Run `sudo systemctl disable --now dobooks` to stop and disable the library. Keep /srv/dobooks/books and /var/lib/dobooks intact.
+* To update, retain the previous archive, back up books and private state securely while stopped, and run the new installer with the same upload owner. Check local and public endpoints again. Reinstall the previous archive if rollback is needed and its state format is compatible.

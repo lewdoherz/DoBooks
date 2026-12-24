@@ -69,6 +69,7 @@ class RemoteFixture {
       assetRequests = 0,
       pairRequests = 0;
   String? lastRange, lastIfRange, lastAssetAuthorization;
+  String? pairedDeviceName;
   Completer<void>? packageGate;
   final packageStarted = Completer<void>();
   final audioStarted = Completer<void>();
@@ -138,6 +139,7 @@ class RemoteFixture {
       if (path == '/v1/pair') {
         pairRequests++;
         final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        pairedDeviceName = body['deviceName'] as String?;
         if (body['code'] != '123456') {
           response.statusCode = 401;
         } else {

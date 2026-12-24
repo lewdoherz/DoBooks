@@ -16,6 +16,6 @@ try {
   New-Item -ItemType Directory -Force -Path $output | Out-Null
   & $Dart compile exe bin/library_server.dart -o "$output/library_server.exe"
   if ($LASTEXITCODE -ne 0) { throw 'Standalone library server compilation failed.' }
-  Write-Host 'Built build/library_server/library_server.exe. Run it with --help.'
+  Write-Host 'Built DoBooks library server at build/library_server/library_server.exe. Run it with --help.'
   Write-Host 'No server has been started. Keep configuration, pairing files and TLS keys private.'
 } finally { Pop-Location }

@@ -12,8 +12,12 @@ import uuid
 import zipfile
 
 from alignment import align
+from fast_alignment import align_fast
 from epub import read_epub
 from cuda_runtime import configure_windows_cuda
+from timing import frame_levels, refine_times
+from mp3_seek import write_audio
+import acoustic
 
 
 class PreparationError(ValueError):
@@ -131,7 +135,8 @@ def audio_chunks(path: Path, seconds: int = 90):
             yield emitted / rate, buffer[:filled]
 
 
-def transcribe(paths: list[Path], durations: list[int], request: dict) -> list[list[dict]]:
+def transcribe(paths: list[Path], durations: list[int], request: dict,
+               secondary: list[list[dict]] | None = None) -> list[list[dict]]:
     transcript = request.get("transcript")
     if transcript:
         path = required_path(transcript, "transcript")
@@ -160,13 +165,45 @@ def transcribe(paths: list[Path], durations: list[int], request: dict) -> list[l
     progress("Loading local transcription model", 0.15)
     from faster_whisper import WhisperModel
     engine = WhisperModel(model, device=device, compute_type=compute_type, local_files_only=True)
+    # English timing is an explicit, local companion to a downloaded speech
+    # model. Never fetch weights from an inference path or use English letter
+    # predictions to time other languages.
+    companion = Path(model).resolve().parent / acoustic.MODEL / "model.onnx"
+    if request.get("englishTimingModel"):
+        companion = required_path(request["englishTimingModel"], "English timing model")
+        if not companion.is_file():
+            raise PreparationError("English timing model missing. Restore or download the complete model pair.")
+    timing_available = companion.is_file() and language in ("auto", "en")
+    if timing_available:
+        from faster_whisper import BatchedInferencePipeline
+        batched = BatchedInferencePipeline(model=engine)
+        timing = None
     transcripts = []
     for track, path in enumerate(paths):
         progress(f"Transcribing track {track + 1}/{len(paths)}: {path.name}", 0.2 + 0.6 * track / len(paths))
         words = []
-        for offset, samples in audio_chunks(path):
-            segments, _ = engine.transcribe(samples, language=None if language == "auto" else language,
-                                           task="transcribe", word_timestamps=True, vad_filter=True, beam_size=5)
+        acoustic_track = []
+        known_english = timing_available and (language == "en" or not engine.model.is_multilingual)
+        for offset, samples in audio_chunks(path, seconds=180 if known_english else 90):
+            chunk_words = []
+            precise = known_english
+            if timing_available and not known_english:
+                detected, confidence, _ = engine.detect_language(audio=samples[:30 * 16000])
+                precise = detected == "en" and confidence >= 0.8
+            if precise:
+                if timing is None:
+                    progress("Loading English acoustic word timing", 0.2 + 0.6 * track / len(paths))
+                    timing = acoustic.load_model(companion, device)
+                clips = acoustic.speech_clips(samples)
+                if not clips:
+                    continue
+                segments, _ = batched.transcribe(
+                    samples, language="en", word_timestamps=True, beam_size=3,
+                    batch_size=8 if device == "cuda" else 1,
+                    clip_timestamps=clips, vad_filter=False)
+            else:
+                segments, _ = engine.transcribe(samples, language=None if language == "auto" else language,
+                                               task="transcribe", word_timestamps=True, vad_filter=True, beam_size=5)
             chunk_duration = len(samples) / 16000
             for segment in segments:
                 for word in segment.words or []:
@@ -175,14 +212,40 @@ def transcribe(paths: list[Path], durations: list[int], request: dict) -> list[l
                     start, end = offset + word.start, offset + word.end
                     if (0 <= word.start < word.end <= chunk_duration
                             and round(end * 1000) <= durations[track]):
-                        words.append({"word": word.word, "start": start, "end": end})
+                        chunk_words.append({"word": word.word, "start": start, "end": end})
                 fraction = min(1.0, max(0.0, (offset + segment.end) * 1000 / durations[track]))
                 progress(f"Transcribing track {track + 1}/{len(paths)}", 0.2 + 0.6 * (track + fraction) / len(paths))
-        transcripts.append(normalize_words(words, durations[track], f"transcription track {track + 1}"))
+            timed = normalize_words(chunk_words, durations[track], f"transcription track {track + 1}")
+            stop_ms = min(durations[track], round((offset + chunk_duration) * 1000))
+            offset_ms = round(offset * 1000)
+            if precise:
+                labels = acoustic.emissions(timing, samples)
+                acoustic.refine_english(timed, labels, samples, offset_ms, stop_ms)
+                acoustic_track.extend(acoustic.secondary_words(labels, offset_ms, stop_ms))
+            elif timed:
+                refine_times(timed, frame_levels(samples), offset_ms, stop_ms)
+            words.extend(timed)
+        transcripts.append(words)
+        if secondary is not None and timing_available:
+            secondary.append(acoustic_track)
     return transcripts
 
 
-def publish_archive(output: Path, book: dict, audio: list[Path], images: dict[str, bytes]):
+def align_transcripts(blocks, transcripts, secondary):
+    cues, summary = align(blocks, transcripts)
+    if any(secondary):
+        alternatives, _ = align(blocks, secondary)
+        combined = acoustic.recover(cues, alternatives, blocks)
+        added = len(combined) - len(cues)
+        summary["additionalAcousticMatches"] = added
+        summary["matchedWords"] += added
+        summary["recognizedWords"] += added
+        summary["coverage"] = len(combined) / max(1, summary["recognizedWords"])
+        cues = combined
+    return cues, summary
+
+
+def publish_archive(output: Path, book: dict, audio: list[Path], images: dict[str, bytes]) -> int:
     manifest = json.dumps(book, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(manifest) > 64 * 1024 * 1024:
         raise PreparationError("Book manifest exceeds the reader's 64 MiB safety limit")
@@ -192,11 +255,12 @@ def publish_archive(output: Path, book: dict, audio: list[Path], images: dict[st
     descriptor, temporary_name = tempfile.mkstemp(prefix=".abook-", suffix=".tmp", dir=output.parent)
     os.close(descriptor)
     temporary = Path(temporary_name)
+    adjusted = 0
     try:
         with zipfile.ZipFile(temporary, "w", allowZip64=True) as archive:
             archive.writestr("book.json", manifest, compress_type=zipfile.ZIP_DEFLATED)
             for track, source in zip(book["tracks"], audio):
-                archive.write(source, track["path"], compress_type=zipfile.ZIP_STORED)
+                adjusted += int(write_audio(archive, source, track["path"]))
             for name, data in images.items():
                 archive.writestr(name, data, compress_type=zipfile.ZIP_STORED)
         # Flush before publishing. A concurrent creator must never be overwritten.
@@ -209,6 +273,7 @@ def publish_archive(output: Path, book: dict, audio: list[Path], images: dict[st
             temporary.unlink()
     finally:
         temporary.unlink(missing_ok=True)
+    return adjusted
 
 
 def prepare(request_path: Path):
@@ -228,18 +293,27 @@ def prepare(request_path: Path):
     for path in [ebook_path, *audio]:
         if not path.is_file():
             raise PreparationError(f"Input file does not exist: {path}")
+    engine = request.get("engine", "precision")
+    if engine not in ("precision", "fast"):
+        raise PreparationError("Unknown preparation engine")
+    if engine == "fast" and request.get("transcript"):
+        raise PreparationError("Use Precision with supplied transcript timing")
     progress("Reading EPUB spine and semantic formatting", 0.02)
     ebook = read_epub(ebook_path)
     durations = []
     for index, path in enumerate(audio):
         progress(f"Reading audio duration {index + 1}/{len(audio)}", 0.05 + 0.08 * index / len(audio))
         durations.append(audio_duration(path))
-    transcripts = transcribe(audio, durations, request)
-    progress("Aligning unique ebook anchors and timed words", 0.82)
-    cues, alignment = align(ebook.blocks, transcripts)
+    secondary = []
+    if engine == "fast":
+        cues, alignment = align_fast(ebook, audio, durations, request.get("language") or "auto", progress)
+    else:
+        transcripts = transcribe(audio, durations, request, secondary)
+        progress("Aligning unique ebook anchors and timed words", 0.82)
+        cues, alignment = align_transcripts(ebook.blocks, transcripts, secondary)
     alignment["warnings"] = ebook.warnings + alignment["warnings"]
-    if not request.get("transcript"):
-        alignment["warnings"].append("Speech was decoded in bounded 90-second chunks; boundary words or padded out-of-range recognizer words may be omitted.")
+    if engine == "precision" and not request.get("transcript"):
+        alignment["warnings"].append("Boundary words or out-of-range recognizer timestamps may be omitted.")
     tracks = []
     for index, (path, duration) in enumerate(zip(audio, durations)):
         extension = path.suffix.lower()
@@ -249,11 +323,13 @@ def prepare(request_path: Path):
     book = {"schemaVersion": 1, "id": str(uuid.uuid4()), "title": ebook.title, "author": ebook.author,
             "blocks": ebook.blocks, "tracks": tracks, "cues": cues, "alignment": alignment}
     progress("Packaging portable book and original audio", 0.92)
-    publish_archive(output, book, audio, ebook.images)
-    emit("done", output=str(output), matchedWords=alignment["matchedWords"], recognizedWords=alignment["recognizedWords"])
+    adjusted = publish_archive(output, book, audio, ebook.images)
+    emit("done", output=str(output), engine=engine, mappedAudioFraction=alignment.get("mappedAudioFraction"),
+         matchedWords=alignment["matchedWords"], recognizedWords=alignment.get("recognizedWords"),
+         englishTiming=any(secondary), mp3SeekTablesRemoved=adjusted)
 
 
-def download_model(model: str, root: Path):
+def download_model(model: str, root: Path, with_english_timing: bool = False):
     if not model or "\\" in model or any(part in ("", ".", "..") for part in model.split("/")):
         raise PreparationError("MODEL must be a faster-whisper model alias or repository ID")
     name = model.split("/")[-1]
@@ -263,6 +339,14 @@ def download_model(model: str, root: Path):
     progress(f"Downloading transcription model {model}; this explicitly requires network access", 0.0)
     from faster_whisper.utils import download_model as fetch_model
     result = fetch_model(model, output_dir=str(target), local_files_only=False)
+    if with_english_timing:
+        progress("Downloading English acoustic timing model", 0.65)
+        from huggingface_hub import hf_hub_download
+        directory = root.resolve() / acoustic.MODEL
+        downloaded = Path(hf_hub_download(f"Xenova/{acoustic.MODEL}", "onnx/model.onnx",
+                                         revision=acoustic.REVISION, local_dir=str(directory)))
+        acoustic.verify_model(downloaded)
+        os.replace(downloaded, directory / "model.onnx")
     emit("done", output=str(Path(result).resolve()), model=model)
 
 
@@ -278,15 +362,16 @@ def main() -> int:
     command.add_argument("--request", type=Path, help="Preparation request JSON file")
     command.add_argument("--download-model", metavar="MODEL", help="Explicitly download a faster-whisper model")
     parser.add_argument("--model-directory", type=Path, help="Model cache root; MODEL subdirectory is created")
+    parser.add_argument("--with-english-timing", action="store_true", help="Also download the English timing model")
     try:
         args = parser.parse_args()
         if args.download_model:
             if args.model_directory is None:
                 raise PreparationError("--download-model requires --model-directory")
-            download_model(args.download_model, args.model_directory)
+            download_model(args.download_model, args.model_directory, args.with_english_timing)
         else:
-            if args.model_directory is not None:
-                raise PreparationError("--model-directory is only valid with --download-model")
+            if args.model_directory is not None or args.with_english_timing:
+                raise PreparationError("Model download options require --download-model")
             prepare(args.request)
         return 0
     except KeyboardInterrupt:

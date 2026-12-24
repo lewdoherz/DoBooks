@@ -1,12 +1,26 @@
-# Remote libraries — 0.6.0
+# DoBooks online library
 
-Personal, read-only LAN sharing for prepared `.abook` books. Windows can host; Windows, Android and AudioSubs Reader TV can pair, browse, stream or keep offline copies. Android/TV remain player-only. No cloud account, discovery scan, router configuration, firewall modification or automatic server startup is provided.
+For an always-on personal server, use the [Ubuntu setup guide](deploy/ubuntu/README.md). The 0.8.0 PC and Android clients accept one HTTPS invite per device. A single saved library opens automatically. The Ubuntu unit enables position sync. The Windows GUI host and legacy servers keep local-only behavior.
+
+## Shared positions
+
+Use `--sync-progress` only for one person's devices. Every paired device can read and change that person's position. The flag is off by default for standalone hosts. Older clients can still browse the catalog. The separate TV app does not sync positions.
+
+The authenticated catalog advertises `syncManifest`, the SHA-256 of book.json. A streamed book uses the chosen connection and revision. A local copy automatically links through the saved catalog only when its ID and manifest match one sync-enabled library. Refresh **Online library** after uploading or changing a book. With multiple matches, open the book from the intended library.
+
+The client checks the stored position when opening the reader. Local progress saves first. During playback DoBooks saves approximately every five seconds and on seek, pause and close. A fresh open compares local progress against the last acknowledged position and requests the server's current value. Changes made offline retry on the next online open or subsequent save. Competing edits keep both places until the next open prompts for a choice. Rewinds work. No remote change moves the playhead in a running session. Close the reader on the first device and open it on the second to hand off.
+
+The authenticated endpoint is `GET` or `POST /v1/books/{id}/{revision}/progress`. A new book starts at version zero. A write includes version, track and positionMs. The server serializes comparison and atomic replacement, checks track bounds and returns the current version with `accepted: false` on conflict. Retrying the same place is idempotent. Stale package revisions fail. Progress is stored in the private configuration directory by package revision. Protect this directory alongside registration state. No raw book package is modified.
+
+Replacing a package changes its revision. The server starts a separate record. Existing local positions still use book ID, so use distinct IDs for different editions of a book.
+
+DoBooks for Windows can host a personal, read-only LAN library of `.abook` files. DoBooks for Windows and Android and the separate AudioSubs Reader TV app can pair, browse, stream and keep offline copies. Android/TV remain player-only. No cloud account, discovery scan, router configuration, firewall modification or automatic server startup is provided.
 
 ## Windows GUI host
 
 Build with `scripts/build_windows.ps1`, which targets **`lib/main_windows.dart`**. For development use `flutter run -d windows --target lib/main_windows.dart`; the generic `main.dart` entry point does not add hosting.
 
-1. Open **Host library on this PC**. Select a source folder containing top-level `.abook` files; subfolders are not indexed. Source files are never changed.
+1. Open **Library tools → Host on this PC**. Select a source folder containing top-level `.abook` files; subfolders are not indexed. Source files are never changed.
 2. Choose a public name, explicit bind IP and port (default `127.0.0.1:8765`; port `0` chooses an available port). Loopback is reachable only on this PC. For another device, explicitly bind the PC's LAN address or `0.0.0.0`, but give the client the PC's real LAN address, not `0.0.0.0`.
 3. Either explicitly consent to trusted-LAN HTTP, or enable HTTPS and select a PEM certificate chain and private key. Press **Start server**.
 4. Generate a pairing code privately and enter it on the intended client. Revoke paired clients from the host controls when required.
@@ -21,7 +35,7 @@ The separate `server/` package shares the server implementation without importin
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_library_server.ps1
 build/library_server/library_server.exe --help
-build/library_server/library_server.exe --library C:/Books --config C:/Private/AudioSubsHost --bind 192.168.1.10 --port 8765 --allow-lan-http --pair-file first-device.json
+build/library_server/library_server.exe --library C:/Books --config C:/Private/DoBooksHost --bind 192.168.1.10 --port 8765 --allow-lan-http --pair-file first-device.json
 ```
 
 The address and folders above are examples; choose your own existing source and separate private configuration location. The build script accepts `-Dart C:/path/to/dart.exe` and `-SkipPubGet` (only with already-resolved pinned dependencies). It compiles `server/bin/library_server.dart` to `build/library_server/library_server.exe`; building does not start a listener. For source execution, from `server/` run `dart pub get --enforce-lockfile`, then `dart run bin/library_server.dart` with the same arguments.
@@ -32,7 +46,7 @@ The address and folders above are examples; choose your own existing source and 
 | `--config DIRECTORY` | Required private configuration location, separate from source |
 | `--bind IP` | Explicit interface IP; default `127.0.0.1` |
 | `--port PORT` | Default `8765`; `0` selects an available port |
-| `--name NAME` | Public name; default `AudioSubs library` |
+| `--name NAME` | Public name, defaults to `DoBooks library` |
 | `--allow-lan-http` | Explicit consent to plaintext trusted-LAN HTTP |
 | `--tls-cert FILE`, `--tls-key FILE` | PEM chain and private key; supply together for HTTPS instead of plaintext |
 | `--pair-file NAME.json` | Write a code into a **new** owner-only `CONFIG/private/NAME.json`, never stdout |
@@ -45,14 +59,14 @@ Codes contain **six digits**, expire after **two minutes**, are **single-use**, 
 
 ## Pair, browse, listen and download
 
-1. In **Remote libraries**, add a server using its bare origin, for example `http://192.168.1.10:8765` (no path, query, userinfo or fragment). Explicitly consent to HTTP if used. Enter the owner's fresh six-digit code and pair.
+1. For the VPS, paste the complete invite into **Online library → Library invite** and press **Connect**. For the original connection form choose **Manual setup** and add a server using its bare origin, for example `http://192.168.1.10:8765` (no path, query, userinfo or fragment). Explicitly consent to HTTP if used. Enter the owner's fresh six-digit code and pair.
 2. Check/refresh the server and browse books and covers. Catalogs are cached for offline browsing; cached metadata alone does not make audio available offline. Refresh after source changes; a changed source can invalidate an older revision rather than serving mixed content.
 3. Open/stream a book without downloading the complete package. A complete existing local copy is preferred. Metadata opens the existing reader first; native playback receives bounded authenticated loopback asset URLs, not server credentials. Only the active book is exposed through the owned loopback bridge; it closes with the reader. Range/If-Range support enables seeking without whole-audio buffering.
-4. Use **Download** for offline reading. One transfer runs at a time, with progress and cancellation. Free app storage must cover **compressed package + expanded book + 64 MiB reserve**; actual free space is checked again at extraction. Length, ETag and SHA256 are verified while streaming, then safe ZIP extraction checks paths, bounds and CRC. A failed download cannot replace a good existing copy.
+4. Use **Book options → Download for offline use** for offline reading. One transfer runs at a time, with progress and cancellation. Free app storage must cover **compressed package + expanded book + 64 MiB reserve**; actual free space is checked again at extraction. Length, ETag and SHA256 are verified while streaming, then safe ZIP extraction checks paths, bounds and CRC. A failed download cannot replace a good existing copy.
 5. Cancel if needed. No append-resume is attempted: canceled/restarted partials and owned abandoned staging are cleaned, and retry starts a fresh verified transfer. Never treat a partial as an offline book.
 6. Remove a downloaded copy to free its local storage, or remove the server configuration to forget access. Removing a server **retains downloaded books and reading progress**. Removing only the copy also retains progress. Uninstall/clear-data still deletes private app data.
 
-Book identity is the stable manifest book ID across local and remote copies; progress remains device-local, not server-synchronized. Progress now lives in a global per-book-ID progress directory, independent of the local book folder. On access, old local `progress.json` is migrated and removed: **downgrading to an older app cannot see that migrated resume position**. Back up app data before a deliberate downgrade.
+The device uses the stable manifest book ID for local and remote copies. Online progress is available as described above. Progress now lives in a global per-book-ID progress directory, independent of the local book folder. On access, old local `progress.json` is migrated and removed: **downgrading to an older app cannot see that migrated resume position**. Back up app data before a deliberate downgrade.
 
 The existing reader's speed, whole-book jumps, following, fullscreen and first-Back-exits-fullscreen behavior remain. Failed/aborted media transfers surface errors, pause playback and clear stale highlighting; retry retains the reading position rather than silently pretending playback succeeded.
 
@@ -62,15 +76,19 @@ The host builds session snapshots containing package copies plus expanded audio,
 
 ## Builds and local artifacts
 
-Main **0.6.0+6** uses Flutter **3.47.2 / Dart 3.13.2**. Preserve `pubspec.lock`: audioplayers **6.8.1** (Android **5.3.0**, Windows **4.4.1**), file_picker **12.3.0**, path_provider **2.1.6** (Android **2.3.1**), archive **4.5.2**, path **1.9.1**, crypto **3.0.8**, scrollable_positioned_list **0.3.8**. Windows needs Visual Studio C++ desktop tools; preparation packaging still uses its private Python3.12/LGPL runtime as described in README.
+DoBooks **0.7.0+7** uses Flutter **3.47.2 / Dart 3.13.2**. Preserve `pubspec.lock`: audioplayers **6.8.1** (Android **5.3.0**, Windows **4.4.1**), file_picker **12.3.0**, path_provider **2.1.6** (Android **2.3.1**), archive **4.5.2**, path **1.9.1**, crypto **3.0.8**, scrollable_positioned_list **0.3.8**. Windows needs Visual Studio C++ desktop tools; preparation packaging still uses its private Python3.12/LGPL runtime as described in README.
 
-`scripts/build_android.ps1` builds the main ARM64/x86_64 player APK. Its development signing key is not a production/store identity; an in-place update requires the same application ID/key and a higher versionCode. A mismatched signer cannot update existing data in place. Local artifact destination is `dist/0.6.0/`; this guide does not authorize publication or alter previous releases.
+`scripts/build_android.ps1` builds the main ARM64/x86_64 player APK. Its development signing key is not a production/store identity; an in-place update requires the same application ID/key and a higher versionCode. A mismatched signer cannot update existing data in place. Local builds go in `dist/0.7.0/`. See the [upgrade guide](DOBOOKS_RENAME.md) for the Android installation options.
 
 TV **1.1.0+2** deliberately keeps Flutter **3.32.8 / Dart 3.8.1**, API23 minimum, API35 compile/target and ARMv7; do not build it with the main Flutter SDK. Its README records the full pinned Java/Gradle/native dependencies and private stable signing/update procedure. TV artifacts belong in `dist/1.1.0/` in that checkout. Neither Android app contains the host or preparation runtime.
 
-### Final local artifact identities
+### DoBooks 0.8.0 local builds
 
-The usable Windows portable bundle is the **entire** `build/windows/x64/runner/Release/` directory: **1,369 files, 2,510,705,198 bytes**. It is retained in place rather than duplicating 2.5 GB into `dist`. Copy that directory intact, then launch `audiosubs_reader.exe`; never distribute the player executable alone. It includes Flutter data/native DLLs, the private preparation runtime and `preparation_runtime/_internal/THIRD-PARTY-LICENSES/`. Speech models, books and private host configuration are not included.
+The Windows ZIP contains the reader and preparation runtime. The standalone command-line server is `DoBooks-0.8.0-library-server-windows-x64.exe`. Pass the same `--config` directory as before to preserve your server identity and paired clients. Use `--name` to keep a custom name.
+
+### Historical AudioSubs Reader 0.6.0 builds
+
+The following sizes and hashes refer to the earlier 0.6.0 build. Its Windows bundle contained **1,369 files, 2,510,705,198 bytes**.
 
 `dist/0.6.0/AudioSubsReader-0.6.0-windows-x64.SHA256SUMS.txt` hashes every bundle file (paths relative to `dist/0.6.0`). Its own identity is **245,441 bytes**, SHA256 `12df1aaddaf6ba5caf5b40689e4df5b8356c0eb78fb6b4b935075f809311e245`. A directory has no single file SHA256; this manifest identifies its complete contents. For reference, the player executable is **140,800 bytes**, SHA256 `fa9ef898d324c1fcbac09361977ecae63356e63fc8f13b78e6951f2eaf153809`; compiled Flutter `data/app.so` is **8,078,216 bytes**, SHA256 `355e122288f408dc58e172054af9ed4078d4ed468f4744869ddf2c402d5e3847`.
 
@@ -84,7 +102,7 @@ The named server EXE is standalone: use it in place of `build/library_server/lib
 
 Package inspection established main APK minimum **API24**, complete **ARM64/x86_64** Flutter payloads and **development/debug signer, v2 only**. An extra ARMv7 `libdartjni` is not a complete ARMv7 Flutter build. The TV checkout's `dist/1.1.0/AudioSubsReaderTV-1.1.0-android6-armeabi-v7a.apk` is **17,391,711 bytes**, SHA256 `72c3c164f7840b6a80f0f9844df7a3071ffbdf8fe6b0ce0fd5a082ab3f380c26`, with complete **API23/ARMv7** payload and the private stable signer, **v1/v2**. Package inspection alone does not establish runtime network behavior.
 
-## Verification: observed facts and limits
+## Historical verification for 0.6.0
 
 Source checks reported **115 main tests passed, plus one Windows symlink-privilege skip**, **107 TV tests passed**, and clean analyzers. These are automated checks, not physical-device proof.
 

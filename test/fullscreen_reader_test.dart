@@ -91,7 +91,8 @@ void main() {
             runs: [
               BookRun(
                 text:
-                    'Paragraph $index. The page remains readable while its controls come and go.',
+                    'Paragraph $index. The page remains readable while its controls come and go. '
+                    'The text reflows here.',
               ),
             ],
           ),

@@ -8,7 +8,9 @@ import stat
 import struct
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import wave
 import zipfile
 
@@ -17,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from alignment import align, match_tokens, tokenize
 from epub import EpubError, SafeArchive, member_path, read_epub, resolve_reference
 import prepare
+from timing import frame_levels, refine_times
 
 
 def block(text: str, identifier="b0", kind="p"):
@@ -171,6 +174,55 @@ class EpubTests(unittest.TestCase):
         self.assertTrue(all(".." not in name for name in ebook.images))
         self.assertEqual(len({b["id"] for b in ebook.blocks}), len(ebook.blocks))
 
+    def test_ncx_chapter_titles_replace_filenames_and_continue_across_splits(self):
+        path = self.root / "chapters.epub"
+        make_epub(path, '<p class="title">A title</p><p>Body</p>', {
+            "OPS/book.opf": """<package><manifest>
+                <item id="contents" href="toc/index.ncx" media-type="application/x-dtbncx+xml"/>
+                <item id="first" href="text/first.xhtml" media-type="application/xhtml+xml"/>
+                <item id="second" href="text/second.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine toc="contents"><itemref idref="first"/><itemref idref="second"/></spine></package>""",
+            "OPS/toc/index.ncx": """<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "ncx.dtd">
+                <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint>
+                <navLabel><text>1: A title</text></navLabel><content src="../text/first.xhtml"/>
+                </navPoint></navMap></ncx>""",
+            "OPS/text/second.xhtml": "<p>Continuation</p>",
+        })
+        ebook = read_epub(path)
+        self.assertEqual(ebook.warnings, [])
+        self.assertEqual([b["chapter"] for b in ebook.blocks], ["1: A title"] * 3)
+
+    def test_epub3_navigation_uses_toc_fragments_and_ignores_unsafe_links(self):
+        path = self.root / "nav.epub"
+        make_epub(path, '<p>One</p><p><a id="s2"></a>Two</p><p>Three</p>', {
+            "OPS/book.opf": """<package><manifest>
+                <item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+                <item id="first" href="text/first.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine><itemref idref="first"/></spine></package>""",
+            "OPS/nav.xhtml": """<nav epub:type="page-list"><a href="text/first.xhtml">1</a></nav>
+                <nav epub:type="toc"><a href="https://example.com/">External</a>
+                <a href="../../text/first.xhtml">Escaping</a><a href="text/first.xhtml">Start</a>
+                <a href="text/first.xhtml#s%32"><b>Part</b> Two</a></nav>""",
+        })
+        ebook = read_epub(path)
+        self.assertEqual([b["chapter"] for b in ebook.blocks], ["Start", "Part Two", "Part Two"])
+        self.assertEqual([b["runs"][0]["text"] for b in ebook.blocks], ["One", "Two", "Three"])
+
+    def test_malformed_optional_toc_keeps_headings_and_readable_fallbacks(self):
+        path = self.root / "bad-toc.epub"
+        make_epub(path, "<p>First</p>", {
+            "OPS/book.opf": """<package><manifest>
+                <item id="toc" href="index.ncx" media-type="application/x-dtbncx+xml"/>
+                <item id="first" href="text/first.xhtml" media-type="application/xhtml+xml"/>
+                <item id="second" href="text/second.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine><itemref idref="first"/><itemref idref="second"/></spine></package>""",
+            "OPS/index.ncx": '<!DOCTYPE ncx [<!ENTITY x "unsafe">]><ncx>&x;</ncx>',
+        })
+        ebook = read_epub(path)
+        self.assertTrue(ebook.warnings)
+        self.assertEqual(ebook.blocks[0]["chapter"], "Section 1")
+        self.assertEqual(ebook.blocks[-1]["chapter"], "Second chapter")
+
     def test_hidden_executable_and_comment_text_not_included(self):
         path = self.root / "book.epub"
         make_epub(path, '<p>Visible<!-- secret --><script>evil()</script><span hidden>hidden</span><span style="display: none">invisible</span> words.</p>')
@@ -236,6 +288,50 @@ class EpubTests(unittest.TestCase):
             read_epub(path)
 
 
+class TimingTests(unittest.TestCase):
+    def test_trims_leading_silence_with_click_without_consuming_next_word(self):
+        import numpy as np
+        samples = np.zeros(16000 * 2, dtype=np.float32)
+        samples[5000:5050] = 0.9
+        samples[16000:] = 0.2
+        words = [{"startMs": 90200, "endMs": 91020}, {"startMs": 91020, "endMs": 91400}]
+        refine_times(words, frame_levels(samples), 90000, 92000)
+        self.assertEqual(words, [{"startMs": 90940, "endMs": 91020}, {"startMs": 91020, "endMs": 91400}])
+
+    def test_steady_audio_short_gaps_silence_and_unrelated_words_stay_put(self):
+        import numpy as np
+        for levels in ([-22] * 100, [-120] * 100, [-80] * 15 + [-20] * 85,
+                       [-90] * 75 + [-20] * 25, [-80] * 97 + [-20] * 3):
+            words = timed("hello")
+            refine_times(words, np.array(levels), 0, 1000)
+            self.assertEqual(words, timed("hello"))
+
+    def test_compensation_needs_consistent_evidence_and_respects_chunk_end(self):
+        import numpy as np
+        levels = np.tile([-90] * 50 + [-20] * 50, 7)
+        for lead, stop, expected_delay in [(0, 7000, 0), (200, 7000, 100), (200, 6800, 0)]:
+            words = [{"startMs": 500 + i * 1000 - lead, "endMs": (i + 1) * 1000 - lead}
+                     for i in range(7)]
+            refine_times(words, levels, 0, stop)
+            self.assertEqual(words[-1]["endMs"], 7000 - lead + expected_delay)
+            self.assertTrue(all(w["startMs"] < w["endMs"] <= stop for w in words))
+            self.assertTrue(all(a["endMs"] <= b["startMs"] for a, b in zip(words, words[1:])))
+            if not lead:
+                self.assertEqual(words[0]["startMs"], 500)
+
+    def test_worker_refines_generated_times_across_chunks_without_a_model_download(self):
+        import numpy as np
+        samples = np.r_[np.zeros(16000), np.ones(16000) * 0.25].astype(np.float32)
+        speech = SimpleNamespace(word="hello", start=0.25, end=1.3)
+        segment = SimpleNamespace(words=[speech], end=1.3)
+        engine = SimpleNamespace(transcribe=lambda *args, **kwargs: ([segment], None))
+        with patch.dict(sys.modules, {"faster_whisper": SimpleNamespace(WhisperModel=lambda *a, **k: engine)}), \
+                patch.object(prepare, "audio_chunks", return_value=[(0, samples), (90, samples)]), \
+                patch.object(prepare, "progress"):
+            result = prepare.transcribe([Path("voice.wav")], [92000], {"model": "local"})
+        self.assertEqual([w["startMs"] for w in result[0]], [970, 90970])
+
+
 class PreparationTests(unittest.TestCase):
     def test_strict_timestamp_boundaries(self):
         for words in ([{"word": "x", "start": float("nan"), "end": 1}],
@@ -280,6 +376,7 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(book["tracks"][0]["durationMs"], 2000)
                 self.assertEqual(archive.read("audio/000.wav"), audio.read_bytes())
                 self.assertEqual(len(book["cues"]), 3)
+                self.assertEqual([cue["startMs"] for cue in book["cues"]], [0, 400, 800])
                 self.assertTrue(any(run["bold"] for run in book["blocks"][0]["runs"]))
             original = output.read_bytes()
             with self.assertRaises(prepare.PreparationError):

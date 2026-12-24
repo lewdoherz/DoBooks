@@ -22,8 +22,10 @@ class RemoteLibrariesScreen extends StatefulWidget {
     required this.library,
     required this.appearance,
     required this.onRead,
+    this.openSavedLibrary = false,
   });
 
+  final bool openSavedLibrary;
   final BookLibrary library;
   final AppearanceController appearance;
   final Future<void> Function(ReaderBook) onRead;
@@ -33,7 +35,9 @@ class RemoteLibrariesScreen extends StatefulWidget {
 }
 
 class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
+  final _invite = TextEditingController();
   RemoteLibrary? _remote;
+  String? _updating;
   RemoteServerConfig? _selected;
   bool _busy = true;
   String? _error, _notice;
@@ -63,12 +67,16 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
       }
       _remote = remote;
       remote.addListener(_changed);
+      if (widget.openSavedLibrary && remote.servers.length == 1) {
+        _selected = remote.servers.single;
+      }
       setState(() {
         _busy = false;
         _error = null;
         _retry = null;
       });
       _focusPrimary();
+      if (_selected case final server?) unawaited(_syncCatalog(server));
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -97,6 +105,7 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
       remote.removeListener(_changed);
       unawaited(remote.close().catchError((Object _) {}));
     }
+    _invite.dispose();
     _primaryFocus.dispose();
     super.dispose();
   }
@@ -150,6 +159,52 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
     _focusPrimary();
   }
 
+  // Let readers open their saved books even when a network check is pending.
+  Future<void> _syncCatalog(RemoteServerConfig server) async {
+    if (_updating == server.id) return;
+    setState(() => _updating = server.id);
+    try {
+      await _remote!.refresh(server);
+    } catch (error) {
+      if (mounted && _selected == server && !_busy) {
+        setState(() {
+          _error = _message(error);
+          _retry = () => _refresh(server);
+        });
+      }
+    } finally {
+      if (mounted && _updating == server.id) setState(() => _updating = null);
+    }
+  }
+
+  Future<void> _connect() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = _notice = null;
+      _retry = null;
+    });
+    try {
+      final server = await _remote!.connect(_invite.text);
+      if (!mounted) return;
+      _invite.clear();
+      setState(() => _selected = server);
+      setState(() => _busy = false);
+      await _syncCatalog(server);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error =
+              error is RemoteLibraryException && error.code == 'unauthorized'
+              ? 'This code has expired or was already used. Get a new invite and try again.'
+              : _message(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _edit([RemoteServerConfig? existing]) async {
     final result = await showDialog<RemoteServerConfig>(
       context: context,
@@ -159,7 +214,7 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
       setState(() {
         _selected = result;
         _error = null;
-        _notice = 'Library saved. Reading position and local copies stay on this device.';
+        _notice = 'Library saved. Downloaded copies stay on this device.';
       });
       await _refresh(result);
     }
@@ -382,14 +437,15 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                       onPressed: _backToServers,
                       icon: const Icon(Icons.arrow_back),
                     ),
-              title: Text(server?.name ?? 'Remote libraries'),
+              title: Text(server?.name ?? 'Online library'),
             ),
             body: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1050),
                 child: Column(
                   children: [
-                    if (_busy) const LinearProgressIndicator(),
+                    if (_busy || _updating == server?.id && server != null)
+                      const LinearProgressIndicator(),
                     Expanded(
                       child: CustomScrollView(
                         slivers: [
@@ -401,23 +457,51 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                 children: [
                                   if (server == null) ...[
                                     Text(
-                                      'Your books, from your own server.',
+                                      'Connect your library',
                                       style: Theme.of(context)
                                           .textTheme
                                           .headlineSmall,
                                     ),
                                     const SizedBox(height: 8),
                                     const Text(
-                                      'Pair once, stream when connected, or download complete books for offline reading. Removing a server never removes local books.',
+                                      'Paste the address and code from your server once on each device.',
                                     ),
                                     const SizedBox(height: 12),
-                                    _button(
-                                      'Add library',
-                                      _busy || remote == null
-                                          ? null
-                                          : () => _edit(),
-                                      icon: Icons.add,
-                                      primary: true,
+                                    TextField(
+                                      controller: _invite,
+                                      key: const ValueKey('library-invite'),
+                                      enabled: !_busy && remote != null,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      textInputAction: TextInputAction.done,
+                                      onSubmitted: (_) => _connect(),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Library invite',
+                                        hintText: 'books.example.com 123456',
+                                        prefixIcon: Icon(Icons.cloud_outlined),
+                                        border: OutlineInputBorder(),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: 8,
+                                      children: [
+                                        FilledButton.icon(
+                                          icon: const Icon(Icons.link),
+                                          onPressed: _busy || remote == null
+                                              ? null
+                                              : _connect,
+                                          label: const Text('Connect'),
+                                        ),
+                                        _button(
+                                          'Manual setup',
+                                          _busy || remote == null
+                                              ? null
+                                              : () => _edit(),
+                                          icon: Icons.tune,
+                                        ),
+                                      ],
                                     ),
                                   ] else ...[
                                     Text(
@@ -427,8 +511,12 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                           .titleMedium,
                                     ),
                                     const SizedBox(height: 8),
-                                    const Text(
-                                      'Saved catalog is available offline. Refresh checks the server; streaming requires a connection. Complete local copies are always preferred.',
+                                    Text(
+                                      entries.any(
+                                            (book) => book.syncManifest != null,
+                                          )
+                                          ? 'Reading progress syncs across your devices. Tap a book to read.'
+                                          : 'Tap a book to read. Use the book menu to keep an offline copy.',
                                     ),
                                     const SizedBox(height: 12),
                                     Wrap(
@@ -437,7 +525,9 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                       children: [
                                         _button(
                                           'Refresh',
-                                          _busy ? null : () => _refresh(server),
+                                          _busy || _updating == server.id
+                                              ? null
+                                              : () => _refresh(server),
                                           icon: Icons.refresh,
                                           primary: true,
                                         ),
@@ -488,13 +578,14 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                               const Text(
                                                 'Saved books below remain browsable. Local copies can still be read.',
                                               ),
-                                            _button(
-                                              'Retry',
-                                              _busy
-                                                  ? null
-                                                  : () => _retry?.call(),
-                                              icon: Icons.refresh,
-                                            ),
+                                            if (_retry != null)
+                                              _button(
+                                                'Retry',
+                                                _busy
+                                                    ? null
+                                                    : () => _retry?.call(),
+                                                icon: Icons.refresh,
+                                              ),
                                           ],
                                         ),
                                       ),
@@ -515,8 +606,10 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                       padding: const EdgeInsets.only(top: 24),
                                       child: Text(
                                         server == null
-                                            ? 'No servers yet. Choose Add library to pair.'
-                                            : 'No saved books. Refresh when the server is online.',
+                                            ? 'For a local PC or a custom name, choose Manual setup.'
+                                            : _updating != null
+                                            ? 'Looking for books…'
+                                            : 'No books yet. Add .abook files on your server and refresh.',
                                       ),
                                     ),
                                 ],
@@ -550,6 +643,11 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                                     _retry = null;
                                                   });
                                                   _focusPrimary();
+                                                  if (widget.openSavedLibrary) {
+                                                    unawaited(
+                                                      _syncCatalog(item),
+                                                    );
+                                                  }
                                                 },
                                           child: ListTile(
                                             contentPadding: EdgeInsets.zero,
@@ -577,7 +675,7 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                         ),
                                         onPressed: _busy
                                             ? null
-                                            : () => _bookActions(server, entry),
+                                            : () => _read(server, entry),
                                         child: Row(
                                           children: [
                                             if (entry.coverPath == null)
@@ -662,7 +760,19 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                                 ],
                                               ),
                                             ),
-                                            const Icon(Icons.chevron_right),
+                                            IconButton(
+                                              key: ValueKey(
+                                                'book-options-${entry.id}',
+                                              ),
+                                              tooltip: 'Book options',
+                                              onPressed: _busy
+                                                  ? null
+                                                  : () => _bookActions(
+                                                      server,
+                                                      entry,
+                                                    ),
+                                              icon: const Icon(Icons.more_vert),
+                                            ),
                                           ],
                                         ),
                                       ),

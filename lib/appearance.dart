@@ -8,6 +8,15 @@ import 'package:flutter/services.dart';
 
 enum ReaderFont { system, serif, sans, mono }
 
+enum LineSpacing {
+  compact(1.4),
+  standard(1.62),
+  relaxed(1.88);
+
+  const LineSpacing(this.height);
+  final double height;
+}
+
 enum ReadingWidth {
   standard(BoxConstraints(maxWidth: 820)),
   wide(BoxConstraints(maxWidth: 1200)),
@@ -28,6 +37,7 @@ class ReaderPreferences {
   final ThemeMode themeMode;
   final ReaderFont font;
   final double fontSize;
+  final LineSpacing lineSpacing;
   final ReadingWidth readingWidth;
   final HighlightStyle highlightStyle;
   final bool boldHighlight;
@@ -37,12 +47,13 @@ class ReaderPreferences {
 
   const ReaderPreferences({
     this.themeMode = ThemeMode.system,
-    this.font = ReaderFont.system,
+    this.font = ReaderFont.serif,
     this.fontSize = 19,
+    this.lineSpacing = LineSpacing.standard,
     this.readingWidth = ReadingWidth.standard,
     this.highlightStyle = HighlightStyle.background,
     this.boldHighlight = false,
-    this.highlightArgb = 0xff80cbc4,
+    this.highlightArgb = 0xffffda87,
     this.highlightRange = HighlightRangeMode.word,
     this.timelineMode = TimelineMode.book,
   });
@@ -51,6 +62,7 @@ class ReaderPreferences {
     ThemeMode? themeMode,
     ReaderFont? font,
     double? fontSize,
+    LineSpacing? lineSpacing,
     ReadingWidth? readingWidth,
     HighlightStyle? highlightStyle,
     bool? boldHighlight,
@@ -61,6 +73,7 @@ class ReaderPreferences {
     themeMode: themeMode ?? this.themeMode,
     font: font ?? this.font,
     fontSize: _safeFontSize(fontSize ?? this.fontSize),
+    lineSpacing: lineSpacing ?? this.lineSpacing,
     readingWidth: readingWidth ?? this.readingWidth,
     highlightStyle: highlightStyle ?? this.highlightStyle,
     boldHighlight: boldHighlight ?? this.boldHighlight,
@@ -80,6 +93,11 @@ class ReaderPreferences {
       ),
       font: _enumValue(ReaderFont.values, json['font'], ReaderFont.system),
       fontSize: _safeFontSize(json['fontSize']),
+      lineSpacing: _enumValue(
+        LineSpacing.values,
+        json['lineSpacing'],
+        LineSpacing.standard,
+      ),
       readingWidth: _enumValue(
         ReadingWidth.values,
         json['readingWidth'],
@@ -114,6 +132,7 @@ class ReaderPreferences {
     'themeMode': themeMode.name,
     'font': font.name,
     'fontSize': _safeFontSize(fontSize),
+    'lineSpacing': lineSpacing.name,
     'readingWidth': readingWidth.name,
     'highlightStyle': highlightStyle.name,
     'boldHighlight': boldHighlight,
@@ -129,24 +148,54 @@ class ReaderPreferences {
     ReaderFont.mono => 'ReaderMono',
   };
 
-  TextStyle applyHighlight(TextStyle base, ColorScheme colors) {
+  // Keep the chosen pigment in settings. On a night page, use a deeper
+  // shade behind light type so the letters don't invert as narration moves.
+  Color markerColor(ColorScheme colors) {
+    final selected = Color(_opaque(highlightArgb));
+    if (colors.brightness == Brightness.light) return selected;
+    final tint = Color.lerp(colors.surface, selected, .36)!;
+    // Even a very dark swatch should remain distinct from the page, and a
+    // very pale one should still leave room for white lettering.
+    final visible = _readableColor(tint, colors.surface, minimum: 2);
+    return _readableColor(visible, Colors.white, minimum: 7);
+  }
+
+  TextStyle applyHighlight(
+    TextStyle base,
+    ColorScheme colors, {
+    bool paintBackground = true,
+  }) {
     final weight = base.fontWeight ?? FontWeight.normal;
     final highlightedWeight =
         boldHighlight && weight.value < FontWeight.bold.value
         ? FontWeight.bold
         : base.fontWeight;
+    final dark = colors.brightness == Brightness.dark;
+    final emphasize =
+        dark &&
+        boldHighlight &&
+        base.foreground == null &&
+        (base.color == null || base.color == colors.onSurface);
     if (highlightStyle == HighlightStyle.none) {
-      return highlightedWeight == base.fontWeight
+      return highlightedWeight == base.fontWeight && !emphasize
           ? base
-          : base.copyWith(fontWeight: highlightedWeight);
+          : base.copyWith(
+              fontWeight: highlightedWeight,
+              color: emphasize ? Colors.white : null,
+            );
     }
     final selected = Color(_opaque(highlightArgb));
     final background = highlightStyle == HighlightStyle.background
-        ? selected
+        ? markerColor(colors)
         : colors.surface;
     final ink = switch (highlightStyle) {
-      HighlightStyle.background => _contrastingInk(selected),
-      HighlightStyle.text => _readableColor(selected, background),
+      HighlightStyle.background => _contrastingInk(background),
+      HighlightStyle.text => _readableColor(
+        selected,
+        background,
+        minimum: dark ? 7 : 4.5,
+      ),
+      HighlightStyle.underline when emphasize => Colors.white,
       _ => _readableColor(
         base.foreground?.color ?? base.color ?? colors.onSurface,
         background,
@@ -163,12 +212,16 @@ class ReaderPreferences {
       color: base.foreground == null ? ink : null,
       foreground: base.foreground == null ? null : (Paint()..color = ink),
       backgroundColor:
-          highlightStyle == HighlightStyle.background && base.background == null
-          ? selected
+          paintBackground &&
+              highlightStyle == HighlightStyle.background &&
+              base.background == null
+          ? background
           : null,
       background:
-          highlightStyle == HighlightStyle.background && base.background != null
-          ? (Paint()..color = selected)
+          paintBackground &&
+              highlightStyle == HighlightStyle.background &&
+              base.background != null
+          ? (Paint()..color = background)
           : null,
       decoration: decoration,
       decorationColor: highlightStyle == HighlightStyle.underline
@@ -181,20 +234,70 @@ class ReaderPreferences {
   }
 
   // These are app colors only; reader typography is applied by the book view.
-  ThemeData theme(Brightness brightness) => ThemeData(
-    colorScheme: ColorScheme.fromSeed(
-      seedColor: const Color(0xff275b51),
+  ThemeData theme(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final colors = ColorScheme.fromSeed(
+      seedColor: dark ? const Color(0xffd5ae7c) : const Color(0xff185d50),
       brightness: brightness,
-      surface: brightness == Brightness.light
-          ? const Color(0xfffaf8f3)
-          : const Color(0xff171c1a),
-    ),
-    useMaterial3: true,
-    appBarTheme: const AppBarTheme(centerTitle: false),
-    inputDecorationTheme: const InputDecorationTheme(
-      border: OutlineInputBorder(),
-    ),
-  );
+      primary: dark ? const Color(0xffe7c69a) : const Color(0xff145b4e),
+      onPrimary: dark ? const Color(0xff2c2116) : Colors.white,
+      primaryContainer: dark
+          ? const Color(0xff4b3b2c)
+          : const Color(0xffdeeee5),
+      onPrimaryContainer: dark
+          ? const Color(0xffffe2bd)
+          : const Color(0xff124f43),
+      surface: dark ? const Color(0xff151516) : const Color(0xfffffbf3),
+      surfaceContainerLowest: dark ? const Color(0xff101011) : null,
+      surfaceContainerLow: dark
+          ? const Color(0xff1e1e20)
+          : const Color(0xfff8f4eb),
+      surfaceContainer: dark
+          ? const Color(0xff252527)
+          : const Color(0xfff1ede3),
+      surfaceContainerHigh: dark ? const Color(0xff2a2a2d) : null,
+      surfaceContainerHighest: dark ? const Color(0xff363639) : null,
+      onSurface: dark ? const Color(0xffeceae7) : const Color(0xff222d29),
+      onSurfaceVariant: dark
+          ? const Color(0xffbdbbc0)
+          : const Color(0xff58645e),
+      outline: dark ? const Color(0xff939196) : null,
+      outlineVariant: dark ? const Color(0xff414144) : const Color(0xffdeded2),
+    );
+    return ThemeData(
+      colorScheme: colors,
+      useMaterial3: true,
+      scaffoldBackgroundColor: colors.surface,
+      appBarTheme: AppBarTheme(
+        centerTitle: false,
+        backgroundColor: colors.surface,
+        scrolledUnderElevation: 0,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: colors.surface,
+        dragHandleColor: colors.outlineVariant,
+      ),
+      chipTheme: ChipThemeData(
+        showCheckmark: false,
+        selectedColor: colors.primaryContainer,
+        shape: const StadiumBorder(),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(minimumSize: const Size(64, 48)),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        border: OutlineInputBorder(),
+      ),
+    );
+  }
 }
 
 T _enumValue<T extends Enum>(List<T> values, Object? stored, T fallback) {
@@ -222,15 +325,15 @@ Color _contrastingInk(Color background) =>
     ? Colors.black
     : Colors.white;
 
-Color _readableColor(Color selected, Color background) {
+Color _readableColor(Color selected, Color background, {double minimum = 4.5}) {
   final opaque = Color.alphaBlend(selected, background);
-  if (_contrast(opaque, background) >= 4.5) return opaque;
+  if (_contrast(opaque, background) >= minimum) return opaque;
   final target = _contrastingInk(background);
   var low = 0.0;
   var high = 1.0;
   for (var i = 0; i < 16; i++) {
     final middle = (low + high) / 2;
-    if (_contrast(Color.lerp(opaque, target, middle)!, background) >= 4.5) {
+    if (_contrast(Color.lerp(opaque, target, middle)!, background) >= minimum) {
       high = middle;
     } else {
       low = middle;

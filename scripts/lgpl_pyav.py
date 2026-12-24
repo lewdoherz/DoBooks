@@ -1,4 +1,4 @@
-"""Construct and enforce AudioSubs' replaceable LGPL FFmpeg/PyAV runtime.
+"""Construct and enforce the replaceable DoBooks LGPL FFmpeg/PyAV runtime.
 
 Only build_lgpl_pyav.ps1 activates MSVC. All downloads are checksum pinned;
 changing upstream inputs requires an explicit pin update, never a stock wheel.
@@ -73,7 +73,7 @@ def fetch(name: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         temporary = path.with_suffix(path.suffix + ".partial")
-        request = urllib.request.Request(url, headers={"User-Agent": "AudioSubs-LGPL-runtime-builder"})
+        request = urllib.request.Request(url, headers={"User-Agent": "DoBooks-LGPL-runtime-builder"})
         with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as target:
             shutil.copyfileobj(response, target)
         if digest(temporary) != expected:

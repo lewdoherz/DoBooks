@@ -361,6 +361,9 @@ class RemoteMediaBridge {
             }
             if (received != result.contentLength) throw const FormatException();
           } catch (_) {
+            // Closing the bridge interrupts an in-flight response body. Do
+            // not forward that cancellation to a disconnected player socket.
+            if (_closed || clientGone) return;
             upstreamFailed = true;
             rethrow;
           }

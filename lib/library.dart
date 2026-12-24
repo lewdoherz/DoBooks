@@ -190,6 +190,20 @@ class BookLibrary {
     }
   }
 
+  Future<String?> mostRecent(List<ReaderBook> books) async {
+    String? id;
+    DateTime? latest;
+    for (final book in books) {
+      final stat = await _progressFile(book.id).stat();
+      if (stat.type == FileSystemEntityType.file &&
+          (latest == null || stat.modified.isAfter(latest))) {
+        latest = stat.modified;
+        id = book.id;
+      }
+    }
+    return id;
+  }
+
   File _progressFile(String id) {
     if (!RegExp(r'^[a-zA-Z0-9_-]{1,100}$').hasMatch(id)) {
       throw const FormatException('Invalid book ID.');
@@ -244,15 +258,38 @@ class BookLibrary {
       });
 
   Future<void> saveProgress(ReaderBook book, ReadingProgress progress) =>
+      savePosition(book.id, progress, directory: book.directory);
+
+  /// Progress is keyed by book ID, including streamed and currently removed books.
+  Future<void> savePosition(
+    String id,
+    ReadingProgress progress, {
+    String? directory,
+  }) => _progressOperation(() async {
+    final file = await _migrateProgress(id, directory: directory);
+    await file.parent.create(recursive: true);
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(jsonEncode(progress.toJson()), flush: true);
+    await temporary.rename(file.path);
+  });
+
+  Future<Map<String, ReadingProgress>> savedPositions() =>
       _progressOperation(() async {
-        final file = await _migrateProgress(book.id, directory: book.directory);
-        await file.parent.create(recursive: true);
-        final temporary = File('${file.path}.tmp');
-        await temporary.writeAsString(
-          jsonEncode(progress.toJson()),
-          flush: true,
-        );
-        await temporary.rename(file.path);
+        final result = <String, ReadingProgress>{};
+        final folder = Directory(p.join(root.parent.path, 'progress'));
+        if (!await folder.exists()) return result;
+        await for (final entry in folder.list(followLinks: false)) {
+          if (entry is! File || p.extension(entry.path) != '.json') continue;
+          final id = p.basenameWithoutExtension(entry.path);
+          _progressFile(id);
+          if (await entry.length() > 4096) {
+            throw const FormatException('Invalid position file.');
+          }
+          result[id] = ReadingProgress.fromJson(
+            jsonDecode(await entry.readAsString()) as Map<String, dynamic>,
+          );
+        }
+        return result;
       });
 
   /// Remove only the local copy, preserving source-independent playback state.

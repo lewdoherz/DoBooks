@@ -12,7 +12,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
+@androidx.media3.common.util.UnstableApi
 class MainActivity : FlutterActivity() {
+    private var narration: NarrationChannel? = null
     private var displayChannel: MethodChannel? = null
     private var storageChannel: MethodChannel? = null
     private var fullscreenRequested = false
@@ -27,6 +29,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        narration = NarrationChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         displayChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "audiosubs_reader/display",
@@ -76,6 +79,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        narration?.close()
+        narration = null
         storageChannel?.setMethodCallHandler(null)
         storageChannel = null
         displayChannel?.setMethodCallHandler(null)

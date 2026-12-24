@@ -37,6 +37,8 @@ class ServerIndexLimits {
 class IndexedBook {
   final String id, title, author, revision;
   final String? coverPath;
+  final String manifestDigest;
+  final List<int> durations;
   final int packageBytes, expandedBytes, manifestBytes;
   final File source, package, manifest;
   final Directory cache;
@@ -57,6 +59,8 @@ class IndexedBook {
     this.cache,
     this.sourceStat,
     this.assets,
+    this.manifestDigest,
+    this.durations,
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -356,6 +360,8 @@ class LibraryIndex {
               FileSystemEntityType.file) {
         throw const FormatException('Source changed during indexing.');
       }
+      final manifestFile = File(p.join(content.path, 'book.json'));
+      final digest = await sha256.bind(manifestFile.openRead()).first;
       _cacheBytes += stat.size + expanded;
       _metadataBytes += manifestBytes;
       retained = true;
@@ -370,10 +376,12 @@ class LibraryIndex {
         manifestBytes,
         source,
         snapshot,
-        File(p.join(content.path, 'book.json')),
+        manifestFile,
         cache,
         stat,
         Map.unmodifiable(assetBytes),
+        digest.toString(),
+        List.unmodifiable(book.tracks.map((t) => t.durationMs)),
       );
     } finally {
       input?.closeSync();

@@ -265,6 +265,27 @@ void main() {
     },
   );
 
+  test('closing the player then the book cancels stalled audio', () async {
+    server.audioGate = Completer<void>();
+    final errors = <String>[];
+    final subscription = book.mediaErrors!.listen(errors.add);
+    final reading = request()
+        .then<void>((response) async {
+          await response.drain<void>();
+        })
+        .catchError((Object _) {
+          // The simulated player deliberately disconnects.
+        });
+    await server.audioStarted.future;
+    // Let the bridge consume the headers. The fixture holds back all bytes.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    nativeClient.close(force: true);
+    await reading.timeout(const Duration(seconds: 5));
+    await remote.releasePlayback(book);
+    expect(errors, isEmpty);
+    await subscription.cancel();
+  });
+
   test('closing owned playback stops listening at its ephemeral URL', () async {
     await remote.releasePlayback(book);
     await expectLater(request(), throwsA(isA<SocketException>()));

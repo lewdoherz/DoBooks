@@ -58,6 +58,38 @@ Uri remoteOrigin(String value, {required bool allowHttp}) {
   return uri.replace(path: '');
 }
 
+/// An invite is plain text. The code is only sent in a pairing POST.
+class LibraryInvite {
+  final Uri origin;
+  final String code;
+  const LibraryInvite._(this.origin, this.code);
+
+  factory LibraryInvite.parse(String input) {
+    const invalid = RemoteLibraryException(
+      'invite',
+      'Paste the library address followed by its six-digit code.',
+    );
+    if (input.length > 1024) throw invalid;
+    final parts = input.trim().split(RegExp(r'\s+'));
+    if (parts.length != 2 || !RegExp(r'^[0-9]{6}$').hasMatch(parts.last)) {
+      throw invalid;
+    }
+    final address = parts.first;
+    final url = address.contains('://') ? address : 'https://$address';
+    final uri = remoteOrigin(url, allowHttp: false);
+    if (uri.scheme != 'https' ||
+        address.contains('@') ||
+        address.contains('%') ||
+        !RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host) ||
+        uri.host
+            .split('.')
+            .any((label) => label.isEmpty || label.length > 63)) {
+      throw invalid;
+    }
+    return LibraryInvite._(uri, parts.last);
+  }
+}
+
 class RemoteServerConfig {
   final String id, name, baseUrl, token, serverId;
   final bool allowHttp;
@@ -109,7 +141,7 @@ class RemoteServerConfig {
 class RemoteBookEntry {
   final String id, title, author, revision, sha256;
   final int packageBytes, expandedBytes;
-  final String? coverPath;
+  final String? coverPath, syncManifest;
   const RemoteBookEntry({
     required this.id,
     required this.title,
@@ -119,9 +151,16 @@ class RemoteBookEntry {
     required this.packageBytes,
     required this.expandedBytes,
     this.coverPath,
+    this.syncManifest,
   });
 
   factory RemoteBookEntry.fromJson(Map<String, dynamic> json) {
+    final syncManifest = json['syncManifest'];
+    if (syncManifest != null &&
+        (syncManifest is! String ||
+            !RegExp(r'^[0-9a-f]{64}$').hasMatch(syncManifest))) {
+      throw const RemoteLibraryException('protocol', 'Invalid sync edition.');
+    }
     final revision = json['revision'];
     final hash = json['sha256'];
     final packageBytes = json['packageBytes'];
@@ -169,6 +208,7 @@ class RemoteBookEntry {
       packageBytes: packageBytes,
       expandedBytes: expandedBytes,
       coverPath: cover,
+      syncManifest: syncManifest as String?,
     );
   }
 
@@ -181,6 +221,7 @@ class RemoteBookEntry {
     'packageBytes': packageBytes,
     'expandedBytes': expandedBytes,
     if (coverPath != null) 'coverPath': coverPath,
+    if (syncManifest != null) 'syncManifest': syncManifest,
   };
 }
 

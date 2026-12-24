@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'preparation_models.dart';
+
 class PreparationScreen extends StatefulWidget {
   const PreparationScreen({super.key});
   @override
@@ -19,10 +21,12 @@ class _PreparationScreenState extends State<PreparationScreen> {
   final _logs = <String>[];
   final _audio = <String>[];
   String? _ebook;
-  String? _modelRoot;
-  String _modelName = 'tiny';
+  PreparationModels? _models;
+  String _modelName = PreparationModels.english;
   String _device = 'cpu';
   String _compute = 'int8';
+  bool _deviceChosen = false;
+  bool _fast = false;
   bool _busy = false;
   bool _cancelled = false;
   String? _error;
@@ -40,8 +44,22 @@ class _PreparationScreenState extends State<PreparationScreen> {
     try {
       final support = await getApplicationSupportDirectory();
       if (!mounted) return;
-      _modelRoot = p.join(support.path, 'models');
-      setState(() => _model.text = p.join(_modelRoot!, _modelName));
+      final directory = File(Platform.resolvedExecutable).parent.path;
+      final models = PreparationModels(
+        p.join(support.path, 'models'),
+        p.join(directory, 'models'),
+      );
+      setState(() {
+        _models = models;
+        if (_model.text.isEmpty) _model.text = models.speech(_modelName);
+      });
+      final cuda = await hasLocalCuda(directory);
+      if (mounted && !_deviceChosen && !_busy && cuda) {
+        setState(() {
+          _device = 'cuda';
+          _compute = 'float16';
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -117,13 +135,32 @@ class _PreparationScreenState extends State<PreparationScreen> {
   Future<void> _start({required bool download}) async {
     if (_busy) return;
     String? output;
+    final model = _model.text.trim();
+    final language = _language.text.trim().toLowerCase();
+    final timing = _models?.timingFor(model);
     if (!download) {
-      if (_ebook == null || _audio.isEmpty || _model.text.trim().isEmpty) {
+      if (_ebook == null || _audio.isEmpty || (!_fast && model.isEmpty)) {
         setState(
-          () => _error =
-              'Choose an EPUB, audio files, and a local model directory.',
+          () => _error = _fast
+              ? 'Choose an EPUB and audio files.'
+              : 'Choose an EPUB, audio files, and a local model directory.',
         );
         return;
+      }
+      if (!_fast && p.basename(model) == PreparationModels.english) {
+        if (language != 'auto' && language != 'en') {
+          setState(
+            () => _error =
+                'Choose a multilingual speech model for this language.',
+          );
+          return;
+        }
+        if (timing == null || !File(p.join(model, 'model.bin')).existsSync()) {
+          setState(
+            () => _error = 'Download the English model pair or restore the models folder beside the app.',
+          );
+          return;
+        }
       }
       try {
         final folder = await FilePicker.getDirectoryPath(
@@ -131,10 +168,11 @@ class _PreparationScreenState extends State<PreparationScreen> {
         );
         if (folder == null || !mounted) return;
         final stem = p.basenameWithoutExtension(_ebook!);
-        output = p.join(folder, '$stem.abook');
+        final name = _fast ? '$stem (Fast)' : stem;
+        output = p.join(folder, '$name.abook');
         var number = 2;
         while (await File(output!).exists()) {
-          output = p.join(folder, '$stem-${number++}.abook');
+          output = p.join(folder, '$name-${number++}.abook');
         }
       } catch (error) {
         if (mounted) setState(() => _error = error.toString());
@@ -158,14 +196,15 @@ class _PreparationScreenState extends State<PreparationScreen> {
       final invocation = await _invocation();
       final arguments = [...invocation.$2];
       if (download) {
-        if (_modelRoot == null) {
+        if (_models == null) {
           throw StateError('Model storage is not available.');
         }
         arguments.addAll([
           '--download-model',
           _modelName,
           '--model-directory',
-          _modelRoot!,
+          _models!.downloads,
+          if (_modelName == PreparationModels.english) '--with-english-timing',
         ]);
       } else {
         final temp = await getTemporaryDirectory();
@@ -180,10 +219,15 @@ class _PreparationScreenState extends State<PreparationScreen> {
             'ebook': _ebook,
             'audio': _audio,
             'output': output,
-            'model': _model.text.trim(),
-            'language': _language.text.trim(),
-            'device': _device,
-            'computeType': _compute,
+            'engine': _fast ? 'fast' : 'precision',
+            'language': language,
+            if (!_fast) ...{
+              'model': model,
+              if (timing != null && (language == 'auto' || language == 'en'))
+                'englishTimingModel': timing,
+              'device': _device,
+              'computeType': _compute,
+            },
           }),
           flush: true,
         );
@@ -216,8 +260,20 @@ class _PreparationScreenState extends State<PreparationScreen> {
             done = true;
             _completed = download ? null : output;
             if (!download) {
+              if (event['englishTiming'] == true) {
+                _logs.add('English word timing checked against the audio.');
+              }
+              final adjusted = event['mp3SeekTablesRemoved'];
+              if (adjusted is int && adjusted > 0) {
+                _logs.add(
+                  'Android seeking corrected for $adjusted MP3 ${adjusted == 1 ? "track" : "tracks"}.',
+                );
+              }
+              final fraction = event['mappedAudioFraction'];
               _logs.add(
-                '${event['matchedWords']} of ${event['recognizedWords']} recognized words anchored to the ebook.',
+                fraction is num
+                    ? 'Fast mapped ${(fraction * 100).toStringAsFixed(1)}% of the audio and produced ${event['matchedWords']} word cues.'
+                    : '${event['matchedWords']} of ${event['recognizedWords']} recognized words anchored to the ebook.',
               );
             }
           }
@@ -242,7 +298,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
         throw StateError(_error ?? 'Worker exited ($code). $stderr');
       } else if (download && mounted) {
         setState(() {
-          _model.text = p.join(_modelRoot!, _modelName);
+          _model.text = _models!.speech(_modelName);
           _logs.add('Model ready. You can now prepare books offline.');
         });
       }
@@ -282,7 +338,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Choose the same edition as the narration. Preparation transcribes locally, then anchors spoken words to the original EPUB. Unmatched passages remain readable without invented highlights.',
+                'Choose an EPUB and its matching audiobook. Both modes work locally and keep the original ebook text and formatting.',
               ),
               const SizedBox(height: 24),
               Wrap(
@@ -344,52 +400,94 @@ class _PreparationScreenState extends State<PreparationScreen> {
                   ),
               ],
               const Divider(height: 40),
-              const Text(
-                'Speech model — downloaded explicitly; inference stays local',
+              Text(
+                'Preparation mode',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 16,
-                runSpacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  DropdownButton<String>(
-                    value: _modelName,
-                    onChanged: _busy
-                        ? null
-                        : (value) => setState(() {
-                            _modelName = value!;
-                            if (_modelRoot != null) {
-                              _model.text = p.join(_modelRoot!, value);
-                            }
-                          }),
-                    items: ['tiny', 'base', 'small', 'medium', 'large-v3']
-                        .map(
-                          (value) => DropdownMenuItem(
-                            value: value,
-                            child: Text(value),
-                          ),
-                        )
-                        .toList(),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    label: Text('Precision'),
+                    icon: Icon(Icons.graphic_eq),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: _busy || _modelRoot == null
-                        ? null
-                        : () => _start(download: true),
-                    icon: const Icon(Icons.download),
-                    label: const Text('Download selected model'),
+                  ButtonSegment(
+                    value: true,
+                    label: Text('Fast'),
+                    icon: Icon(Icons.bolt_outlined),
                   ),
                 ],
+                selected: {_fast},
+                onSelectionChanged: _busy
+                    ? null
+                    : (selection) => setState(() => _fast = selection.single),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _model,
-                enabled: !_busy,
-                decoration: const InputDecoration(
-                  labelText: 'Local CTranslate2 model directory',
-                  border: OutlineInputBorder(),
+              if (_fast)
+                const Text(
+                  'Experimental · Matches speech patterns to the ebook offline, with no model download. Best for unabridged books in Latin or Cyrillic scripts. Auto uses the EPUB language. Use Precision for short recordings or if word timing drifts.',
+                )
+              else ...[
+                const Text(
+                  'Speech model — downloaded explicitly; inference stays local',
                 ),
-              ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    DropdownButton<String>(
+                      value: _modelName,
+                      onChanged: _busy
+                          ? null
+                          : (value) => setState(() {
+                              _modelName = value!;
+                              if (_models != null) {
+                                _model.text = _models!.speech(_modelName);
+                              }
+                            }),
+                      items:
+                          [
+                                'tiny',
+                                'base',
+                                'small',
+                                'small.en',
+                                'medium',
+                                'large-v3',
+                              ]
+                              .map(
+                                (value) => DropdownMenuItem(
+                                  value: value,
+                                  child: Text(
+                                    value == 'small.en'
+                                        ? 'small.en + English word timing'
+                                        : value,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy || _models == null
+                          ? null
+                          : () => _start(download: true),
+                      icon: const Icon(Icons.download),
+                      label: const Text('Download selected model'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _model,
+                  enabled: !_busy,
+                  decoration: const InputDecoration(
+                    labelText: 'Local CTranslate2 model directory',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               TextField(
                 controller: _language,
@@ -399,44 +497,69 @@ class _PreparationScreenState extends State<PreparationScreen> {
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 24,
-                runSpacing: 12,
-                children: [
-                  DropdownButton<String>(
-                    value: _device,
-                    onChanged: _busy
-                        ? null
-                        : (value) => setState(() => _device = value!),
-                    items: ['cpu', 'cuda']
-                        .map(
-                          (value) => DropdownMenuItem(
-                            value: value,
-                            child: Text('Device: $value'),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                  DropdownButton<String>(
-                    value: _compute,
-                    onChanged: _busy
-                        ? null
-                        : (value) => setState(() => _compute = value!),
-                    items: ['int8', 'float16', 'float32']
-                        .map(
-                          (value) => DropdownMenuItem(
-                            value: value,
-                            child: Text('Precision: $value'),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ],
-              ),
-              const Text(
-                'CPU + int8 is the safe starting point. CUDA needs a compatible NVIDIA installation. Models are not included.',
-              ),
+              if (!_fast) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 24,
+                  runSpacing: 12,
+                  children: [
+                    DropdownButton<String>(
+                      value: _device,
+                      onChanged: _busy
+                          ? null
+                          : (value) => setState(() {
+                              _deviceChosen = true;
+                              _device = value!;
+                              _compute = _device == 'cuda' ? 'float16' : 'int8';
+                            }),
+                      items: ['cpu', 'cuda']
+                          .map(
+                            (value) => DropdownMenuItem(
+                              value: value,
+                              child: Text('Device: $value'),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    DropdownButton<String>(
+                      value: _compute,
+                      onChanged: _busy
+                          ? null
+                          : (value) => setState(() {
+                              _deviceChosen = true;
+                              _compute = value!;
+                            }),
+                      items: ['int8', 'float16', 'float32']
+                          .map(
+                            (value) => DropdownMenuItem(
+                              value: value,
+                              child: Text('Precision: $value'),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                ),
+                ValueListenableBuilder(
+                  valueListenable: _model,
+                  builder: (context, value, _) {
+                    final path = value.text.trim();
+                    final ready =
+                        path.isNotEmpty &&
+                        File(p.join(path, 'model.bin')).existsSync();
+                    final english =
+                        p.basename(path) == PreparationModels.english;
+                    final timing = _models?.timingFor(path) != null;
+                    return Text(
+                      !ready || (english && !timing)
+                          ? 'Download the selected model once to prepare books offline.'
+                          : english
+                          ? 'English word timing is ready offline. Compatible MP3s are corrected automatically for Android seeking.'
+                          : 'Speech recognition runs locally. Compatible MP3s are corrected automatically for Android seeking.',
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 24),
               if (_busy) ...[
                 LinearProgressIndicator(value: _progress),

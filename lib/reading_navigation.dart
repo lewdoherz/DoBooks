@@ -1,0 +1,57 @@
+import 'book.dart';
+
+/// Keep playback order for sentence stepping, and original UTF-16 offsets for
+/// selections. Repeated text in different paragraphs must never collide.
+class ReadingNavigation {
+  ReadingNavigation(ReaderBook book) {
+    final blocks = {for (final b in book.blocks) b.id: b};
+    BookCue? previous;
+    for (final cue in book.cues) {
+      final block = blocks[cue.blockId];
+      if (block == null) continue;
+      (_byBlock[cue.blockId] ??= []).add(cue);
+      if (previous == null ||
+          previous.blockId != cue.blockId ||
+          previous.start > cue.start ||
+          _boundary.hasMatch(block.text.substring(previous.start, cue.start))) {
+        _sentences.add(cue);
+      }
+      previous = cue;
+    }
+  }
+
+  static final _boundary = RegExp(r'[.!?。！？\r\n]');
+  final _byBlock = <String, List<BookCue>>{};
+  final _sentences = <BookCue>[];
+
+  BookCue? selected(String block, int start, int end) {
+    final cues = _byBlock[block];
+    if (cues == null || start >= end) return null;
+    for (final cue in cues) {
+      if (cue.start < end && cue.end > start) return cue;
+    }
+    return null;
+  }
+
+  BookCue? step(int track, int positionMs, {required bool forward}) {
+    var low = 0;
+    var high = _sentences.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      final cue = _sentences[mid];
+      if (cue.track < track ||
+          (cue.track == track && cue.startMs <= positionMs)) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    if (forward) return low == _sentences.length ? null : _sentences[low];
+    if (low == 0) return null;
+    final current = _sentences[low - 1];
+    if (current.track < track || positionMs - current.startMs > 1500) {
+      return current;
+    }
+    return low > 1 ? _sentences[low - 2] : null;
+  }
+}

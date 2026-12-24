@@ -1,44 +1,62 @@
-# AudioSubs Reader
+# DoBooks
 
-An independent Windows/Android application. The previous `audiosubs` project is not modified or required at runtime.
+**DoBooks 0.8.0** adds shared reading positions to personal libraries, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
-The ebook is the displayed source of truth. Local speech recognition supplies word timestamps; conservative matching locates those words in the ebook without replacing its original spelling, punctuation or semantic formatting. The reader displays a continuous reflowable book, not subtitle rows.
+The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with either **Precision** speech recognition or **Fast** acoustic matching. Both produce the same portable `.abook` format.
 
-Downloads: [GitHub Releases](https://github.com/lewdoherz/AudioSubsReader/releases). Windows packages are portable ZIPs; Android packages are player-only APKs. Speech models and prepared books are not included.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local 0.8.0 packages live in `dist/0.8.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
-Remote libraries in **0.6.0+6**: [operating, hosting, build and verification guide](REMOTE_LIBRARY.md). Windows can explicitly host a read-only personal LAN library; Windows/Android/TV can pair, stream and download offline copies. Android remains player-only. This is local feature work, not a new publication.
+Use **Online library** to stream from a [personal Ubuntu VPS](deploy/ubuntu/README.md) or keep an offline copy on Windows or Android. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
+
+Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision on matching packages. The benchmark works offline.
 
 ## Workflow
 
 1. **Windows:** choose **Prepare on this PC**, a DRM-free EPUB, and its audiobook files. Files are naturally sorted when added; use **Move earlier** to correct their order.
-2. Download a speech model explicitly, or enter an existing local CTranslate2/faster-whisper model directory. Start with **tiny**, **CPU**, **int8**. Select the spoken language or `auto`.
+2. Choose **Precision** (default) or **Fast** (experimental). Fast works offline without a model download or a GPU. It uses the EPUB language for `auto` and accepts an explicit narration language. For Precision in English leave **small.en + English word timing** selected and the language on `auto`. If the models are missing, use **Download selected model** once. The app selects **CUDA** and **float16** on detected compatible NVIDIA systems with the required runtime, otherwise **CPU** and **int8**. For other languages use a multilingual model.
 3. Press **Create reading book** and choose an output folder. Preparation writes a new `.abook` file, with a numbered name if necessary; original inputs and existing packages are not overwritten.
-4. Press **Import and read**. The package contains the ebook text, illustrations, original audio, and timing, so it can be copied to another computer or Android device.
+4. Press **Import and read**. The package contains the ebook text, illustrations, encoded audio and timing. Source files are left intact. Copy the package to another computer or Android device for playback.
 5. **Android:** transfer the `.abook`, press **Open reading book**, and select it with the document picker. Android imports and plays prepared books only; it contains no Python, transcription worker, speech models, translation, or secondary subtitle controls.
 
 Playback includes play/pause, seeking, speed, track selection, ebook chapter navigation, automatic track advancement, and per-device resume positions. **Word**, **Phrase**, and **Sentence** choose the visual highlight range. Phrase/sentence ranges expand around a genuinely timed word; they are not separately measured speech boundaries.
 
-Following keeps the active word visible, including inside paragraphs longer than the screen. Manual scrolling pauses following without changing the audio position; **Resume following** returns to the narration. Unaligned intervals show no stale highlight. **Alignment details** reports matched recognized words and preparation warnings.
+Following keeps the active word visible, including inside paragraphs longer than the screen. Manual scrolling pauses following without changing the audio position. Tap **Resume** to return to the narration. Unaligned intervals clear the highlight. **Alignment details** reports matched recognized words and preparation warnings.
+
+Tap the chapter name above the scrubber to jump between chapters. Tap the book title at the top to open the audio track list, including previous and next track controls. On wider screens, the player also shows these buttons alongside the 15-second skips.
+
+Select a word or passage (long press on Android, select and right-click on Windows) and choose **Listen from here**. The first timed word in the selected portion of the starting paragraph starts playback and restores following. An untimed selection leaves playback where it was. **Previous sentence** and **Next sentence** work across files and preserve play/pause state. The back button restarts the current sentence after 1.5 seconds. Both commands are in **More reader options** and appear beside the chapter name when space allows. Existing packages work without reprocessing.
+
+On Android, Media3 keeps playback running when you leave the app or turn off the screen. Use system media controls to pause and resume. Closing the reader or dismissing the app from Recents ends the session. Reopening a book restores progress in a paused state.
+
+### Fast preparation
+
+Use Fast for a matching, unabridged ebook and recording. This Windows worker runs the full Libri matching pass before writing a portable package. It analyzes speech patterns in a stream of overlapping audio windows and maps reliable intervals to the original text. A book needs at least 135 seconds of audio and sufficient Latin or Cyrillic text. Short inputs, different editions and abridgements may fail. English, Spanish and Romanian have dedicated spelling rules. Other supported scripts use general rules.
+
+**Alignment details** reports the share of audio mapped by Fast. Precision displays matched recognition words. These percentages measure different things. Neither measures word timing accuracy. Try Precision if highlights jump in dialogue or around pauses. Fast writes a separate file with a **(Fast)** suffix and a new book ID. Both versions can stay in the library.
+
+For the CLI, set `"engine": "fast"` in the request below and omit the model, device and compute type. Supplied transcripts are only accepted with Precision, the default when `engine` is omitted.
+
+The [Fast implementation notes](worker/fast/README.md) describe build tools, upstream sources and verification.
 
 ## Appearance and playback time
 
-Open **Appearance** from the library or reader toolbar. Changes apply immediately and are saved on this device:
+Tap **Aa** in the library or reader. The **Page** tab controls the theme, typography and audio timeline. The **Highlight** tab previews the highlight range, style and color. Changes apply immediately and are saved on this device.
 
 - **System**, **Light**, or **Dark** theme.
-- System font, PT Serif, PT Sans, or IBM Plex Mono, with a **14–40** font-size range. Bundled fonts include bold and italic variants; ebook emphasis remains intact.
+- System font, PT Serif, PT Sans, or IBM Plex Mono, with a **14–40** font-size range and compact, regular or relaxed line spacing. New installations start with PT Serif and a honey-colored word highlight. Existing saved fonts and colors are preserved.
 - **Reading width:** **Standard** keeps the existing centered column and margins, **Wide** expands the column, and **Full width** uses the available window width with small edge padding. This applies in both windowed and fullscreen reading; narrow screens retain their existing padding.
-- **Highlight style:** Background, Underline, Text color, or No color. Color styles offer presets or a custom `#RRGGBB` color, with contrast adjustment where necessary.
+- **Highlight style:** Background, Underline, Text color, or No color. Color styles offer presets or a custom `#RRGGBB` color, with contrast adjustment where necessary. Dark mode shades the chosen background color to keep the spoken words white. Switching back to light mode restores the original highlight color.
 - **Bold spoken text:** an independent switch that combines with any color style. Choose No color for bold alone, or disable bold while retaining the chosen color. Ebook italics, underlining and heavier weights are preserved. Existing bold-only settings automatically become No color with bold enabled.
 - Word, phrase, or sentence highlight range.
 - Whole-book or current-file timeline.
 
-**Whole book** is the default clock: **Played** is the current position across all audio files, **Remaining** is time to the end, and **Total** is the complete audiobook duration. Seeking and ±15-second jumps cross file boundaries while retaining play/pause state and playback speed. After the last file finishes, the clock stays at the end until you replay or seek. The track indicator still identifies the current audio file. Choose **Current file** in the reader's timeline menu or Appearance to restore a file-local clock.
+**Whole book** is the default clock. Under the slider, elapsed time appears on the left, the timeline and total duration in the center, and time remaining on the right. Tap the center label to switch to **Current file**. Whole-book seeking and ±15-second jumps cross file boundaries while retaining play/pause state and playback speed. After the last file finishes, the clock stays at the end until you replay or seek.
 
 These are audiobook positions and recorded durations, not accumulated listening statistics or speed-adjusted estimates. If any track duration is unknown, the whole-book total is explicitly unavailable rather than an incorrect partial sum.
 
 ## Fullscreen reading
 
-In a reading book, open **More reader options** (`⋮`) → **Fullscreen**. The book fills the display with navigation, track details and playback controls hidden. Audio, highlighting and following continue normally.
+Tap the fullscreen icon in the player or open **More reader options** (`⋮`) → **Fullscreen**. The book fills the display with navigation, track details and playback controls hidden. Audio, highlighting and following continue normally.
 
 - Click or tap the page to reveal controls temporarily. They hide again after about four seconds; revealing them does not resize or reposition the book viewport.
 - Menus, dialogs, active control gestures, keyboard focus and text selection keep revealed controls available while you use them. Accessible-navigation mode keeps controls visible instead of hiding essential actions.
@@ -49,7 +67,7 @@ Fullscreen is a reader-session mode, not a saved appearance setting. After leavi
 
 ## Build and run
 
-Prerequisites: Flutter/Dart compatible with `pubspec.yaml`; Visual Studio C++ desktop tools for Windows; Python **3.12 x64** for preparation development/packaging; Android SDK/JDK for Android builds. The LGPL FFmpeg/PyAV builder downloads checksum-pinned MSYS2/build inputs into this project's ignored build cache; a stock GPL-enabled PyAV wheel is not substituted.
+Use a Flutter SDK compatible with `pubspec.yaml`. Building Windows requires the Visual Studio C++ desktop tools, JDK 21 and Python 3.12 x64. The notice collector checks for CPython **3.12.10** and its matching Windows dependencies. The LGPL FFmpeg/PyAV builder downloads checksum-pinned inputs into the project build cache. Android builds require an Android SDK and JDK.
 
 ```powershell
 flutter pub get
@@ -77,7 +95,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-Output: `build/app/outputs/flutter-apk/app-release.apk` for ARM64 and x86_64. The generated local Android release configuration uses the development signing key, not a production/store key. Application ID `com.audiosubs.audiosubs_reader` is separate from the old player.
+The script saves `dist/0.8.0/DoBooks-0.8.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.8.0/DoBooks-Preview-0.8.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
@@ -99,7 +119,7 @@ Use **Device: cuda**, **Precision: float16** with a compatible NVIDIA GPU/driver
 
 `build_windows.ps1` collects native/Python/Flutter dependency notices and matching LGPL FFmpeg/PyAV build inputs before compiling. Runtime notices and component terms are under `preparation_runtime/_internal/THIRD-PARTY-LICENSES/`.
 
-Publish `dist/<version>/AudioSubsReader-<version>-ffmpeg-lgpl-source.zip` at the release URL recorded in that directory's manifest, alongside the Windows binary ZIP. It contains matching FFmpeg/PyAV source, patches, checksums, build configuration and rebuilding instructions. Shared FFmpeg libraries remain replaceable; no application-wide restriction overrides LGPL replacement/relinking rights. The collector's `unresolved_terms` identifies publisher review obligations; collecting notices is not legal approval or an application licence assignment.
+Publish `dist/<version>/DoBooks-<version>-ffmpeg-lgpl-source.zip` at the release URL recorded in that directory's manifest, alongside the Windows binary ZIP. It contains matching FFmpeg/PyAV source, patches, checksums, build configuration and rebuilding instructions. Shared FFmpeg libraries remain replaceable; no application-wide restriction overrides LGPL replacement/relinking rights. The collector's `unresolved_terms` identifies publisher review obligations; collecting notices is not legal approval or an application licence assignment.
 
 Windows executables are not Authenticode-signed. Android release builds currently use a development signing key, not a store-production key; neither package is a store release.
 
@@ -126,7 +146,11 @@ The download above creates `C:\models\tiny`. A request contains:
 
 The worker emits UTF-8 JSONL progress, an explicit error with nonzero exit status, or a final `done` event. Inference uses local model files only. CUDA requires the private runtime described above or compatible system CUDA/cuDNN libraries, plus an NVIDIA driver; unsupported settings fail rather than silently changing devices.
 
-For existing word-level timing, optional `transcript` names a UTF-8 JSON file containing one array per audio track, in the same order. Each word is `{"word":"Example","start":0.1,"end":0.6}`, with seconds relative to its track. This bypasses speech recognition, not ebook alignment.
+For English timing from the command line, run `worker\runtime\prepare\prepare.exe --download-model small.en --with-english-timing --model-directory worker\models` once. Set the request's `model` to the local `worker/models/small.en` directory. The worker checks for the companion `wav2vec2-base-960h/model.onnx` beside the Whisper directory, or at the optional `englishTimingModel` path. It verifies the model digest before use. The second pass activates for `en`, for `auto` with an English-only model, and for confidently detected English chunks with a multilingual model. Inference stays offline. The standard Windows package runs the second pass on the CPU even when Whisper uses CUDA.
+
+For a personal portable Windows copy, keep the full app folder together. You can put the two model folders under `models` beside `audiosubs_reader.exe`. The app prefers existing per-user downloads and can use the portable files without downloading them again. Public build scripts still package the worker separately from model weights. The preparation log confirms English timing and reports any MP3 seek tables removed. No source audio is rewritten.
+
+For existing word-level timing, optional `transcript` names a UTF-8 JSON file containing one array per audio track, in the same order. Each word is `{"word":"Example","start":0.1,"end":0.6}`, with seconds relative to its track. This preserves supplied timestamps and bypasses both speech models. Ebook alignment still runs.
 
 ## Format and storage
 
@@ -134,16 +158,19 @@ For existing word-level timing, optional `transcript` names a UTF-8 JSON file co
 
 Imports stream audio to app-owned storage off the UI isolate, validate referenced assets and cue ranges, and reject unsafe paths, symbolic links, duplicate paths and incomplete packages. A provider-only Android URI is streamed into a temporary local package first. Reimporting the same book ID preserves the existing local copy and progress. Keep enough storage for the package, expanded audio, and temporary import copy.
 
-Reading positions are stored globally by stable book ID in app-owned storage, independently on each device; they are not synchronized between devices. Existing per-book `progress.json` is migrated and removed on access, so older downgraded apps cannot see migrated resume positions. Removing a remote server or downloaded copy retains progress; uninstalling/clearing Android app data removes the private library and progress. Keep the original `.abook` elsewhere. See [remote-library storage and downgrade limits](REMOTE_LIBRARY.md).
+Each device keeps a local position by book ID. On a personal server with `--sync-progress`, paired DoBooks 0.8 clients synchronize the track and offset of matching books. Speed, appearance and offline copies stay local. See [shared positions and conflict handling](REMOTE_LIBRARY.md#shared-positions). Existing per-book `progress.json` is migrated and removed on access, so older downgraded apps cannot see migrated resume positions. Removing a remote server or downloaded copy retains progress; uninstalling/clearing Android app data removes the private library and progress. Keep the original `.abook` elsewhere. See [remote-library storage and downgrade limits](REMOTE_LIBRARY.md).
 
 ## Boundaries
 
 - **DRM-free, reflowable EPUB** is the preparation format. Headings, paragraphs, bold/italic/underline, list items, quotations, line breaks and supported illustrations are retained. Safe SVG images are rasterized to PNG. Publisher stylesheets/fonts, exact page layout, complex tables and fixed-layout fidelity are not reproduced. Convert other ebook formats to DRM-free EPUB first; DRM removal is not provided.
 - Audio selection accepts MP3, M4B, M4A, WAV, FLAC, OGG and AAC. Preparation uses PyAV; playback uses native platform decoders, so recognition of an extension does not guarantee that a particular encoding will play. Native failures are displayed.
-- Alignment is conservative text matching against recognized speech, not a forced aligner. Ambiguous/repeated passages, narration additions, abridgements, different editions and recognition errors can leave gaps. Coverage measures the fraction of recognized words matched, not transcription accuracy or the fraction of the ebook narrated.
-- Audio decoding uses bounded **90-second chunks** rather than loading an entire audiobook waveform into memory. Chunk boundaries may lose words. The model and whole-book text/timing index still require memory.
+- Precision matches recognized speech conservatively. Ambiguous passages, narration additions, different editions and recognition errors can leave gaps. Precision coverage measures the fraction of recognized words matched.
+- The English timing path processes 180 seconds at a time. Whisper clips split near quiet spots and retain the audio timeline. A second recognizer checks nearby words against acoustic letter peaks and can recover missing matches between anchors in the same track. This avoids applying one timing offset to an entire book.
+- Standard preparation uses 90-second chunks. It trims early highlights after clear pauses and can delay a chunk by up to 120 ms when several gaps show a consistent lead. Word boundaries remain estimates in both modes.
+- On Android, a coarse MP3 seek table can make playback diverge from its reported position after seeking or resuming. For verified constant-bitrate MPEG-1 Layer III tracks with a supported LAME Info header, packaging omits that optional table and updates the tag checksum. The encoded frames are copied unchanged. Variable-bitrate and unrecognized formats are copied as supplied. Existing packages need rebuilding to benefit from this change.
+- Chapter names come from the EPUB 3 navigation table or EPUB 2 NCX, including links to sections within a file. The importer also uses headings, groups untitled continuations and falls back to readable section labels. Existing packages retain the chapter names and timings stored when they were prepared.
 - EPUB limits: 20,000 entries, 128 MiB per expanded entry and 512 MiB total expanded content. Reader packages allow 100,000 entries, a 64 MiB manifest and 64 GiB expanded content.
-- Android playback pauses when the app enters the background. Background media service, lock-screen controls and durable background preparation are not implemented. Windows can continue playing while unfocused.
+- Android is a player only. Windows can keep playing while unfocused. Preparation still requires the Windows application or worker to stay open.
 - Windows debug runs currently emit a native-thread event-channel diagnostic from `audioplayers_windows` 4.4.1. It is not suppressed; treat it as an upstream stability risk.
 - Packaged Windows builds include collected third-party notices and publish corresponding LGPL source beside the binaries. Their component-specific redistribution terms still apply; this repository does not assign an application licence.
 

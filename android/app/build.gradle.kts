@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val releaseKey = rootProject.file("key.properties")
+val useReleaseKey = releaseKey.isFile &&
+    providers.gradleProperty("READER_PREVIEW").orNull != "true"
 
 android {
     namespace = "com.audiosubs.audiosubs_reader"
@@ -16,6 +22,11 @@ android {
 
     defaultConfig {
         applicationId = "com.audiosubs.audiosubs_reader"
+        // A different development key cannot update a desktop-signed install.
+        val preview = providers.gradleProperty("READER_PREVIEW").orNull == "true"
+        if (preview) applicationIdSuffix = ".preview"
+        manifestPlaceholders["readerLabel"] =
+            if (preview) "DoBooks Preview" else "DoBooks"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -28,10 +39,20 @@ android {
         versionName = flutter.versionName
     }
 
+    if (useReleaseKey) {
+        val credentials = Properties()
+        releaseKey.inputStream().use { credentials.load(it) }
+        signingConfigs.create("privateRelease") {
+            storeFile = rootProject.file(requireNotNull(credentials.getProperty("storeFile")))
+            storePassword = requireNotNull(credentials.getProperty("storePassword"))
+            keyAlias = requireNotNull(credentials.getProperty("keyAlias"))
+            keyPassword = requireNotNull(credentials.getProperty("keyPassword"))
+        }
+    }
+
     buildTypes {
         release {
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (useReleaseKey) "privateRelease" else "debug")
         }
     }
 }
@@ -44,4 +65,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.10.0")
+    implementation("androidx.media3:media3-session:1.10.0")
 }

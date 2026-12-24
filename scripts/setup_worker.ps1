@@ -46,6 +46,7 @@ if ($DownloadModel) {
 }
 
 if ($Package) {
+    & (Join-Path $PSScriptRoot 'build_fast.ps1') -BundleJava
     # Keep native decoder/inference DLLs and VAD model assets alongside the executable.
     # No installed Python is needed by the resulting runtime/prepare directory.
     $Arguments = @(
@@ -74,6 +75,9 @@ if ($Package) {
     }
     $Arguments += (Join-Path $Worker 'prepare.py')
     Invoke-Checked $WorkerPython $Arguments
+    $Fast = Join-Path $Worker 'runtime\prepare\fast'
+    New-Item -ItemType Directory -Force $Fast | Out-Null
+    Copy-Item -Path "$Worker\build\fast\*" -Exclude '*.pdb','*.lib' -Destination $Fast -Recurse -Force
     # Our loader uses the explicit optional NVIDIA runtime or system cuDNN.
     # Do not redistribute CT2's redundant vendor DLL without its own licence.
     $RedundantCudnn = Join-Path $Worker 'runtime\prepare\_internal\ctranslate2\cudnn64_9.dll'

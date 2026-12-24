@@ -26,6 +26,7 @@ class Ebook:
     blocks: list[dict]
     images: dict[str, bytes]
     warnings: list[str]
+    language: str = ""
 
 
 def member_path(name: str) -> str:
@@ -105,6 +106,59 @@ def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+def chapter_labels(archive: SafeArchive, package_path: str, package: ET.Element,
+                   manifest: dict[str, ET.Element], warnings: list[str]) -> dict[str, dict[str, str]]:
+    """Index chapter titles by spine document and optional fragment, in TOC priority order."""
+    labels: dict[str, dict[str, str]] = {}
+    toc_id = next((node.get("toc") for node in package if local_name(node.tag) == "spine"), None)
+    nav = next((item for item in manifest.values() if "nav" in item.get("properties", "").split()), None)
+    ncx = manifest.get(toc_id) if toc_id else None
+    if ncx is None:
+        ncx = next((item for item in manifest.values()
+                    if item.get("media-type") == "application/x-dtbncx+xml"), None)
+
+    def add(base: str, href: str, label: str):
+        label = " ".join(label.split())
+        if not href or not label:
+            return
+        try:
+            link = urlsplit(href)
+            document = base if href.startswith("#") else resolve_reference(base, href)
+        except ValueError:
+            return  # Ignore external, malformed or escaping links in optional navigation.
+        if document in archive.entries:
+            labels.setdefault(document, {}).setdefault(unquote(link.fragment), label)
+
+    for item in (nav, ncx):
+        if item is None:
+            continue
+        try:
+            path = resolve_reference(package_path, item.get("href", ""))
+            data = archive.read(path)
+            if item is nav:
+                soup = BeautifulSoup(data, "html.parser")
+                for section in soup.find_all("nav"):
+                    if ("toc" in section.get("epub:type", "").split()
+                            or "doc-toc" in section.get("role", "").split()):
+                        for link in section.find_all("a", href=True):
+                            add(path, link["href"], link.get_text(" ", strip=True))
+            else:
+                # Older NCX files commonly name the public DTD. Discard the
+                # reference without resolving it. Internal subsets stay forbidden.
+                data = re.sub(br"""<!DOCTYPE\s+ncx\s+PUBLIC\s+["'][^"'<>\[\]]+["']\s+["'][^"'<>\[\]]+["']\s*>""",
+                              b"", data, count=1, flags=re.I)
+                for point in xml(data).findall(".//{*}navPoint"):
+                    content = point.find("{*}content")
+                    text = point.find("{*}navLabel/{*}text")
+                    if content is not None and text is not None:
+                        add(path, content.get("src", ""), "".join(text.itertext()))
+        except (ValueError, ET.ParseError):
+            warnings.append("Could not read an EPUB table of contents. Using available chapter labels.")
+        if labels:
+            break  # EPUB 3 navigation takes precedence over the compatibility NCX.
+    return labels
+
+
 def rasterize_svg(data: bytes, document: str, archive: SafeArchive) -> bytes:
     """Rasterize vectors without filesystem/network resource resolution."""
     import resvg_py
@@ -168,7 +222,8 @@ def read_epub(path: Path) -> Ebook:
         images: dict[str, bytes] = {}
         warnings: list[str] = []
         image_paths: dict[str, str | None] = {}
-        chapter = title
+        labels = chapter_labels(archive, package_path, package, manifest, warnings)
+        chapter = "Beginning"
 
         def image(source: str, document: str, alt: str):
             resource = resolve_reference(document, source)
@@ -195,7 +250,7 @@ def read_epub(path: Path) -> Ebook:
                 blocks.append({"id": f"b{len(blocks):06d}", "chapter": chapter, "kind": "p",
                                "runs": [{"text": alt, "bold": False, "italic": True, "underline": False}]})
 
-        for itemref in spine:
+        for number, itemref in enumerate(spine, 1):
             item = manifest.get(itemref.attrib.get("idref", ""))
             if item is None:
                 raise EpubError("EPUB spine refers to an unknown manifest item")
@@ -205,8 +260,11 @@ def read_epub(path: Path) -> Ebook:
                 continue
             soup = BeautifulSoup(archive.read(document), "html.parser")
             body = soup.find("body") or soup
+            targets = labels.get(document, {})
             first_heading = body.find(["h1", "h2", "h3", "h4", "h5", "h6"])
-            chapter = first_heading.get_text(" ", strip=True) if first_heading else posixpath.basename(document)
+            heading = first_heading.get_text(" ", strip=True) if first_heading else ""
+            # Unlisted HTML files often continue a chapter split across files.
+            chapter = targets.get("") or heading or (chapter if labels else f"Section {number}")
             pending: list[dict] = []
             current_kind = "p"
             block_tags = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "li", "div", "section", "article", "ul", "ol", "table", "tr", "td", "figure", "figcaption", "pre", "hr"}
@@ -237,7 +295,7 @@ def read_epub(path: Path) -> Ebook:
                 pending = []
 
             def walk(node, style=(False, False, False), inherited_kind="p"):
-                nonlocal current_kind
+                nonlocal current_kind, chapter
                 if isinstance(node, NavigableString):
                     # Comments and processing instructions are not visible book text.
                     if type(node) is NavigableString:
@@ -251,6 +309,10 @@ def read_epub(path: Path) -> Ebook:
                 css = node.get("style", "").lower()
                 if re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)", css):
                     return
+                anchor = node.get("id") or (node.get("name") if name == "a" else None)
+                if anchor and anchor in targets and targets[anchor] != chapter:
+                    flush()
+                    chapter = targets[anchor]
                 styled = (style[0] or name in ("b", "strong") or bool(re.search(r"font-weight\s*:\s*(?:bold|[6-9]00)", css)),
                           style[1] or name in ("i", "em", "cite") or "font-style:italic" in css.replace(" ", ""),
                           style[2] or name == "u" or bool(re.search(r"text-decoration(?:-line)?\s*:[^;]*underline", css)))
@@ -282,6 +344,6 @@ def read_epub(path: Path) -> Ebook:
             flush()
         if not blocks:
             raise EpubError("EPUB contains no supported readable content")
-        return Ebook(title, author, blocks, images, warnings)
+        return Ebook(title, author, blocks, images, warnings, metadata_text("language").split(";")[0].strip())
     finally:
         archive.close()

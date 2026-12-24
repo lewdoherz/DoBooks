@@ -57,3 +57,16 @@ dist/
 __pycache__/
 *.abook
 .smoke/
+
+# Private reading material, local deployments and signing inputs.
+/CHECK/
+*.epub
+*.mobi
+*.m4b
+*.jks
+*.keystore
+*.pfx
+*.key
+.env
+.env.*
+!.env.example

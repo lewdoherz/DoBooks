@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audiosubs_reader/appearance.dart';
 import 'package:audiosubs_reader/book.dart';
 import 'package:audiosubs_reader/reader.dart';
+import 'package:audiosubs_reader/reading_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -123,19 +124,8 @@ void main() {
         },
         mediaErrors: errors.stream,
       );
-      Iterable<TextSpan> narrationSpans() {
-        final page = tester.widget<Text>(
-          find
-              .byWidgetPredicate(
-                (widget) =>
-                    widget is Text &&
-                    widget.textSpan?.toPlainText() ==
-                        'The river was very quiet.',
-              )
-              .first,
-        );
-        return (page.textSpan! as TextSpan).children!.whereType<TextSpan>();
-      }
+      ReadingMarker marker() =>
+          tester.widget<ReadingMarker>(find.byType(ReadingMarker).first);
 
       try {
         await tester.pumpWidget(
@@ -151,13 +141,55 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        for (final size in const [
+          Size(320, 640),
+          Size(740, 340),
+          Size(394, 853),
+        ]) {
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(
+            tester.getSize(find.byType(SelectionArea)).height,
+            greaterThan(size.height * .52),
+          );
+          expect(marker().range.textInside(book.blocks.first.text), 'river');
+        }
+        await tester.runAsync(
+          () => appearance.update(
+            appearance.value.copyWith(
+              fontSize: 40,
+              lineSpacing: LineSpacing.relaxed,
+              highlightRange: HighlightRangeMode.sentence,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          marker().range.textInside(book.blocks.first.text),
+          book.blocks.first.text,
+        );
+        await tester.runAsync(
+          () => appearance.update(const ReaderPreferences()),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Chapters'));
+        await tester.pumpAndSettle();
+        expect(find.text('Chapters'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('River bank'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Next track'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.play_arrow));
         await tester.pump();
         expect(find.byIcon(Icons.pause), findsOneWidget);
-        expect(
-          narrationSpans().any((span) => span.style?.backgroundColor != null),
-          isTrue,
-        );
+        expect(marker().range.textInside(book.blocks.first.text), 'river');
         errors.add(
           'Connection interrupted. Retry Play when the server is available.',
         );
@@ -168,10 +200,7 @@ void main() {
         expect(find.byIcon(Icons.play_arrow), findsOneWidget);
         expect(saved.last.track, 0);
         expect(saved.last.positionMs, 3000);
-        expect(
-          narrationSpans().any((span) => span.style?.backgroundColor != null),
-          isFalse,
-        );
+        expect(marker().range, TextRange.empty);
       } finally {
         await tester.pumpWidget(const SizedBox());
         await tester.pump();

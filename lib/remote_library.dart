@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'book.dart';
+import 'branding.dart';
 import 'library.dart';
 import 'remote_cover.dart';
 import 'remote_media.dart';
@@ -33,7 +34,13 @@ class RemoteLibrary extends ChangeNotifier {
 
   RemoteLibrary._(this.library, this._directory);
 
-  static Future<RemoteLibrary> open(BookLibrary library) async {
+  static final playbackSource =
+      Expando<({RemoteServerConfig server, RemoteBookEntry entry})>();
+
+  static Future<RemoteLibrary> open(
+    BookLibrary library, {
+    bool catalogOnly = false,
+  }) async {
     final directory = Directory(
       p.join(library.root.parent.path, 'remote-library'),
     );
@@ -70,6 +77,7 @@ class RemoteLibrary extends ChangeNotifier {
           if (raw != null) result._catalogs[config.id] = _decodeCatalog(raw);
         }
       }
+      if (catalogOnly) return result;
       final downloads = Directory(p.join(directory.path, 'downloads'));
       await downloads.create(recursive: true);
       if (!_activeDownloadRoots.contains(
@@ -228,13 +236,15 @@ class RemoteLibrary extends ChangeNotifier {
       );
     }
     await check(config);
-    await _change(() async {
-      final next = [
-        ..._servers.where((server) => server.id != config.id),
-        config,
-      ];
-      await _persist(next, Map.of(_catalogs));
-    });
+    await _storeConnection(config);
+  });
+
+  Future<void> _storeConnection(RemoteServerConfig config) => _change(() async {
+    final next = [
+      ..._servers.where((server) => server.id != config.id),
+      config,
+    ];
+    await _persist(next, Map.of(_catalogs));
   });
 
   Future<void> removeServer(String configId) => _safe(
@@ -252,12 +262,33 @@ class RemoteLibrary extends ChangeNotifier {
     }),
   );
 
+  /// One HTTPS invite per device. Reconnecting keeps the existing library
+  /// identity and its cached catalog, including any name chosen by the reader.
+  Future<RemoteServerConfig> connect(String input) async {
+    final invite = LibraryInvite.parse(input);
+    final existing = _servers.where(
+      (server) =>
+          remoteOrigin(server.baseUrl, allowHttp: server.allowHttp) ==
+          invite.origin,
+    );
+    final prior = existing.firstOrNull;
+    return pair(
+      name: prior?.name ?? invite.origin.host,
+      baseUrl: invite.origin.toString(),
+      code: invite.code,
+      allowHttp: false,
+      configId: prior?.id,
+      fromInvite: true,
+    );
+  }
+
   Future<RemoteServerConfig> pair({
     required String name,
     required String baseUrl,
     required String code,
     required bool allowHttp,
     String? configId,
+    bool fromInvite = false,
   }) => _safe(() async {
     _ensureOpen();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
@@ -302,12 +333,15 @@ class RemoteLibrary extends ChangeNotifier {
           'The server identity changed. Add a separate server only after verifying it.',
         );
       }
+      final displayName = fromInvite && configId == null && info['name'] != null
+          ? remoteText(info['name'], 'library name', limit: 200)
+          : name;
       final response = await RemoteTransport.json(
         client,
         probe,
         ['v1', 'pair'],
         authenticated: false,
-        body: {'code': code, 'deviceName': 'AudioSubs Reader'},
+        body: {'code': code, 'deviceName': appName},
       );
       if (response['serverId'] != identity) {
         throw const RemoteLibraryException(
@@ -318,7 +352,7 @@ class RemoteLibrary extends ChangeNotifier {
       final config = _validateServer(
         RemoteServerConfig(
           id: id,
-          name: name,
+          name: displayName,
           baseUrl: remoteOrigin(baseUrl, allowHttp: allowHttp).toString(),
           token: remoteText(
             response['token'],
@@ -329,7 +363,13 @@ class RemoteLibrary extends ChangeNotifier {
           allowHttp: allowHttp,
         ),
       );
-      await saveServer(config);
+      // Pairing already checked the server identity. Save this single-use
+      // result even if the first catalog fetch is interrupted.
+      if (fromInvite) {
+        await _storeConnection(config);
+      } else {
+        await saveServer(config);
+      }
       return config;
     } finally {
       client.close(force: true);
@@ -412,7 +452,10 @@ class RemoteLibrary extends ChangeNotifier {
     entry = RemoteBookEntry.fromJson(entry.toJson());
     final local = await _local(entry.id);
     _ensureOpen();
-    if (local != null) return local;
+    if (local != null) {
+      playbackSource[local] = (server: server, entry: entry);
+      return local;
+    }
     server = _validateServer(server);
     final client = RemoteTransport.client();
     try {
@@ -477,6 +520,7 @@ class RemoteLibrary extends ChangeNotifier {
         mediaErrors: bridge.errors,
       );
       _bridges[remote] = bridge;
+      playbackSource[remote] = (server: server, entry: entry);
       return remote;
     } finally {
       client.close(force: true);
@@ -494,7 +538,10 @@ class RemoteLibrary extends ChangeNotifier {
     _ensureOpen();
     entry = RemoteBookEntry.fromJson(entry.toJson());
     final local = await _local(entry.id);
-    if (local != null) return local;
+    if (local != null) {
+      playbackSource[local] = (server: server, entry: entry);
+      return local;
+    }
     _ensureOpen();
     server = _validateServer(server);
     final key = p.normalize(library.root.absolute.path);

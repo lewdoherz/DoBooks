@@ -351,7 +351,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (!FitFullscreenToMonitor(monitor, &error)) {
         // A display can disappear during a topology update. Retain the saved
         // windowed state and allow the next update/exit to recover normally.
-        OutputDebugStringW(L"AudioSubs Reader: fullscreen monitor resize failed.\n");
+        OutputDebugStringW(L"DoBooks: fullscreen monitor resize failed.\n");
       }
       fullscreen_transition_ = false;
     }

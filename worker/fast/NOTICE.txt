@@ -1,0 +1,11 @@
+DoBooks Fast preparation
+
+Libri, copyright (c) 2026 Sadsnake1. See Libri-MIT.txt.
+https://github.com/Sadsnake1/libri/tree/9dd059d0c4107cdc0424890bbd54ba9b8a85765d
+Includes the Libri sync/beads matching code, hearing.bin, FastRows and bead_rows.c.
+The DoBooks bridge supplies decoded audio and converts matches to ebook word cues.
+
+Kotlin standard library 2.2.21, copyright JetBrains s.r.o. and Kotlin contributors.
+See Apache-2.0.txt. https://github.com/JetBrains/kotlin
+
+Where bundled, the Java runtime retains its terms in java/legal and build details in java/release.

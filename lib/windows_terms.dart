@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'branding.dart';
+
 /// The Windows runtime is not loaded until its component terms are accepted.
 Future<bool> requestWindowsTermsAcceptance() async {
   final result = Completer<bool>();
@@ -30,11 +32,11 @@ Future<bool> requestWindowsTermsAcceptance() async {
   } catch (error) {
     failure =
         'The bundled third-party terms could not be read. '
-        'Restore the complete AudioSubs Reader Windows package.\n$error';
+        'Restore the complete $appName Windows package.\n$error';
   }
   runApp(
     MaterialApp(
-      title: 'AudioSubs Reader — Windows component terms',
+      title: '$appName — Windows component terms',
       theme: ThemeData.dark(),
       home: WindowsTermsScreen(
         document: document,

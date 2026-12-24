@@ -121,7 +121,7 @@ void main() {
       expect(info.json, {
         'protocol': 1,
         'serverId': server.serverId,
-        'name': 'AudioSubs library',
+        'name': 'DoBooks library',
       });
       for (final path in [
         '/v1/books',

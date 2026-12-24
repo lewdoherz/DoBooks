@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../book.dart';
+import '../branding.dart';
 import 'auth.dart';
 import 'library_index.dart';
 
@@ -15,7 +16,7 @@ class LibraryServerOptions {
   final Directory libraryDirectory, configurationDirectory;
   final String bindAddress, name;
   final int port;
-  final bool allowLanHttp, revokeClientsOnStart;
+  final bool allowLanHttp, revokeClientsOnStart, syncProgress;
   final String? certificatePath, privateKeyPath;
   final ServerIndexLimits limits;
   const LibraryServerOptions({
@@ -23,9 +24,10 @@ class LibraryServerOptions {
     required this.configurationDirectory,
     this.bindAddress = '127.0.0.1',
     this.port = 8765,
-    this.name = 'AudioSubs library',
+    this.name = defaultLibraryName,
     this.allowLanHttp = false,
     this.revokeClientsOnStart = false,
+    this.syncProgress = false,
     this.certificatePath,
     this.privateKeyPath,
     this.limits = const ServerIndexLimits(),
@@ -87,6 +89,7 @@ class LibraryServer {
   bool _stopping = false;
   int _active = 0;
   int _authEpoch = 0;
+  Future<void> _progressWrites = Future.value();
   Future<void>? _stopped;
   LibraryServer._(this.options, this._auth, this._index, this._http);
 
@@ -256,10 +259,10 @@ class LibraryServer {
           return;
         }
         if (request.headers.contentLength > 4096) {
-          throw const _PairingBodyTooLarge();
+          throw const _BodyTooLarge();
         }
         bodyReader = StreamIterator<List<int>>(request);
-        final body = await _pairingBody(bodyReader);
+        final body = await _smallBody(bodyReader);
         bodyComplete = true;
         final decoded = jsonDecode(utf8.decode(body));
         if (decoded is! Map<String, dynamic> ||
@@ -302,7 +305,13 @@ class LibraryServer {
         }
         await _index.refresh();
         await _json(response, {
-          'books': _index.books.map((book) => book.toJson()).toList(),
+          'books': [
+            for (final book in _index.books)
+              {
+                ...book.toJson(),
+                if (options.syncProgress) 'syncManifest': book.manifestDigest,
+              },
+          ],
           'warnings': _index.warnings,
         });
         return;
@@ -332,6 +341,37 @@ class LibraryServer {
           409,
           'Book source changed; refresh the catalog.',
         );
+        return;
+      }
+      if (options.syncProgress && parts.length == 5 && parts[4] == 'progress') {
+        Map<String, dynamic>? update;
+        if (request.method == 'POST') {
+          if (request.headers.contentLength > 4096) throw const _BodyTooLarge();
+          bodyReader = StreamIterator<List<int>>(request);
+          final raw = await _smallBody(bodyReader);
+          bodyComplete = true;
+          final data = jsonDecode(utf8.decode(raw));
+          if (data is! Map<String, dynamic> ||
+              !_validPosition(data, book, writing: true)) {
+            throw const FormatException('Invalid position');
+          }
+          update = data;
+        } else if (request.method != 'GET') {
+          await _method(response, 'GET, POST');
+          return;
+        }
+        // Serialize the compare-and-set including persistence. Slow network
+        // peers never hold the queue while sending or receiving bytes.
+        final result = _progressWrites.then(
+          (_) => _progress(request, book, update),
+        );
+        _progressWrites = result.then<void>((_) {}, onError: (Object _) {});
+        final value = await result;
+        if (value == null) {
+          await _error(response, 409, 'Registration or book changed.');
+        } else {
+          await _json(response, value);
+        }
         return;
       }
       if (request.method != 'GET' && request.method != 'HEAD') {
@@ -371,9 +411,9 @@ class LibraryServer {
       } else {
         await _error(response, 404, 'Unknown resource.');
       }
-    } on _PairingBodyTooLarge {
+    } on _BodyTooLarge {
       response.persistentConnection = false;
-      await _tryError(response, 413, 'Pairing request is too large.');
+      await _tryError(response, 413, 'Request is too large.');
     } on FormatException {
       await _tryError(response, 400, 'Invalid request.');
     } on TimeoutException {
@@ -397,6 +437,64 @@ class LibraryServer {
         } catch (_) {}
       }
     }
+  }
+
+  bool _validPosition(
+    Map<String, dynamic> data,
+    IndexedBook book, {
+    required bool writing,
+  }) {
+    final version = data['version'],
+        track = data['track'],
+        ms = data['positionMs'];
+    return version is int &&
+        version >= (writing ? 0 : 1) &&
+        version < 0x1fffffffffffff &&
+        track is int &&
+        track >= 0 &&
+        track < book.durations.length &&
+        ms is int &&
+        ms >= 0 &&
+        ms <= book.durations[track];
+  }
+
+  Future<Map<String, dynamic>?> _progress(
+    HttpRequest request,
+    IndexedBook book,
+    Map<String, dynamic>? update,
+  ) async {
+    final file = File(
+      p.join(privateDirectory.path, 'position-${book.revision}.json'),
+    );
+    Map<String, dynamic> current = {'version': 0};
+    if (await file.exists()) {
+      final saved = jsonDecode(await file.readAsString());
+      if (saved is! Map<String, dynamic> ||
+          !_validPosition(saved, book, writing: false)) {
+        throw const FileSystemException('Invalid position record');
+      }
+      current = saved;
+    }
+    if (!await _index.isCurrent(book) ||
+        !_auth.accepts(_header(request, HttpHeaders.authorizationHeader))) {
+      return null;
+    }
+    if (update == null) return current;
+    // Retries after lost replies are idempotent.
+    if (update['track'] == current['track'] &&
+        update['positionMs'] == current['positionMs']) {
+      return {...current, 'accepted': true};
+    }
+    if (update['version'] != current['version']) {
+      return {...current, 'accepted': false};
+    }
+    final next = <String, dynamic>{
+      'version': (current['version'] as int) + 1,
+      'track': update['track'],
+      'positionMs': update['positionMs'],
+    };
+    await privateAtomicWrite(file, jsonEncode(next));
+    return {...next, 'accepted': true};
   }
 
   Future<void> _file(
@@ -493,11 +591,11 @@ class LibraryServer {
   }
 }
 
-class _PairingBodyTooLarge implements Exception {
-  const _PairingBodyTooLarge();
+class _BodyTooLarge implements Exception {
+  const _BodyTooLarge();
 }
 
-Future<List<int>> _pairingBody(StreamIterator<List<int>> iterator) async {
+Future<List<int>> _smallBody(StreamIterator<List<int>> iterator) async {
   final deadline = DateTime.now().add(const Duration(seconds: 5));
   final body = <int>[];
   while (true) {
@@ -507,7 +605,7 @@ Future<List<int>> _pairingBody(StreamIterator<List<int>> iterator) async {
     }
     if (!await iterator.moveNext().timeout(remaining)) break;
     final chunk = iterator.current;
-    if (body.length + chunk.length > 4096) throw const _PairingBodyTooLarge();
+    if (body.length + chunk.length > 4096) throw const _BodyTooLarge();
     body.addAll(chunk);
   }
   return body;

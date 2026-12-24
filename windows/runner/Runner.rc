@@ -89,8 +89,9 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
+            // path_provider_windows uses CompanyName and ProductName for existing libraries.
             VALUE "CompanyName", "com.audiosubs" "\0"
-            VALUE "FileDescription", "AudioSubs Reader" "\0"
+            VALUE "FileDescription", "DoBooks" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "audiosubs_reader" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.audiosubs. All rights reserved." "\0"

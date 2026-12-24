@@ -2,20 +2,25 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../lib/branding.dart';
 import '../../lib/server/library_server.dart';
 
-const _help = '''AudioSubs read-only personal library server
+const _help =
+    '''$appName read-only personal library server
 
 Usage: library_server --library DIRECTORY --config DIRECTORY [options]
 
   --bind IP             Explicit interface IP (default 127.0.0.1)
   --port PORT           TCP port (default 8765; 0 selects an available port)
-  --name NAME           Public library name (default AudioSubs library)
+  --name NAME           Public library name (default $defaultLibraryName)
   --allow-lan-http      Consent to plaintext HTTP on a trusted personal LAN
   --tls-cert FILE       PEM certificate chain trusted by clients
   --tls-key FILE        PEM private key; requires --tls-cert
   --pair-file NAME.json Generate a one-use, two-minute pairing code in a NEW
                         owner-only CONFIG/private/NAME.json; never stdout
+  --sync-progress       Share per-edition positions among paired devices
+  --invite-inbox        Accept local invite requests in the private directory
+                        when running unattended behind an HTTPS proxy
   --revoke-clients      Revoke all paired devices before accepting requests
   --help                Show this help without starting a listener
 
@@ -46,7 +51,12 @@ Future<void> main(List<String> arguments) async {
   }
   final values = <String, String>{};
   final switches = <String>{};
-  const flags = {'--allow-lan-http', '--revoke-clients'};
+  const flags = {
+    '--allow-lan-http',
+    '--revoke-clients',
+    '--invite-inbox',
+    '--sync-progress',
+  };
   const options = {
     '--library',
     '--config',
@@ -82,8 +92,9 @@ Future<void> main(List<String> arguments) async {
         configurationDirectory: Directory(values['--config']!),
         bindAddress: values['--bind'] ?? '127.0.0.1',
         port: port,
-        name: values['--name'] ?? 'AudioSubs library',
+        name: values['--name'] ?? defaultLibraryName,
         allowLanHttp: switches.contains('--allow-lan-http'),
+        syncProgress: switches.contains('--sync-progress'),
         revokeClientsOnStart: switches.contains('--revoke-clients'),
         certificatePath: values['--tls-cert'],
         privateKeyPath: values['--tls-key'],
@@ -106,10 +117,53 @@ Future<void> main(List<String> arguments) async {
     }
 
     final done = Completer<void>();
+    Future<void> owner = Future<void>.value();
+    Timer? inbox;
+    var polling = false;
+    Future<void> checkInbox() async {
+      if (polling || done.isCompleted) return;
+      polling = true;
+      try {
+        await for (final entry in server.privateDirectory.list(
+          followLinks: false,
+        )) {
+          if (entry is! File) continue;
+          final name = entry.uri.pathSegments.last;
+          if (!RegExp(r'^invite-[a-f0-9]{32}\.request$').hasMatch(name)) {
+            continue;
+          }
+          final age = DateTime.now().difference(await entry.lastModified());
+          await entry.delete();
+          if (done.isCompleted ||
+              age.isNegative ||
+              age > const Duration(seconds: 30)) {
+            continue;
+          }
+          final filename = name.replaceFirst('.request', '.json');
+          owner = owner
+              .then((_) async {
+                if (!done.isCompleted) await pair(filename);
+              })
+              .catchError((Object _) {
+                stderr.writeln('Could not issue the requested invite.');
+              });
+          await owner;
+          break;
+        }
+      } on FileSystemException {
+        stderr.writeln('Could not check the private invite directory.');
+      } finally {
+        polling = false;
+      }
+    }
+
     StreamSubscription<ProcessSignal>? sigint, sigterm;
     StreamSubscription<String>? commands;
     try {
       if (values['--pair-file'] != null) await pair(values['--pair-file']!);
+      if (switches.contains('--invite-inbox')) {
+        inbox = Timer.periodic(const Duration(seconds: 1), (_) => checkInbox());
+      }
       final address = server.boundAddress.contains(':')
           ? '[${server.boundAddress}]'
           : server.boundAddress;
@@ -131,7 +185,6 @@ Future<void> main(List<String> arguments) async {
         sigterm = ProcessSignal.sigterm.watch().listen((_) => stop());
       }
       // Serialize commands so revocation/pairing persistence cannot race owner actions.
-      Future<void> owner = Future<void>.value();
       commands = stdin
           .transform(utf8.decoder)
           .transform(const LineSplitter())
@@ -173,6 +226,7 @@ Future<void> main(List<String> arguments) async {
       await done.future;
       await owner;
     } finally {
+      inbox?.cancel();
       await commands?.cancel();
       await sigint?.cancel();
       await sigterm?.cancel();

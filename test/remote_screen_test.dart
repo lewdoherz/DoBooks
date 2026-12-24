@@ -150,26 +150,36 @@ class _Harness {
     return ReaderBook.load(book.path);
   }
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester, {bool direct = false}) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: appearance.value.theme(Brightness.dark),
         home: RemoteLibrariesScreen(
+          openSavedLibrary: direct,
           library: library,
           appearance: appearance,
           onRead: (book) async => opened.add(book),
         ),
       ),
     );
+    if (direct) {
+      return _until(
+        tester,
+        () => find
+            .byKey(const ValueKey('remote-book-ui-book'))
+            .evaluate()
+            .isNotEmpty,
+      );
+    }
     await _until(
       tester,
       () =>
-          find.text('Add library').evaluate().isNotEmpty &&
+          find.text('Manual setup').evaluate().isNotEmpty &&
           tester
                   .widget<OutlinedButton>(
                     find
                         .ancestor(
-                          of: find.text('Add library'),
+                          of: find.text('Manual setup'),
                           matching: find.byWidgetPredicate(
                             (widget) => widget is OutlinedButton,
                           ),
@@ -251,7 +261,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 Future<void> _bookDialog(WidgetTester tester) async {
-  await _tap(tester, find.byKey(const ValueKey('remote-book-ui-book')));
+  await _tap(tester, find.byKey(const ValueKey('book-options-ui-book')));
   await _until(tester, () => find.byType(AlertDialog).evaluate().isNotEmpty);
 }
 
@@ -299,6 +309,50 @@ Future<void> _select(WidgetTester tester) async {
 }
 
 void main() {
+  test('Invite accepts a single origin and a six digit code', () {
+    final invite = LibraryInvite.parse(' books.example.com:8443 001234 ');
+    expect(invite.origin.toString(), 'https://books.example.com:8443');
+    expect(invite.code, '001234');
+    for (final address in [
+      'http://host',
+      'host?key=12',
+      'host/path',
+      'host#value',
+      'user@host',
+      'host%20',
+      'host..name',
+    ]) {
+      expect(
+        () => LibraryInvite.parse('$address 123456'),
+        throwsA(isA<RemoteLibraryException>()),
+      );
+    }
+    expect(
+      () => LibraryInvite.parse('host 1234'),
+      throwsA(isA<RemoteLibraryException>()),
+    );
+  });
+  testWidgets(
+    'One saved library opens its cached shelf and reads a local copy on tap',
+    (tester) async {
+      await _withHarness(tester, (harness) async {
+        await tester.runAsync(() async {
+          await harness.seed();
+          await harness.localCopy();
+        });
+        harness.failCatalog = true;
+        await harness.show(tester, direct: true);
+        await _until(tester, () => find.text('Retry').evaluate().isNotEmpty);
+        expect(find.text('Manual setup'), findsNothing);
+        await _tap(tester, find.byKey(const ValueKey('remote-book-ui-book')));
+        await _until(tester, () => harness.opened.isNotEmpty);
+        expect(harness.opened.single.id, 'ui-book');
+        expect(harness.pairs, 0);
+        expect(harness.packageRequests, 0);
+        expect(find.byType(AlertDialog), findsNothing);
+      });
+    },
+  );
   testWidgets(
     'D-pad address and six-digit editors work without any IME input',
     (tester) async {
@@ -364,9 +418,25 @@ void main() {
     (tester) async {
       await _withHarness(tester, (harness) async {
         await harness.show(tester);
-        await _tap(tester, find.text('Add library'));
-        await tester.enterText(find.byType(TextField).at(0), harness.origin);
-        await tester.enterText(find.byType(TextField).at(2), '123456');
+        await _tap(tester, find.text('Manual setup'));
+        await tester.enterText(
+          find
+              .descendant(
+                of: find.byType(AlertDialog),
+                matching: find.byType(TextField),
+              )
+              .at(0),
+          harness.origin,
+        );
+        await tester.enterText(
+          find
+              .descendant(
+                of: find.byType(AlertDialog),
+                matching: find.byType(TextField),
+              )
+              .at(2),
+          '123456',
+        );
         await _tap(tester, find.text('Pair and save'));
         expect(harness.pairs, 0);
         await _tap(tester, find.byType(CheckboxListTile));
@@ -419,7 +489,7 @@ void main() {
         expect(harness.catalogRequests, greaterThan(failedCount));
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        expect(find.text('Add library'), findsOneWidget);
+        expect(find.text('Manual setup'), findsOneWidget);
         expect(find.text('Study'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
@@ -495,7 +565,7 @@ void main() {
         await _tap(tester, find.text('Remove server').last);
         await _until(
           tester,
-          () => find.text('Add library').evaluate().isNotEmpty,
+          () => find.text('Manual setup').evaluate().isNotEmpty,
         );
         await tester.runAsync(() async {
           final local = (await harness.library.books()).single;

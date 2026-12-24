@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import 'branding.dart';
 import 'server/library_server.dart';
 
 /// App-process-scoped Windows host. Screen navigation never stops clients.
@@ -69,7 +70,7 @@ class _DesktopServerScreenState extends State<DesktopServerScreen> {
   final _source = TextEditingController();
   final _bind = TextEditingController(text: '127.0.0.1');
   final _port = TextEditingController(text: '8765');
-  final _name = TextEditingController(text: 'AudioSubs library');
+  final _name = TextEditingController(text: defaultLibraryName);
   final _certificate = TextEditingController();
   final _key = TextEditingController();
   final _host = DesktopServerHost.instance;

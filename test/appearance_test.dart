@@ -13,6 +13,22 @@ double contrast(Color first, Color second) {
 
 void main() {
   group('Reader preferences', () {
+    test('line spacing persists without changing existing fonts or colors', () {
+      final legacy = ReaderPreferences.fromJson({
+        'schemaVersion': 1,
+        'font': 'sans',
+        'highlightArgb': 0xff90caf9,
+      });
+      expect(legacy.lineSpacing, LineSpacing.standard);
+      for (final spacing in LineSpacing.values) {
+        final saved = legacy.copyWith(lineSpacing: spacing).toJson();
+        final restored = ReaderPreferences.fromJson(saved);
+        expect(restored.lineSpacing, spacing);
+        expect(restored.font, ReaderFont.sans);
+        expect(restored.highlightArgb, 0xff90caf9);
+      }
+    });
+
     test(
       'unknown values fall back and unsafe stored numbers are normalized',
       () {
@@ -185,7 +201,10 @@ void main() {
               isTrue,
             );
             if (mode == HighlightStyle.background) {
-              expect(result.backgroundColor, const Color(0xffe91e63));
+              expect(result.backgroundColor, preferences.markerColor(colors));
+              if (brightness == Brightness.light) {
+                expect(result.backgroundColor, const Color(0xffe91e63));
+              }
               expect(
                 contrast(result.color!, result.backgroundColor!),
                 greaterThanOrEqualTo(4.5),
@@ -210,8 +229,72 @@ void main() {
                 .applyHighlight(base, colors);
             expect(normal.fontWeight, isNull);
             expect(normal.backgroundColor, result.backgroundColor);
-            expect(normal.color, result.color);
+            if (brightness == Brightness.dark &&
+                mode == HighlightStyle.underline) {
+              expect(normal.color, colors.onSurface);
+              expect(result.color, Colors.white);
+              expect(normal.decorationColor, result.decorationColor);
+            } else {
+              expect(normal.color, result.color);
+            }
             expect(normal.decoration, result.decoration);
+          }
+        }
+      },
+    );
+
+    test(
+      'dark mode keeps narration light across presets and custom swatches',
+      () {
+        final dark = const ReaderPreferences()
+            .theme(Brightness.dark)
+            .colorScheme;
+        final light = const ReaderPreferences()
+            .theme(Brightness.light)
+            .colorScheme;
+        for (final argb in [
+          0xffffda87,
+          0xffef9a9a,
+          0xff80cbc4,
+          0xff90caf9,
+          0xff000000,
+          0xffffffff,
+          0xff0000ff,
+          0xff00ff00,
+        ]) {
+          for (final bold in [true, false]) {
+            final prefs = ReaderPreferences(
+              highlightArgb: argb,
+              boldHighlight: bold,
+            );
+            final base = TextStyle(color: dark.onSurface);
+            final marker = prefs.markerColor(dark);
+            final spoken = prefs.applyHighlight(
+              base,
+              dark,
+              paintBackground: false,
+            );
+            expect(spoken.color, Colors.white);
+            expect(spoken.backgroundColor, isNull);
+            expect(contrast(spoken.color!, marker), greaterThanOrEqualTo(7));
+            expect(contrast(marker, dark.surface), greaterThanOrEqualTo(2));
+            expect(prefs.applyHighlight(base, dark).backgroundColor, marker);
+            expect(prefs.markerColor(light), Color(argb));
+            expect(prefs.toJson()['highlightArgb'], argb);
+            for (final style in [
+              HighlightStyle.none,
+              HighlightStyle.underline,
+              HighlightStyle.text,
+            ]) {
+              final ink = prefs
+                  .copyWith(highlightStyle: style)
+                  .applyHighlight(base, dark);
+              expect(
+                contrast(ink.color!, dark.surface),
+                greaterThanOrEqualTo(7),
+              );
+              if (bold) expect(ink.fontWeight, FontWeight.bold);
+            }
           }
         }
       },

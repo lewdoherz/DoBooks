@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
+import 'reading_text.dart';
 
 Future<void> showAppearancePanel(
   BuildContext context,
@@ -63,6 +64,7 @@ class _AppearancePanelState extends State<_AppearancePanel> {
   String? _colorError;
   String? _saveError;
   bool _saving = false;
+  bool _showHighlight = false;
   int _saveSerial = 0;
 
   @override
@@ -155,7 +157,19 @@ class _AppearancePanelState extends State<_AppearancePanel> {
           children: [
             for (final choice in choices.entries)
               ChoiceChip(
-                label: Text(choice.value),
+                label: Text(
+                  choice.value,
+                  style: TextStyle(
+                    fontFamily: choice.key is ReaderFont
+                        ? widget.controller.value
+                              .copyWith(font: choice.key as ReaderFont)
+                              .fontFamily
+                        : null,
+                    fontWeight: selected == choice.key
+                        ? FontWeight.w600
+                        : FontWeight.normal,
+                  ),
+                ),
                 selected: selected == choice.key,
                 onSelected: (_) => onSelected(choice.key),
               ),
@@ -173,19 +187,74 @@ class _AppearancePanelState extends State<_AppearancePanel> {
     final preview = TextStyle(
       fontFamily: preferences.fontFamily,
       fontSize: preferences.fontSize,
-      height: 1.6,
+      height: preferences.lineSpacing.height,
       color: colors.onSurface,
     );
+    final (before, word, after) = switch (preferences.highlightRange) {
+      HighlightRangeMode.word => ('The ', 'river', ' flowed, quiet and deep.'),
+      HighlightRangeMode.phrase => (
+        '',
+        'The river flowed,',
+        ' quiet and deep.',
+      ),
+      HighlightRangeMode.sentence => (
+        '',
+        'The river flowed, quiet and deep.',
+        '',
+      ),
+    };
+    final sample = Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: ReadingMarker(
+        range: preferences.highlightStyle == HighlightStyle.background
+            ? TextRange(start: before.length, end: before.length + word.length)
+            : TextRange.empty,
+        color: preferences.markerColor(colors),
+        child: Text.rich(
+          TextSpan(
+            style: preview,
+            children: [
+              TextSpan(text: before),
+              TextSpan(
+                text: word,
+                style: preferences.applyHighlight(
+                  preview,
+                  colors,
+                  paintBackground: false,
+                ),
+              ),
+              TextSpan(text: after),
+            ],
+          ),
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
+    final media = MediaQuery.of(context);
+    final pinSample =
+        media.size.height - media.viewInsets.bottom > 600 &&
+        media.textScaler.scale(preferences.fontSize) <= 32;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+          padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
           child: Row(
             children: [
               Expanded(
-                child: Text('Appearance', style: theme.textTheme.titleLarge),
+                child: Text(
+                  'Appearance',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontFamily: 'ReaderSerif',
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
               IconButton(
                 tooltip: 'Close appearance',
@@ -195,182 +264,215 @@ class _AppearancePanelState extends State<_AppearancePanel> {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: false, label: Text('Page')),
+              ButtonSegment(value: true, label: Text('Highlight')),
+            ],
+            selected: {_showHighlight},
+            onSelectionChanged: (value) =>
+                setState(() => _showHighlight = value.first),
+          ),
+        ),
+        if (pinSample)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: sample,
+          ),
         Flexible(
           child: SingleChildScrollView(
+            key: ValueKey(_showHighlight),
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _choices('Theme', preferences.themeMode, const {
-                  ThemeMode.system: 'System',
-                  ThemeMode.light: 'Light',
-                  ThemeMode.dark: 'Dark',
-                }, (value) => _change(preferences.copyWith(themeMode: value))),
-                _choices('Book font', preferences.font, const {
-                  ReaderFont.system: 'System',
-                  ReaderFont.serif: 'Serif',
-                  ReaderFont.sans: 'Sans',
-                  ReaderFont.mono: 'Mono',
-                }, (value) => _change(preferences.copyWith(font: value))),
-                Text(
-                  'Book size · ${preferences.fontSize.round()} px',
-                  style: theme.textTheme.titleSmall,
-                ),
-                Slider(
-                  value: preferences.fontSize,
-                  min: 14,
-                  max: 40,
-                  divisions: 26,
-                  label: '${preferences.fontSize.round()} px',
-                  onChanged: (value) =>
-                      _change(preferences.copyWith(fontSize: value)),
-                ),
-                _choices(
-                  'Reading width',
-                  preferences.readingWidth,
-                  const {
-                    ReadingWidth.standard: 'Standard',
-                    ReadingWidth.wide: 'Wide',
-                    ReadingWidth.full: 'Full width',
-                  },
-                  (value) => _change(preferences.copyWith(readingWidth: value)),
-                ),
-                _choices(
-                  'Highlight style',
-                  preferences.highlightStyle,
-                  const {
-                    HighlightStyle.background: 'Background',
-                    HighlightStyle.underline: 'Underline',
-                    HighlightStyle.text: 'Text',
-                    HighlightStyle.none: 'No color',
-                  },
-                  (value) =>
-                      _change(preferences.copyWith(highlightStyle: value)),
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Bold spoken text'),
-                  value: preferences.boldHighlight,
-                  onChanged: (value) =>
-                      _change(preferences.copyWith(boldHighlight: value)),
-                ),
-                _choices(
-                  'Highlight range',
-                  preferences.highlightRange,
-                  const {
-                    HighlightRangeMode.word: 'Word',
-                    HighlightRangeMode.phrase: 'Phrase',
-                    HighlightRangeMode.sentence: 'Sentence',
-                  },
-                  (value) =>
-                      _change(preferences.copyWith(highlightRange: value)),
-                ),
-                if (preferences.highlightStyle != HighlightStyle.none) ...[
-                  Text('Highlight color', style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final entry in const {
-                        0xff80cbc4: 'Teal',
-                        0xffffd54f: 'Gold',
-                        0xff90caf9: 'Blue',
-                        0xffce93d8: 'Purple',
-                        0xffef9a9a: 'Rose',
-                        0xffa5d6a7: 'Green',
-                      }.entries)
-                        Semantics(
-                          label: '${entry.value} highlight',
-                          selected: preferences.highlightArgb == entry.key,
-                          button: true,
-                          child: Tooltip(
-                            message: entry.value,
-                            child: InkWell(
-                              onTap: () => _change(
-                                preferences.copyWith(highlightArgb: entry.key),
-                              ),
-                              borderRadius: BorderRadius.circular(24),
-                              child: Container(
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  color: Color(entry.key),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: colors.onSurface),
+                if (!pinSample) sample,
+                if (!_showHighlight) ...[
+                  _choices(
+                    'Theme',
+                    preferences.themeMode,
+                    const {
+                      ThemeMode.system: 'System',
+                      ThemeMode.light: 'Light',
+                      ThemeMode.dark: 'Dark',
+                    },
+                    (value) => _change(preferences.copyWith(themeMode: value)),
+                  ),
+                  _choices('Book font', preferences.font, const {
+                    ReaderFont.system: 'System',
+                    ReaderFont.serif: 'Serif',
+                    ReaderFont.sans: 'Sans',
+                    ReaderFont.mono: 'Mono',
+                  }, (value) => _change(preferences.copyWith(font: value))),
+                  Text(
+                    'Text size · ${preferences.fontSize.round()} px',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  Slider(
+                    value: preferences.fontSize,
+                    min: 14,
+                    max: 40,
+                    divisions: 26,
+                    label: '${preferences.fontSize.round()} px',
+                    onChanged: (value) =>
+                        _change(preferences.copyWith(fontSize: value)),
+                  ),
+                  _choices(
+                    'Line spacing',
+                    preferences.lineSpacing,
+                    const {
+                      LineSpacing.compact: 'Compact',
+                      LineSpacing.standard: 'Regular',
+                      LineSpacing.relaxed: 'Relaxed',
+                    },
+                    (value) =>
+                        _change(preferences.copyWith(lineSpacing: value)),
+                  ),
+                  _choices(
+                    'Reading width',
+                    preferences.readingWidth,
+                    const {
+                      ReadingWidth.standard: 'Standard',
+                      ReadingWidth.wide: 'Wide',
+                      ReadingWidth.full: 'Full width',
+                    },
+                    (value) =>
+                        _change(preferences.copyWith(readingWidth: value)),
+                  ),
+                  _choices(
+                    'Audio timeline',
+                    preferences.timelineMode,
+                    const {
+                      TimelineMode.book: 'Whole book',
+                      TimelineMode.file: 'Current file',
+                    },
+                    (value) =>
+                        _change(preferences.copyWith(timelineMode: value)),
+                  ),
+                ] else ...[
+                  _choices(
+                    'Highlight range',
+                    preferences.highlightRange,
+                    const {
+                      HighlightRangeMode.word: 'Word',
+                      HighlightRangeMode.phrase: 'Phrase',
+                      HighlightRangeMode.sentence: 'Sentence',
+                    },
+                    (value) =>
+                        _change(preferences.copyWith(highlightRange: value)),
+                  ),
+                  _choices(
+                    'Highlight style',
+                    preferences.highlightStyle,
+                    const {
+                      HighlightStyle.background: 'Background',
+                      HighlightStyle.underline: 'Underline',
+                      HighlightStyle.text: 'Text',
+                      HighlightStyle.none: 'No color',
+                    },
+                    (value) =>
+                        _change(preferences.copyWith(highlightStyle: value)),
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Bold spoken text'),
+                    value: preferences.boldHighlight,
+                    onChanged: (value) =>
+                        _change(preferences.copyWith(boldHighlight: value)),
+                  ),
+                  if (preferences.highlightStyle != HighlightStyle.none) ...[
+                    Text('Highlight color', style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 2,
+                      runSpacing: 4,
+                      children: [
+                        for (final entry in const {
+                          0xffffda87: 'Honey',
+                          0xff80cbc4: 'Teal',
+                          0xffffd54f: 'Gold',
+                          0xff90caf9: 'Blue',
+                          0xffce93d8: 'Purple',
+                          0xffef9a9a: 'Rose',
+                          0xffa5d6a7: 'Green',
+                        }.entries)
+                          Semantics(
+                            label: '${entry.value} highlight',
+                            selected: preferences.highlightArgb == entry.key,
+                            button: true,
+                            child: Tooltip(
+                              message: entry.value,
+                              child: InkWell(
+                                onTap: () => _change(
+                                  preferences.copyWith(
+                                    highlightArgb: entry.key,
+                                  ),
                                 ),
-                                child: preferences.highlightArgb == entry.key
-                                    ? const Icon(
-                                        Icons.check,
-                                        color: Colors.black,
-                                      )
-                                    : null,
+                                borderRadius: BorderRadius.circular(24),
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  margin: const EdgeInsets.all(3),
+                                  decoration: BoxDecoration(
+                                    color: Color(entry.key),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color:
+                                          preferences.highlightArgb == entry.key
+                                          ? colors.primary
+                                          : colors.outlineVariant,
+                                      width:
+                                          preferences.highlightArgb == entry.key
+                                          ? 2
+                                          : 1,
+                                    ),
+                                  ),
+                                  child: preferences.highlightArgb == entry.key
+                                      ? const Icon(
+                                          Icons.check,
+                                          color: Colors.black,
+                                        )
+                                      : null,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _hex,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    textCapitalization: TextCapitalization.characters,
-                    maxLength: 7,
-                    decoration: InputDecoration(
-                      labelText: 'Custom #RRGGBB',
-                      errorText: _colorError,
-                      counterText: '',
-                      suffixIcon: IconButton(
-                        tooltip: 'Apply custom color',
-                        onPressed: _applyCustomColor,
-                        icon: const Icon(Icons.check),
-                      ),
-                    ),
-                    onSubmitted: (_) => _applyCustomColor(),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Text and underline colors adjust for readable contrast.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    border: Border.all(color: colors.outline),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text.rich(
-                    TextSpan(
-                      style: preview,
-                      children: [
-                        const TextSpan(text: 'The story continues. '),
-                        TextSpan(
-                          text: 'Follow every word',
-                          style: preferences.applyHighlight(
-                            preview.copyWith(fontStyle: FontStyle.italic),
-                            colors,
-                          ),
-                        ),
-                        const TextSpan(text: ' at your own pace.'),
                       ],
                     ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                _choices(
-                  'Audio timeline',
-                  preferences.timelineMode,
-                  const {
-                    TimelineMode.book: 'Whole book',
-                    TimelineMode.file: 'Current file',
-                  },
-                  (value) => _change(preferences.copyWith(timelineMode: value)),
-                ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _hex,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      textCapitalization: TextCapitalization.characters,
+                      maxLength: 7,
+                      decoration: InputDecoration(
+                        labelText: 'Custom #RRGGBB',
+                        errorText: _colorError,
+                        counterText: '',
+                        suffixIcon: IconButton(
+                          tooltip: 'Apply custom color',
+                          onPressed: _applyCustomColor,
+                          icon: const Icon(Icons.check),
+                        ),
+                      ),
+                      onSubmitted: (_) => _applyCustomColor(),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      colors.brightness == Brightness.dark &&
+                              preferences.highlightStyle ==
+                                  HighlightStyle.background
+                          ? 'Dark mode shades the highlight to keep the text bright.'
+                          : 'Text and underline colors adjust for readable contrast.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                ],
                 if (_saveError != null)
                   Semantics(
                     liveRegion: true,

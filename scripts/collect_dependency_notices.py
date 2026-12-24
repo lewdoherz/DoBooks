@@ -7,7 +7,7 @@ build inputs are taken from the LGPL builder provenance. No model weights are
 fetched. Download caches remain under .dart_tool/dependency-notices; temporary
 notice trees use the per-user OS temp directory, outside source indexing.
 A failed run never replaces the existing notice directory. This is not a compliance opinion
-and does not grant or change the AudioSubs Reader application license.
+and does not grant or change the DoBooks application license.
 """
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ class Collector:
         target = self.cache / 'downloads' / hashlib.sha256(url.encode()).hexdigest()
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.is_file():
-            request = urllib.request.Request(url, headers={'User-Agent': 'AudioSubsReader-notice-collector/' + VERSION})
+            request = urllib.request.Request(url, headers={'User-Agent': 'DoBooks-notice-collector/' + VERSION})
             try:
                 with urllib.request.urlopen(request, timeout=120) as response:
                     data = response.read()
@@ -579,7 +579,7 @@ def collect_ffmpeg(c):
             path = Path(filename)
             require(path.is_file(), f'FFmpeg rebuild input missing: {filename}')
             add_zip(archive, 'ffmpeg-rebuild/' + path.name, path.read_bytes())
-        instructions = (f'Corresponding sources for the LGPL FFmpeg shared libraries shipped by AudioSubs Reader {VERSION}.\n'
+        instructions = (f'Corresponding sources for the LGPL FFmpeg shared libraries shipped by DoBooks {VERSION}.\n'
             'No license for the application itself is granted by this source archive.\n'
             'provenance.json records exact DLL hashes/configuration; pyav/local-changes.json records the PyAV modifications.\n'
             'SOURCES.json records the original source URL, revision and SHA256.\n'
@@ -620,7 +620,7 @@ def main():
     parser.add_argument('--pyinstaller-work', type=Path, default=ROOT / 'worker/.package-build/prepare')
     parser.add_argument('--cache', type=Path, default=ROOT / '.dart_tool/dependency-notices')
     parser.add_argument('--output', type=Path, help='Defaults to runtime/_internal/THIRD-PARTY-LICENSES')
-    parser.add_argument('--source-zip', type=Path, default=ROOT / f'dist/{VERSION}/AudioSubsReader-{VERSION}-ffmpeg-lgpl-source.zip')
+    parser.add_argument('--source-zip', type=Path, default=ROOT / f'dist/{VERSION}/DoBooks-{VERSION}-ffmpeg-lgpl-source.zip')
     parser.add_argument('--release-source-url', required=True, help='Public URL at which the corresponding-source ZIP will be published')
     args = parser.parse_args()
     args.runtime = args.runtime.resolve()
@@ -630,14 +630,14 @@ def main():
     require(args.provenance.is_file(), 'LGPL runtime provenance manifest is required before collecting notices')
     require((args.runtime / 'prepare.exe').is_file(), 'Packaged worker executable is required')
     args.cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='audiosubs-notices-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='dobooks-notices-') as temporary:
         c = Collector(args, Path(temporary))
         collect_python_packages(c)
         collect_cpython(c)
         collect_native(c)
         collect_flutter(c)
         collect_ffmpeg(c)
-        manifest = {'schema': 1, 'application': {'name': 'AudioSubs Reader', 'version': VERSION,
+        manifest = {'schema': 1, 'application': {'name': 'DoBooks', 'version': VERSION,
             'license': 'No application LICENSE was supplied; these notices do not grant an application license.'},
             'scope': 'Frozen Python module/data inventory, native runtime dependencies, Flutter engine and Dart runtime dependency graph. Development-only distributions are excluded.',
             'components': sorted(c.components, key=lambda v: (v['name'].lower(), v['version'])),
@@ -645,7 +645,7 @@ def main():
             'unresolved_terms': sorted(set(c.unresolved)),
             'legal_compliance': 'Not determined by this collection tool.'}
         (c.output / 'manifest.json').write_bytes(json_bytes(manifest))
-        lines = [f'AudioSubs Reader {VERSION} - third-party notices', '', manifest['application']['license'], '', manifest['scope'], '']
+        lines = [f'DoBooks {VERSION} - third-party notices', '', manifest['application']['license'], '', manifest['scope'], '']
         for component in manifest['components']:
             lines.append(component['name'] + ' ' + component['version'])
             lines.extend('  Source: ' + url for url in component['source_urls'])
@@ -653,7 +653,7 @@ def main():
             lines.append('')
         lines.extend(['Unresolved distribution terms (not a legal-compliance certification):', *manifest['unresolved_terms'], ''])
         terms = [
-            'AudioSubs Reader — Windows third-party component terms',
+            'DoBooks — Windows third-party component terms',
             '',
             'These terms apply only to the identified Intel, Microsoft and optional NVIDIA redistributables.',
             'You agree not to reverse engineer, decompile or disassemble Intel redistributables, '
@@ -662,9 +662,11 @@ def main():
             'incorporated into your agreement for those components.',
             '',
             'No restriction here applies to LGPL components. You may modify or replace '
-            'the LGPL FFmpeg shared libraries, relink them, and reverse engineer AudioSubs Reader '
+            'the LGPL FFmpeg shared libraries, relink them, and reverse engineer DoBooks '
             'to debug those modifications. No application licence is assigned here.',
             'Corresponding FFmpeg/PyAV sources: ' + args.release_source_url,
+            'Fast matching includes Libri and Kotlin. See preparation_runtime/fast/NOTICE.txt, '
+            'Libri-MIT.txt, Apache-2.0.txt and java/legal for component notices.',
             '',
         ]
         vendor_names = ['Intel-OpenMP', 'Intel-MKL', 'Microsoft-CRT', 'CPython']

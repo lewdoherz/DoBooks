@@ -49,6 +49,15 @@ void main() {
     await temporary.delete(recursive: true);
   });
 
+  test('new pairings identify DoBooks and retain custom library names', () async {
+    expect(server.pairedDeviceName, 'DoBooks');
+    await remote.close();
+    remote = await RemoteLibrary.open(library);
+    expect(remote.servers.single.name, 'Home');
+    await remote.check(remote.servers.single);
+    expect(server.pairRequests, 1);
+  });
+
   test(
     '401 is typed and contains neither bearer token nor server URL',
     () async {

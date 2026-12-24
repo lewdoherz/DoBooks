@@ -1,0 +1,71 @@
+import 'dart:io';
+
+import 'package:audiosubs_reader/appearance.dart';
+import 'package:audiosubs_reader/book.dart';
+import 'package:audiosubs_reader/bookshelf.dart';
+import 'package:audiosubs_reader/library.dart';
+import 'package:audiosubs_reader/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'server_fixtures.dart';
+
+class _Shelf extends BookLibrary {
+  _Shelf(super.root);
+  @override
+  Future<List<ReaderBook>> books() async => [
+    for (final name in ['Aurora', 'Birch', 'Cliff'])
+      ReaderBook.fromJson(
+        serverManifest(id: name, title: name)..['blocks'].removeLast(),
+        root.path,
+      ),
+  ];
+  @override
+  Future<String?> mostRecent(List<ReaderBook> books) async => 'Birch';
+  @override
+  Future<ReadingProgress> progress(ReaderBook book) async =>
+      ReadingProgress(positionMs: book.id == 'Birch' ? 500 : 0);
+}
+
+void main() {
+  testWidgets(
+    'Recent book is featured on small screens and selectable in the reading desk',
+    (tester) async {
+      final appearance = (await tester.runAsync(
+        () => AppearanceController.load(
+          File(
+            '${Directory.systemTemp.path}/no-such-pref-${DateTime.now().microsecondsSinceEpoch}',
+          ),
+        ),
+      ))!;
+      addTearDown(appearance.dispose);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final library = _Shelf(Directory.systemTemp);
+      for (final width in [320, 390, 800, 1250]) {
+        tester.view.physicalSize = Size(width.toDouble(), 920);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: appearance.value.theme(Brightness.light),
+            home: LibraryScreen(library: library, appearance: appearance),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final desk = width >= 740;
+        expect(find.text(desk ? 'Reading desk' : 'Bookshelf'), findsOneWidget);
+        expect(find.text('Resume'), findsOneWidget);
+        expect(find.byType(DeskRail), desk ? findsOneWidget : findsNothing);
+        expect(tester.takeException(), isNull);
+        if (desk) {
+          await tester.tap(find.text('Cliff').first);
+          await tester.pumpAndSettle();
+          expect(find.text('Read'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.text('Birch').first);
+          await tester.pumpAndSettle();
+        }
+      }
+    },
+  );
+}
