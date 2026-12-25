@@ -22,7 +22,8 @@ def package(binary, out, sdk):
         raise ValueError('Expected a 64-bit Linux x86_64 executable')
     items = {'dobooks-server': (data, 0o755)}
     for name in ['dobooks.service', 'Caddyfile.example', 'invite.py', 'install.sh', 'README.md',
-                 'dobooks-backup.timer', 'dobooks-backup.service', 'backup.py', 'install-backup.sh']:
+                 'dobooks-backup.timer', 'dobooks-backup.service', 'backup.py', 'install-backup.sh',
+                 'dobooks-drive.timer', 'dobooks-drive.service', 'drive_backup.py', 'install-drive.sh']:
         payload = (DEPLOY/name).read_text(encoding='utf-8').encode()
         items[name] = payload, 0o755 if name.endswith(('.sh', '.py')) else 0o644
     config = json.loads((SERVER/'.dart_tool/package_config.json').read_bytes())

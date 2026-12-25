@@ -25,9 +25,11 @@ class RemoteLibrariesScreen extends StatefulWidget {
     required this.appearance,
     required this.onRead,
     this.openSavedLibrary = false,
+    this.connection,
   });
 
   final bool openSavedLibrary;
+  final RemoteLibrary? connection;
   final BookLibrary library;
   final AppearanceController appearance;
   final Future<void> Function(ReaderBook) onRead;
@@ -62,9 +64,10 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
       _retry = null;
     });
     try {
-      final remote = await RemoteLibrary.open(widget.library);
+      final remote =
+          widget.connection ?? await RemoteLibrary.open(widget.library);
       if (!mounted) {
-        await remote.close();
+        if (widget.connection == null) await remote.close();
         return;
       }
       _remote = remote;
@@ -105,7 +108,9 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
     final remote = _remote;
     if (remote != null) {
       remote.removeListener(_changed);
-      unawaited(remote.close().catchError((Object _) {}));
+      if (widget.connection == null) {
+        unawaited(remote.close().catchError((Object _) {}));
+      }
     }
     _invite.dispose();
     _primaryFocus.dispose();

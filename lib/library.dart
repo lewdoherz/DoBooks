@@ -190,15 +190,18 @@ class BookLibrary {
     }
   }
 
-  Future<String?> mostRecent(List<ReaderBook> books) async {
+  Future<String?> mostRecent(List<ReaderBook> books) =>
+      mostRecentId(books.map((book) => book.id));
+
+  Future<String?> mostRecentId(Iterable<String> ids) async {
     String? id;
     DateTime? latest;
-    for (final book in books) {
-      final stat = await _progressFile(book.id).stat();
+    for (final bookId in ids) {
+      final stat = await _progressFile(bookId).stat();
       if (stat.type == FileSystemEntityType.file &&
           (latest == null || stat.modified.isAfter(latest))) {
         latest = stat.modified;
-        id = book.id;
+        id = bookId;
       }
     }
     return id;
@@ -243,6 +246,15 @@ class BookLibrary {
     );
     return operation;
   }
+
+  Future<ReadingProgress> savedPosition(String id) =>
+      _progressOperation(() async {
+        final file = await _migrateProgress(id);
+        if (!await file.exists()) return const ReadingProgress();
+        return ReadingProgress.fromJson(
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>,
+        );
+      });
 
   Future<ReadingProgress> progress(ReaderBook book) =>
       _progressOperation(() async {

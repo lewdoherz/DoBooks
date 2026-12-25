@@ -49,14 +49,17 @@ void main() {
     await temporary.delete(recursive: true);
   });
 
-  test('new pairings identify DoBooks and retain custom library names', () async {
-    expect(server.pairedDeviceName, 'DoBooks');
-    await remote.close();
-    remote = await RemoteLibrary.open(library);
-    expect(remote.servers.single.name, 'Home');
-    await remote.check(remote.servers.single);
-    expect(server.pairRequests, 1);
-  });
+  test(
+    'new pairings identify DoBooks and retain custom library names',
+    () async {
+      expect(server.pairedDeviceName, 'DoBooks');
+      await remote.close();
+      remote = await RemoteLibrary.open(library);
+      expect(remote.servers.single.name, 'Home');
+      await remote.check(remote.servers.single);
+      expect(server.pairRequests, 1);
+    },
+  );
 
   test(
     '401 is typed and contains neither bearer token nor server URL',
@@ -310,6 +313,49 @@ void main() {
       expect(await library.books(), isEmpty);
     },
   );
+
+  for (final mode in ['resume', 'bad range', 'full replacement']) {
+    test(
+      'verified downloads after an interruption and restart: $mode',
+      () async {
+        server.rangePackages = server.truncatePackage = true;
+        await expectLater(
+          remote.downloadBook(config, server.entry),
+          failure('network'),
+        );
+        final partials = Directory('${temporary.path}/remote-library/partials');
+        final offset = server.entry.packageBytes ~/ 2;
+        expect(await (await partials.list().single as File).length(), offset);
+        expect(await library.books(), isEmpty);
+        await remote.close();
+        remote = await RemoteLibrary.open(library);
+        server.truncatePackage = false;
+        available = 0;
+        await expectLater(
+          remote.downloadBook(config, server.entry),
+          failure('storage'),
+        );
+        available = 1 << 40;
+        if (mode == 'bad range') {
+          server.corruptRange = true;
+          await expectLater(
+            remote.downloadBook(config, server.entry),
+            failure('integrity'),
+          );
+          expect(await library.books(), isEmpty);
+        } else {
+          server.rangePackages = mode == 'resume';
+          expect(
+            (await remote.downloadBook(config, server.entry)).id,
+            server.entry.id,
+          );
+        }
+        expect(server.packageRange, 'bytes=$offset-');
+        expect(server.packageIfRange, '"${server.entry.revision}"');
+        expect(await partials.list().isEmpty, isTrue);
+      },
+    );
+  }
 
   test(
     'truncated transfers fail and fresh retry never appends a partial',

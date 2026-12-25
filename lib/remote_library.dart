@@ -88,6 +88,7 @@ class RemoteLibrary extends ChangeNotifier {
       if (!_activeDownloadRoots.contains(
         p.normalize(library.root.absolute.path),
       )) {
+        await result._trimPartials();
         await for (final entry in downloads.list(followLinks: false)) {
           if (entry is Directory &&
               RegExp(r'^download-[a-zA-Z0-9_-]{43}$')
@@ -381,42 +382,53 @@ class RemoteLibrary extends ChangeNotifier {
     }
   });
 
-  Future<List<RemoteBookEntry>> refresh(RemoteServerConfig server) =>
-      _safe(() async {
-        _ensureOpen();
-        server = _validateServer(server);
-        final client = RemoteTransport.client();
-        try {
-          await _identity(client, server);
-          final response = await RemoteTransport.json(client, server, [
-            'v1',
-            'books',
-          ]);
-          final entries = _decodeCatalog(response['books']);
-          if (response['uploads'] == 1) {
-            _writable.add(server.id);
-          } else {
-            _writable.remove(server.id);
-          }
-          await _change(() async {
-            if (!_servers.any(
-              (saved) =>
-                  saved.id == server.id && saved.serverId == server.serverId,
-            )) {
-              throw const RemoteLibraryException(
-                'configuration',
-                'Save this paired server before refreshing its catalog.',
-              );
-            }
-            final catalogs = Map<String, List<RemoteBookEntry>>.of(_catalogs)
-              ..[server.id] = entries;
-            await _persist(List.of(_servers), catalogs);
-          });
-          return List.unmodifiable(entries);
-        } finally {
-          client.close(force: true);
+  Future<List<RemoteBookEntry>> refresh(
+    RemoteServerConfig server, {
+    bool Function()? current,
+  }) => _safe(() async {
+    _ensureOpen();
+    server = _validateServer(server);
+    final client = RemoteTransport.client();
+    try {
+      await _identity(client, server);
+      final response = await RemoteTransport.json(client, server, [
+        'v1',
+        'books',
+      ]);
+      final entries = _decodeCatalog(response['books']);
+      if (current != null && !current()) return cachedBooks(server.id);
+      if (response['uploads'] == 1) {
+        _writable.add(server.id);
+      } else {
+        _writable.remove(server.id);
+      }
+      await _change(() async {
+        if (current != null && !current()) return;
+        if (!_servers.any(
+          (saved) =>
+              saved.id == server.id &&
+              saved.serverId == server.serverId &&
+              saved.token == server.token &&
+              saved.baseUrl == server.baseUrl,
+        )) {
+          throw const RemoteLibraryException(
+            'configuration',
+            'Save this paired server before refreshing its catalog.',
+          );
         }
+        final previous = _catalogs[server.id];
+        if (previous != null && jsonEncode(previous) == jsonEncode(entries)) {
+          return;
+        }
+        final catalogs = Map<String, List<RemoteBookEntry>>.of(_catalogs)
+          ..[server.id] = entries;
+        await _persist(List.of(_servers), catalogs);
       });
+      return List.unmodifiable(entries);
+    } finally {
+      client.close(force: true);
+    }
+  });
 
   Future<bool> uploadBook(RemoteServerConfig server, File file) => _safe(
     () async {
@@ -496,6 +508,24 @@ class RemoteLibrary extends ChangeNotifier {
     }
   }
 
+  static Future<String> manifestHash(ReaderBook book) async {
+    final file = File(p.join(book.directory, 'book.json'));
+    return (await crypto.sha256.bind(file.openRead()).first).toString();
+  }
+
+  static Future<void> _checkEdition(
+    ReaderBook local,
+    RemoteBookEntry entry,
+  ) async {
+    if (entry.syncManifest != null &&
+        await manifestHash(local) != entry.syncManifest) {
+      throw const RemoteLibraryException(
+        'edition',
+        'A different edition already uses this ID on this device. Give the other edition a separate book ID.',
+      );
+    }
+  }
+
   Future<bool> isDownloaded(String bookId) => _safe(() async {
     _ensureOpen();
     return await _local(bookId) != null;
@@ -511,6 +541,7 @@ class RemoteLibrary extends ChangeNotifier {
     final local = await _local(entry.id);
     _ensureOpen();
     if (local != null) {
+      await _checkEdition(local, entry);
       playbackSource[local] = (server: server, entry: entry);
       return local;
     }
@@ -597,6 +628,7 @@ class RemoteLibrary extends ChangeNotifier {
     entry = RemoteBookEntry.fromJson(entry.toJson());
     final local = await _local(entry.id);
     if (local != null) {
+      await _checkEdition(local, entry);
       playbackSource[local] = (server: server, entry: entry);
       return local;
     }
@@ -644,11 +676,40 @@ class RemoteLibrary extends ChangeNotifier {
     }
   }
 
+  File _partial(RemoteServerConfig server, RemoteBookEntry entry) {
+    final hash = crypto.sha256.convert(
+      utf8.encode(
+        jsonEncode([
+          server.serverId,
+          entry.id,
+          entry.revision,
+          entry.packageBytes,
+        ]),
+      ),
+    );
+    return File(p.join(_directory.path, 'partials', '$hash.part'));
+  }
+
+  Future<void> _trimPartials() async {
+    final folder = Directory(p.join(_directory.path, 'partials'));
+    if (!await folder.exists()) return;
+    final deadline = DateTime.now().subtract(const Duration(days: 7));
+    await for (final entity in folder.list(followLinks: false)) {
+      if (entity is File &&
+          RegExp(r'^[a-f0-9]{64}\.part$').hasMatch(p.basename(entity.path)) &&
+          (await entity.lastModified()).isBefore(deadline)) {
+        await entity.delete();
+      }
+    }
+  }
+
   Future<ReaderBook> _downloadBook(
     RemoteServerConfig server,
     RemoteBookEntry entry,
   ) async {
-    Directory? staging;
+    final partial = _partial(server, entry);
+    var resumable = false;
+    var preserve = true;
     final client = RemoteTransport.client();
     _downloadClient = client;
     var received = 0;
@@ -662,29 +723,72 @@ class RemoteLibrary extends ChangeNotifier {
       }
       await _identity(client, server);
       _checkCancelled();
-      if (await library.freeBytes() <
-          entry.packageBytes + entry.expandedBytes + importReserveBytes) {
+      await partial.parent.create(recursive: true);
+      final type = await FileSystemEntity.type(
+        partial.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.file) {
+        received = await partial.length();
+        if (received >= entry.packageBytes ||
+            (await partial.lastModified()).isBefore(
+              DateTime.now().subtract(const Duration(days: 7)),
+            )) {
+          await partial.delete();
+          received = 0;
+        }
+      } else if (type != FileSystemEntityType.notFound) {
         throw const RemoteLibraryException(
           'storage',
-          'Not enough free space. The package, expanded book and 64 MiB reserve are required.',
+          'Cannot open temporary download.',
+        );
+      }
+      if (await library.freeBytes() <
+          entry.packageBytes -
+              received +
+              entry.expandedBytes +
+              importReserveBytes) {
+        throw const RemoteLibraryException(
+          'storage',
+          'Not enough free space for the remaining download, expanded book and 64 MiB reserve.',
         );
       }
       _checkCancelled();
-      staging = await Directory(
-        p.join(_directory.path, 'downloads', 'download-${remoteNonce()}'),
-      ).create();
-      final partial = File(p.join(staging.path, 'package.part'));
-      final response = await RemoteTransport.request(client, server, [
-        'v1',
-        'books',
-        entry.id,
-        entry.revision,
-        'package',
-      ]);
-      if (response.statusCode != HttpStatus.ok) {
+      final response = await RemoteTransport.request(
+        client,
+        server,
+        ['v1', 'books', entry.id, entry.revision, 'package'],
+        headers: received == 0
+            ? const {}
+            : {
+                HttpHeaders.rangeHeader: 'bytes=$received-',
+                HttpHeaders.ifRangeHeader: '"${entry.revision}"',
+              },
+      );
+      if (response.statusCode == HttpStatus.ok) {
+        // A server ignoring Range sent a full replacement. Never append it.
+        if (received != 0 &&
+            await library.freeBytes() <
+                entry.packageBytes + entry.expandedBytes + importReserveBytes) {
+          throw const RemoteLibraryException(
+            'storage',
+            'Not enough free space to restart this download.',
+          );
+        }
+        received = 0;
+      } else if (response.statusCode == HttpStatus.partialContent) {
+        if (received == 0 ||
+            response.headers.value(HttpHeaders.contentRangeHeader) !=
+                'bytes $received-${entry.packageBytes - 1}/${entry.packageBytes}') {
+          throw const RemoteLibraryException(
+            'integrity',
+            'Incorrect resume range. Retry to download a fresh copy.',
+          );
+        }
+      } else {
         throw remoteHttpFailure(response.statusCode);
       }
-      if (response.contentLength != entry.packageBytes ||
+      if (response.contentLength != entry.packageBytes - received ||
           response.headers.value(HttpHeaders.etagHeader) !=
               '"${entry.revision}"') {
         throw const RemoteLibraryException(
@@ -692,9 +796,18 @@ class RemoteLibrary extends ChangeNotifier {
           'The package length or revision does not match the catalog. Refresh and try again.',
         );
       }
-      _downloadState(entry, 0, 'downloading');
+      resumable =
+          response.statusCode == HttpStatus.partialContent ||
+          response.headers
+                  .value(HttpHeaders.acceptRangesHeader)
+                  ?.toLowerCase() ==
+              'bytes';
+      preserve = false;
+      _downloadState(entry, received, 'downloading');
       var lastUpdate = DateTime.now();
-      final sink = partial.openWrite();
+      final sink = partial.openWrite(
+        mode: received == 0 ? FileMode.write : FileMode.append,
+      );
       // addStream applies filesystem backpressure and propagates disk failures.
       Stream<List<int>> checked() async* {
         await for (final chunk
@@ -771,7 +884,20 @@ class RemoteLibrary extends ChangeNotifier {
       return book;
     } catch (error) {
       _checkCancelled();
-      if (error is RemoteLibraryException) rethrow;
+      if (error is RemoteLibraryException) {
+        if (error.code == 'integrity') preserve = false;
+        if (error.code == 'network' &&
+            resumable &&
+            received > 0 &&
+            received < entry.packageBytes) {
+          preserve = true;
+          throw const RemoteLibraryException(
+            'network',
+            'Download interrupted. Choose Download again to resume.',
+          );
+        }
+        rethrow;
+      }
       if (error is FormatException) {
         throw const RemoteLibraryException(
           'integrity',
@@ -790,8 +916,10 @@ class RemoteLibrary extends ChangeNotifier {
       );
     } finally {
       client.close(force: true);
-      if (staging != null && await staging.exists()) {
-        await staging.delete(recursive: true);
+      if ((!preserve || _cancelled) &&
+          await FileSystemEntity.type(partial.path, followLinks: false) ==
+              FileSystemEntityType.file) {
+        await partial.delete();
       }
     }
   }

@@ -24,19 +24,10 @@ bool _same(ReadingProgress a, ReadingProgress b) =>
 
 /// A reader session owns one optimistic version. Never advance that version
 /// behind a playing reader after another device has changed its place.
-class ReadingSync {
+class ReadingSync extends PositionSync {
   final ReaderBook book;
-  final BookLibrary library;
-  final SyncSource source;
-  final File _receipt;
-  final status = ValueNotifier(SyncState.checking);
-  int _version = 0;
-  ReadingProgress _base = const ReadingProgress();
-  ReadingProgress? _queued;
-  Future<void>? _sending;
-  bool _blocked = false;
-
-  ReadingSync._(this.library, this.book, this.source, this._receipt);
+  ReadingSync._(BookLibrary library, this.book, SyncSource source)
+    : super(library, source, book.tracks);
 
   static Future<ReadingSync?> find(BookLibrary library, ReaderBook book) async {
     try {
@@ -62,30 +53,49 @@ class ReadingSync {
       }
       if (matches.isEmpty) return null;
       if (!book.isRemote) {
-        final file = File(p.join(book.directory, 'book.json'));
-        final digest = (await sha256.bind(file.openRead()).first).toString();
+        final digest = await RemoteLibrary.manifestHash(book);
         matches.removeWhere((item) => item.entry.syncManifest != digest);
       }
       // A matching ID alone is insufficient. Never guess between two accounts.
       if (matches.length != 1) return null;
       final source = matches.single;
-      final key = sha256.convert(
-        utf8.encode(
-          jsonEncode([
-            source.server.serverId,
-            source.entry.id,
-            source.entry.revision,
-          ]),
-        ),
-      );
-      final receipt = File(
-        p.join(library.root.parent.path, 'sync', '$key.json'),
-      );
-      return ReadingSync._(library, book, source, receipt);
+      return ReadingSync._(library, book, source);
     } on Object {
       // A damaged catalog must never prevent reading a local book.
       return null;
     }
+  }
+}
+
+/// A shelf refresh can reconcile a known edition without opening its media.
+/// Until an online-only book has been validated by the reader, its position
+/// is a read-only preview. No local progress is written for that preview.
+class PositionSync {
+  final BookLibrary library;
+  final SyncSource source;
+  late final File _receipt;
+  final status = ValueNotifier(SyncState.checking);
+  int _version = 0;
+  ReadingProgress _base = const ReadingProgress();
+  ReadingProgress? _queued;
+  Future<void>? _sending;
+  bool _blocked = false;
+
+  List<int>? get durations => _durations;
+  List<int>? _durations;
+  PositionSync(this.library, this.source, List<AudioTrack>? tracks) {
+    final key = sha256.convert(
+      utf8.encode(
+        jsonEncode([
+          source.server.serverId,
+          source.entry.id,
+          source.entry.revision,
+        ]),
+      ),
+    );
+    _receipt = File(p.join(library.root.parent.path, 'sync', '$key.json'));
+
+    _durations = tracks?.map((t) => t.durationMs).toList();
   }
 
   ReadingProgress _decode(Map<String, dynamic> response, double speed) {
@@ -97,10 +107,10 @@ class ReadingSync {
     final track = response['track'], ms = response['positionMs'];
     if (track is! int ||
         track < 0 ||
-        track >= book.tracks.length ||
+        track >= (_durations?.length ?? 100000) ||
         ms is! int ||
         ms < 0 ||
-        ms > book.tracks[track].durationMs) {
+        ms > (_durations?[track] ?? 0x1fffffffffffff)) {
       throw const FormatException('Bad sync position');
     }
     return ReadingProgress(track: track, positionMs: ms, speed: speed);
@@ -135,6 +145,7 @@ class ReadingSync {
       await temporary.writeAsString(
         jsonEncode({
           'version': version,
+          if (_durations != null) 'durations': _durations,
           'track': position.track,
           'positionMs': position.positionMs,
         }),
@@ -152,24 +163,43 @@ class ReadingSync {
   /// clocks or distance through the book. Deliberate rewinds must sync too.
   Future<ReadingProgress> resolve(
     ReadingProgress local,
-    ChoosePosition choose,
-  ) async {
+    ChoosePosition? choose, {
+    bool Function()? isCurrent,
+  }) async {
     try {
+      var needsTracks = false;
       if (await _receipt.exists()) {
         final saved =
             jsonDecode(await _receipt.readAsString()) as Map<String, dynamic>;
+        needsTracks = saved['durations'] == null && _durations != null;
+        if (_durations == null && saved['durations'] is List) {
+          _durations = (saved['durations'] as List).cast<int>();
+        }
         _base = _decode(saved, local.speed);
         _version = saved['version'] as int;
+      } else if (choose != null && _durations != null) {
+        await _remember(0, _base);
       }
       final data = await _exchange();
+      if (isCurrent != null && !isCurrent()) return local;
       final online = _decode(data, local.speed);
       final version = data['version'] as int;
       final changedHere =
           !_same(local, _base) || (version == 0 && !_same(local, online));
+      if (_durations == null) {
+        status.value = changedHere && !_same(local, online)
+            ? SyncState.conflict
+            : SyncState.synced;
+        return changedHere ? local : online;
+      }
       if (changedHere && !_same(local, online)) {
         final diverged =
             version != 0 && version != _version && !_same(online, _base);
-        if (!diverged || await choose(local, online)) {
+        if (diverged && choose == null) {
+          status.value = SyncState.conflict;
+          return local;
+        }
+        if (!diverged || await choose!(local, online)) {
           // A choice can race another device. The server still checks version.
           _version = version;
           _base = online;
@@ -178,9 +208,11 @@ class ReadingSync {
         }
       }
       if (!_same(local, online)) {
-        await library.saveProgress(book, online);
+        await library.savePosition(source.entry.id, online);
       }
-      await _remember(version, online);
+      if (_version != version || !_same(_base, online) || needsTracks) {
+        await _remember(version, online);
+      }
       status.value = SyncState.synced;
       return online;
     } on Object {

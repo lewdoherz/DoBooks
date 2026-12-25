@@ -1,14 +1,14 @@
 # DoBooks
 
-**DoBooks 0.10.0 preview** adds Windows uploads, scheduled encrypted backups and offline listening reviews. [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.11.0 preview** brings local books and a paired online library together. Search by title or author, resume across devices and download an offline copy from the same shelf. See the [0.11.0 notes](RELEASE_0.11.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.10.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.11.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
-Use **Online library** to stream from a [personal Ubuntu VPS](deploy/ubuntu/README.md) or keep an offline copy on Windows or Android. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
+Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
-On Windows, open **Online library → Upload book** after refreshing a paired server with uploads enabled. The [Ubuntu guide](deploy/ubuntu/README.md) covers uploads, the optional nightly encrypted backup timer and recovery checks. An older server needs updating for uploads. Streaming and sync remain compatible.
+On Windows, use **Online library → Upload book** to send a prepared package. To send future preparations automatically, select your upload-enabled server under **Library tools → Upload new preparations**. This is off by default. The [Ubuntu guide](deploy/ubuntu/README.md) covers uploads, the optional nightly encrypted backup timer and recovery checks. An older server needs updating for uploads. Streaming and sync remain compatible.
 
 Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision, measure Hybrid recovery and score independent listening reviews. The benchmark works offline.
 
@@ -103,9 +103,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.10.0/DoBooks-0.10.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.11.0/DoBooks-0.11.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.10.0/DoBooks-Preview-0.10.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.11.0/DoBooks-Preview-0.11.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
@@ -166,7 +166,7 @@ For existing word-level timing, optional `transcript` names a UTF-8 JSON file co
 
 Imports stream audio to app-owned storage off the UI isolate, validate referenced assets and cue ranges, and reject unsafe paths, symbolic links, duplicate paths and incomplete packages. A provider-only Android URI is streamed into a temporary local package first. Reimporting the same book ID preserves the existing local copy and progress. Keep enough storage for the package, expanded audio, and temporary import copy.
 
-Each device keeps a local position by book ID. On a personal server with `--sync-progress`, paired DoBooks 0.8 clients synchronize the track and offset of matching books. Speed, appearance and offline copies stay local. See [shared positions and conflict handling](REMOTE_LIBRARY.md#shared-positions). Existing per-book `progress.json` is migrated and removed on access, so older downgraded apps cannot see migrated resume positions. Removing a remote server or downloaded copy retains progress; uninstalling/clearing Android app data removes the private library and progress. Keep the original `.abook` elsewhere. See [remote-library storage and downgrade limits](REMOTE_LIBRARY.md).
+Each device keeps a local position by book ID. On a personal server with `--sync-progress`, paired DoBooks clients from 0.8 onward synchronize the track and offset of matching books. Speed, appearance and offline copies stay local. See [shared positions and conflict handling](REMOTE_LIBRARY.md#shared-positions). Existing per-book `progress.json` is migrated and removed on access, so older downgraded apps cannot see migrated resume positions. Removing a remote server or downloaded copy retains progress; uninstalling/clearing Android app data removes the private library and progress. Keep the original `.abook` elsewhere. See [remote-library storage and downgrade limits](REMOTE_LIBRARY.md).
 
 ## Boundaries
 

@@ -1,4 +1,9 @@
 import 'dart:io';
+import 'dart:async';
+import 'dart:convert';
+
+import 'remote_library.dart';
+import 'unified_shelf.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -97,17 +102,49 @@ class LibraryScreen extends StatefulWidget {
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
-class _LibraryScreenState extends State<LibraryScreen> {
+class _LibraryScreenState extends State<LibraryScreen>
+    with WidgetsBindingObserver {
   List<ReaderBook> _books = [];
-  final Map<String, Future<ReadingProgress>> _positions = {};
-  String? _recent;
-  bool _busy = true;
-  String? _error;
+  late final _shelf = UnifiedShelf(widget.library);
+  RemoteLibrary? _remote;
+  Future<void>? _connecting;
+  Timer? _timer;
+  final _search = TextEditingController();
+  ShelfFilter _filter = ShelfFilter.all;
+  ShelfSort _sort = ShelfSort.recent;
+  bool _busy = true, _managing = false, _foreground = true;
+  String? _selected, _error, _uploadTo;
+  File get _preference =>
+      File('${widget.library.root.parent.path}/upload-after-preparation.json');
+  bool get _transfer => _remote?.download != null || _remote?.upload != null;
+  bool get _locked => _busy || _opening || _transfer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initialize();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _search.dispose();
+    unawaited(_shelf.suspend());
+    _remote?.removeListener(_changed);
+    unawaited(_remote?.close());
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) unawaited(_sync());
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _initialize() async {
@@ -116,17 +153,75 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } else {
       await _refresh();
     }
+    if (mounted) await _connect();
+  }
+
+  Future<void> _connect() => _connecting ??= _loadRemote();
+
+  Future<void> _loadRemote() async {
+    try {
+      final remote = await RemoteLibrary.open(widget.library);
+      if (!mounted) {
+        await remote.close();
+        return;
+      }
+      _remote = remote;
+      remote.addListener(_changed);
+      if (Platform.isWindows && await _preference.exists()) {
+        try {
+          final data = jsonDecode(await _preference.readAsString());
+          _uploadTo = remote.servers
+              .where(
+                (s) =>
+                    s.id == data['id'] &&
+                    s.serverId == data['serverId'] &&
+                    s.baseUrl == data['origin'],
+              )
+              .firstOrNull
+              ?.id;
+        } on Object {
+          _uploadTo = null;
+          _message(
+            'Could not read your upload preference. Automatic uploads are off.',
+          );
+        }
+      }
+      if (!mounted) return;
+      if (remote.servers.isNotEmpty) {
+        await _shelf.merge(_books, remote);
+        _changed();
+      }
+      if (!mounted) return;
+      _timer = Timer.periodic(
+        const Duration(seconds: 45),
+        (_) => unawaited(_sync()),
+      );
+      unawaited(_sync());
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Cannot read the saved online library. Local books are still available.',
+        );
+      }
+    }
+  }
+
+  Future<void> _sync() async {
+    if (!mounted || !_foreground || _locked || _managing) return;
+    final remote = _remote;
+    if (remote == null) return;
+    await _shelf.refresh(remote, _books, _changed);
   }
 
   Future<void> _refresh() async {
     try {
+      await _shelf.suspend();
       final books = await widget.library.books();
-      final recent = await widget.library.mostRecent(books);
+      if (!mounted) return;
+      await _shelf.merge(books, _remote, reload: true);
       if (mounted) {
         setState(() {
           _books = books;
-          _recent = recent;
-          _positions.clear();
           _error = widget.library.warnings.isEmpty
               ? null
               : widget.library.warnings.join('\n');
@@ -136,6 +231,85 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (mounted) setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _download(ShelfItem item) async {
+    final remote = _remote, source = item.source;
+    if (remote == null || source == null || _locked || item.local != null) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _shelf.suspend();
+      if (!mounted) return;
+      await remote.downloadBook(source.server, source.entry);
+      if (!mounted) return;
+      await _refresh();
+      if (mounted) setState(() => _selected = 'local:${item.id}');
+      _message('Available offline on this device.');
+    } on RemoteLibraryException catch (e) {
+      _message(e.message);
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        unawaited(_sync());
+      }
+    }
+  }
+
+  Future<void> _setUploadTarget(String id) async {
+    final selected = _remote?.servers.where((s) => s.id == id).firstOrNull;
+    try {
+      if (selected == null) {
+        if (await _preference.exists()) await _preference.delete();
+      } else {
+        await _preference.writeAsString(
+          jsonEncode({
+            'id': id,
+            'serverId': selected.serverId,
+            'origin': selected.baseUrl,
+          }),
+          flush: true,
+        );
+      }
+      if (mounted) setState(() => _uploadTo = selected?.id);
+      _message(
+        selected == null
+            ? 'Automatic uploads off.'
+            : 'Newly prepared books will upload to ${selected.name}.',
+      );
+    } catch (_) {
+      _message('Could not save your upload preference.');
+    }
+  }
+
+  Future<void> _publish(String path) async {
+    final remote = _remote;
+    if (remote == null || _uploadTo == null) return;
+    final server = remote.servers.where((s) => s.id == _uploadTo).firstOrNull;
+    if (server == null) return;
+    try {
+      final preference = jsonDecode(await _preference.readAsString());
+      if (preference['serverId'] != server.serverId ||
+          preference['origin'] != server.baseUrl ||
+          preference['id'] != server.id) {
+        return;
+      }
+      if (!remote.canUpload(server)) await remote.refresh(server);
+      final added = await remote.uploadBook(server, File(path));
+      _message(
+        added ? 'Added to ${server.name}.' : 'Already in ${server.name}.',
+      );
+    } catch (_) {
+      _message('Saved locally. Choose Upload book in Online library to retry.');
     }
   }
 
@@ -155,14 +329,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _import(Future<ReaderBook> Function() operation) async {
+  Future<void> _import(
+    Future<ReaderBook> Function() operation, {
+    String? prepared,
+  }) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     ReaderBook? imported;
     try {
+      await _shelf.suspend();
       imported = await operation();
+      if (prepared != null && mounted) await _publish(prepared);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -209,25 +388,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _read(ReaderBook book) async {
+    final active = RemoteLibrary.playbackSource[book];
+    final match = _shelf.items
+        .where(
+          (i) =>
+              i.id == book.id &&
+              (active == null
+                  ? i.local != null
+                  : i.source?.server.id == active.server.id &&
+                        i.source?.entry.revision == active.entry.revision),
+        )
+        .firstOrNull;
+    await _readItem(match ?? ShelfItem(local: book), opened: book);
+  }
+
+  Future<void> _readItem(ShelfItem item, {ReaderBook? opened}) async {
     if (_opening) return;
-    _opening = true;
+    setState(() => _opening = true);
     try {
-      ReaderBook? next = book;
+      await _shelf.suspend();
+      ShelfItem? next = item;
       while (next != null && mounted) {
         final current = next!;
         next = null;
-        await _openReader(current, (target) => next = target);
+        final source = current.source;
+        final provided = opened;
+        opened = null;
+        final book =
+            provided ??
+            current.local ??
+            await _remote!.openBook(source!.server, source.entry);
+        try {
+          if (!mounted) return;
+          await _openReader(book, current, (target) => next = target);
+        } finally {
+          if (provided == null && book.isRemote) {
+            await _remote!.releasePlayback(book);
+          }
+        }
       }
+    } on RemoteLibraryException catch (e) {
+      _message(e.message);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(
+          () => _error =
+              'Could not open this book. Check its files and connection.',
+        );
+      }
     } finally {
-      _opening = false;
+      if (mounted) {
+        setState(() => _opening = false);
+        unawaited(_sync());
+      }
     }
   }
 
   Future<void> _openReader(
     ReaderBook book,
-    ValueChanged<ReaderBook> switchBook,
+    ShelfItem item,
+    ValueChanged<ShelfItem> switchBook,
   ) async {
     final local = await widget.library.progress(book);
     final sync = await ReadingSync.find(widget.library, book);
@@ -235,46 +455,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? local
         : await sync.resolve(local, _choosePlace);
     if (!mounted) return;
-    _positions[book.id] = Future.value(progress);
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => ReaderScreen(
-          book: book,
-          progress: progress,
-          appearance: widget.appearance,
-          syncStatus: sync?.status,
-          shelf: _books,
-          switchBook: switchBook,
-          onProgress: (value) async {
-            await widget.library.saveProgress(book, value);
-            _positions[book.id] = Future.value(value);
-            sync?.schedule(value);
-          },
-        ),
-      ),
-    );
+    item.progress = progress;
+    item.durations = book.tracks.map((t) => t.durationMs).toList();
+    Timer? retry;
     if (sync != null) {
-      await sync.flush();
-      if (mounted &&
-          (sync.status.value == SyncState.conflict ||
-              sync.status.value == SyncState.offline)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              sync.status.value == SyncState.conflict
-                  ? 'Another device moved. Both places are saved. Choose one when you reopen the book.'
-                  : 'Saved on this device. Reopen the book online to sync your place.',
-            ),
-          ),
-        );
-      }
-    }
-    if (mounted) {
-      setState(() {
-        _recent = book.id;
+      retry = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (sync.status.value == SyncState.offline) {
+          sync.schedule(item.progress);
+        }
       });
     }
+    try {
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ReaderScreen(
+            book: book,
+            progress: progress,
+            appearance: widget.appearance,
+            syncStatus: sync?.status,
+            shelf: _shelf.items,
+            selectedItem: item,
+            switchBook: switchBook,
+            onProgress: (value) async {
+              await widget.library.saveProgress(book, value);
+              item.progress = value;
+              sync?.schedule(value);
+            },
+          ),
+        ),
+      );
+    } finally {
+      retry?.cancel();
+    }
+    await sync?.flush();
+    if (!mounted) return;
+    item.status = sync?.status.value;
+    if (item.status == SyncState.conflict) {
+      _message('Both places are saved. Choose one when you reopen this book.');
+    } else if (item.status == SyncState.offline) {
+      _message('Saved here. DoBooks will retry when you’re online.');
+    }
+    setState(() {
+      _shelf.recent = item.key;
+      _selected = null;
+    });
   }
 
   Future<void> _backup(String action) async {
@@ -284,6 +509,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _error = null;
     });
     final messenger = ScaffoldMessenger.of(context);
+    await _shelf.suspend();
+    if (!mounted) return;
     String? note;
     try {
       if (action == 'save' || action == 'export') {
@@ -340,7 +567,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
         if (approved != true || !mounted) return;
         await data.restore(widget.library, _books, widget.appearance);
-        _positions.clear();
+        await _shelf.merge(_books, _remote, reload: true);
         note =
             'Reading data restored. Open the matching .abook files to resume.';
       }
@@ -359,18 +586,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _remoteLibraries() async {
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => RemoteLibrariesScreen(
-          library: widget.library,
-          appearance: widget.appearance,
-          onRead: _read,
-          openSavedLibrary: true,
+    if (_locked || _managing) return;
+    _managing = true;
+    try {
+      await _connect();
+      await _shelf.suspend();
+      if (!mounted) return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RemoteLibrariesScreen(
+            library: widget.library,
+            appearance: widget.appearance,
+            onRead: _read,
+            connection: _remote,
+            openSavedLibrary: true,
+          ),
         ),
-      ),
-    );
-    if (mounted) await _refresh();
+      );
+      if (mounted) await _refresh();
+    } finally {
+      _managing = false;
+      if (mounted) unawaited(_sync());
+    }
   }
 
   Future<void> _hostLibrary() async {
@@ -388,45 +626,242 @@ class _LibraryScreenState extends State<LibraryScreen> {
       MaterialPageRoute(builder: (_) => const PreparationScreen()),
     );
     if (output != null && mounted) {
-      await _import(() => widget.library.importPackage(output));
+      await _import(
+        () => widget.library.importPackage(output),
+        prepared: output,
+      );
     }
+  }
+
+  Widget _controls(bool desk) {
+    final theme = Theme.of(context), remote = _remote;
+    final paired = remote != null && remote.servers.isNotEmpty;
+    final count = _shelf.items.length;
+    final conflict = _shelf.items.any((i) => i.status == SyncState.conflict);
+    final status = !paired
+        ? '$count ${count == 1 ? "book" : "books"}'
+        : _shelf.refreshing
+        ? 'Checking…'
+        : _shelf.offline
+        ? 'Offline · Retry'
+        : conflict
+        ? 'Check position'
+        : 'Connected';
+    final filterLabels = ['All books', 'In progress', 'On device', 'Online'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              desk ? 'Reading desk' : 'Bookshelf',
+              style: const TextStyle(
+                fontFamily: 'ReaderSerif',
+                fontSize: 32,
+                fontWeight: FontWeight.bold,
+                letterSpacing: -.7,
+              ),
+            ),
+            if (paired)
+              TextButton.icon(
+                onPressed: _locked || _shelf.refreshing ? null : _sync,
+                icon: Icon(
+                  _shelf.refreshing
+                      ? Icons.sync_rounded
+                      : _shelf.offline
+                      ? Icons.cloud_off_outlined
+                      : conflict
+                      ? Icons.sync_problem_rounded
+                      : Icons.cloud_done_outlined,
+                  size: 18,
+                ),
+                label: Text(status),
+                style: TextButton.styleFrom(
+                  textStyle: theme.textTheme.labelMedium,
+                ),
+              )
+            else
+              Text(status, style: theme.textTheme.bodyMedium),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {
+                  _selected = null;
+                }),
+                decoration: InputDecoration(
+                  hintText: 'Title or author',
+                  isDense: true,
+                  filled: true,
+                  fillColor: theme.colorScheme.surfaceContainerLow,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none,
+                  ),
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => setState(() => _search.clear()),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            PopupMenuButton<String>(
+              tooltip: 'Filter and sort',
+              icon: Badge(
+                isLabelVisible:
+                    _filter != ShelfFilter.all || _sort != ShelfSort.recent,
+                child: const Icon(Icons.tune_rounded),
+              ),
+              onSelected: (value) => setState(() {
+                _selected = null;
+                if (value.startsWith('filter')) {
+                  _filter = ShelfFilter.values[int.parse(value.substring(6))];
+                } else {
+                  _sort = ShelfSort.values.byName(value);
+                }
+              }),
+              itemBuilder: (_) => [
+                for (final f in ShelfFilter.values)
+                  CheckedPopupMenuItem(
+                    value: 'filter${f.index}',
+                    checked: _filter == f,
+                    child: Text(filterLabels[f.index]),
+                  ),
+                const PopupMenuDivider(),
+                for (final s in ShelfSort.values)
+                  CheckedPopupMenuItem(
+                    value: s.name,
+                    checked: _sort == s,
+                    child: Text(['Continue first', 'Title', 'Author'][s.index]),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        if (_filter != ShelfFilter.all)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InputChip(
+              label: Text(filterLabels[_filter.index]),
+              onDeleted: () => setState(() => _filter = ShelfFilter.all),
+            ),
+          ),
+        const SizedBox(height: 14),
+      ],
+    );
+  }
+
+  Widget _transferPanel() {
+    final download = _remote?.download, upload = _remote?.upload;
+    final received = download?.receivedBytes ?? upload?.sent ?? 0;
+    final total = download?.totalBytes ?? upload?.total ?? 0;
+    final cancel = download != null ? _remote!.cancelDownload : upload?.cancel;
+    final label = download == null
+        ? upload?.phase ?? 'Opening book…'
+        : switch (download.phase) {
+            'checking' => 'Checking download',
+            'importing' => 'Adding offline copy',
+            'verifying' => 'Verifying download',
+            _ => 'Downloading',
+          };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  total > 0
+                      ? '$label · ${(received * 100 / total).floor()}%'
+                      : label,
+                ),
+              ),
+              if (cancel != null)
+                TextButton(
+                  onPressed: upload?.committing == true ? null : cancel,
+                  child: const Text('Cancel'),
+                ),
+            ],
+          ),
+          LinearProgressIndicator(
+            value: total > 0 ? (received / total).clamp(0, 1).toDouble() : null,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final empty = _books.isEmpty && !_busy;
+    final empty = _shelf.items.isEmpty && !_busy;
     final desk = useReadingDesk(context);
+    final visible = ShelfItem.filter(
+      _shelf.items,
+      _search.text,
+      _filter,
+      _sort,
+      _shelf.recent,
+    );
     final current =
-        _books.where((b) => b.id == _recent).firstOrNull ?? _books.firstOrNull;
-    final others = _books.where((b) => b != current).toList();
-    Future<ReadingProgress> position(ReaderBook book) =>
-        _positions.putIfAbsent(book.id, () => widget.library.progress(book));
+        visible.where((b) => b.key == _selected).firstOrNull ??
+        visible.firstOrNull;
+    final others = visible.where((b) => b != current).toList();
+    VoidCallback? download(ShelfItem book) =>
+        _locked || book.local != null || book.differentEdition
+        ? null
+        : () => _download(book);
+    final width = MediaQuery.sizeOf(context).width;
+    final labels =
+        width >= (Platform.isWindows ? 910 : 690) &&
+        MediaQuery.textScalerOf(context).scale(14) <= 17;
+    Widget action(String name, IconData icon, VoidCallback handler) {
+      final callback = _locked ? null : handler;
+      if (empty && icon == Icons.add_rounded) {
+        return FilledButton.icon(
+          onPressed: callback,
+          icon: Icon(icon),
+          label: Text(name),
+        );
+      }
+      if (empty || labels) {
+        return TextButton.icon(
+          onPressed: callback,
+          icon: Icon(icon, size: 20),
+          label: Text(name),
+        );
+      }
+      return IconButton(tooltip: name, onPressed: callback, icon: Icon(icon));
+    }
+
+    final compactWindows = Platform.isWindows && width < 440 && !empty;
     final actions = [
-      FilledButton.icon(
-        onPressed: _busy ? null : _choosePackage,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Open reading book'),
-      ),
-      OutlinedButton.icon(
-        onPressed: _busy ? null : _remoteLibraries,
-        icon: const Icon(Icons.cloud_outlined, size: 19),
-        label: const Text('Online library'),
-      ),
-      if (Platform.isWindows)
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _prepare,
-          icon: const Icon(Icons.auto_awesome),
-          label: const Text('Prepare on this PC'),
-        ),
+      action('Import book', Icons.add_rounded, _choosePackage),
+      action('Online library', Icons.cloud_outlined, _remoteLibraries),
+      if (Platform.isWindows && !compactWindows)
+        action('Prepare on this PC', Icons.auto_awesome, _prepare),
     ];
     return Scaffold(
       appBar: AppBar(
         title: Row(
           children: [
-            Icon(Icons.auto_stories_rounded, size: 26, color: colors.primary),
-            const SizedBox(width: 10),
+            if (width >= 390 || empty) ...[
+              Icon(Icons.auto_stories_rounded, size: 26, color: colors.primary),
+              const SizedBox(width: 10),
+            ],
             Flexible(
               child: Text(
                 appName,
@@ -444,6 +879,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ],
         ),
         actions: [
+          if (_shelf.items.isNotEmpty) ...actions,
           IconButton(
             tooltip: 'Appearance',
             onPressed: () => showAppearancePanel(context, widget.appearance),
@@ -459,6 +895,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           PopupMenuButton<String>(
             tooltip: 'Library tools',
             onSelected: (action) {
+              if (action.startsWith('publish:')) {
+                _setUploadTarget(action.substring(8));
+                return;
+              }
               switch (action) {
                 case 'save':
                 case 'restore':
@@ -466,6 +906,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   _backup(action);
                 case 'host':
                   _hostLibrary();
+                case 'prepare':
+                  _prepare();
                 case 'about':
                   showLicensePage(
                     context: context,
@@ -475,26 +917,47 @@ class _LibraryScreenState extends State<LibraryScreen> {
               }
             },
             itemBuilder: (context) => [
+              if (compactWindows)
+                PopupMenuItem(
+                  value: 'prepare',
+                  enabled: !_locked,
+                  child: const Text('Prepare on this PC'),
+                ),
+              if (Platform.isWindows && _remote != null) ...[
+                for (final server in _remote!.servers.where(_remote!.canUpload))
+                  CheckedPopupMenuItem(
+                    value: 'publish:${server.id}',
+                    checked: _uploadTo == server.id,
+                    enabled: !_locked,
+                    child: Text('Upload new preparations to ${server.name}'),
+                  ),
+                if (_uploadTo != null)
+                  PopupMenuItem(
+                    value: 'publish:',
+                    enabled: !_locked,
+                    child: const Text('Turn off automatic uploads'),
+                  ),
+              ],
               PopupMenuItem(
                 value: 'save',
-                enabled: !_busy,
+                enabled: !_locked,
                 child: const Text('Back up reading data'),
               ),
               PopupMenuItem(
                 value: 'restore',
-                enabled: !_busy,
+                enabled: !_locked,
                 child: const Text('Restore reading data'),
               ),
               if (Platform.isWindows)
                 PopupMenuItem(
                   value: 'export',
-                  enabled: !_busy && _books.isNotEmpty,
+                  enabled: !_locked && _books.isNotEmpty,
                   child: const Text('Export books and reading data'),
                 ),
               if (widget.serverScreenBuilder != null)
                 PopupMenuItem(
                   value: 'host',
-                  enabled: !_busy,
+                  enabled: !_locked,
                   child: const Text('Host on this PC'),
                 ),
               const PopupMenuItem(
@@ -512,10 +975,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             constraints: BoxConstraints(maxWidth: desk ? 1280 : 960),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final narrow = constraints.maxWidth < 540;
                 return CustomScrollView(
                   slivers: [
-                    if (_busy)
+                    if (_transfer || _opening)
+                      SliverToBoxAdapter(child: _transferPanel())
+                    else if (_busy)
                       const SliverToBoxAdapter(
                         child: LinearProgressIndicator(),
                       ),
@@ -573,60 +1037,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ),
                         ),
                       )
-                    else if (current != null) ...[
+                    else if (_shelf.items.isNotEmpty) ...[
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                desk ? 'Reading desk' : 'Bookshelf',
-                                style: const TextStyle(
-                                  fontFamily: 'ReaderSerif',
-                                  fontSize: 32,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              if (narrow && actions.length == 2)
-                                Row(
-                                  children: [
-                                    Expanded(child: actions.first),
-                                    const SizedBox(width: 8),
-                                    IconButton.outlined(
-                                      tooltip: 'Online library',
-                                      onPressed: _busy
-                                          ? null
-                                          : _remoteLibraries,
-                                      icon: const Icon(
-                                        Icons.cloud_outlined,
-                                        size: 21,
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              else
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: actions,
-                                ),
-                              const SizedBox(height: 8),
-                            ],
-                          ),
-                        ),
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+                        sliver: SliverToBoxAdapter(child: _controls(desk)),
                       ),
-                      if (desk)
+                      if (current == null)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              children: [
+                                const Text(
+                                  'No books match your search or filter.',
+                                ),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _search.clear();
+                                    _filter = ShelfFilter.all;
+                                  }),
+                                  child: const Text('Show all books'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (desk)
                         SliverFillRemaining(
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               DeskRail(
-                                books: _books,
+                                books: visible,
                                 selected: current,
                                 onSelect: (value) {
-                                  setState(() => _recent = value.id);
+                                  setState(() => _selected = value.key);
                                 },
                               ),
                               Expanded(
@@ -635,8 +1080,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   child: ContinueBook(
                                     wide: true,
                                     book: current,
-                                    progress: position(current),
-                                    onOpen: _busy ? null : () => _read(current),
+                                    onDownload: download(current),
+                                    onOpen: _locked
+                                        ? null
+                                        : () => _readItem(current),
                                   ),
                                 ),
                               ),
@@ -649,8 +1096,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
                               book: current,
-                              progress: position(current),
-                              onOpen: _busy ? null : () => _read(current),
+                              onDownload: download(current),
+                              onOpen: _locked ? null : () => _readItem(current),
                             ),
                           ),
                         ),
@@ -673,10 +1120,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 14),
                                 child: ShelfBook(
-                                  key: ValueKey(book.id),
+                                  key: ValueKey(book.key),
                                   book: book,
-                                  progress: position(book),
-                                  onTap: _busy ? null : () => _read(book),
+                                  onDownload: download(book),
+                                  onTap: _locked ? null : () => _readItem(book),
                                 ),
                               );
                             },

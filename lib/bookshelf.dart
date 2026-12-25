@@ -2,52 +2,136 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import 'book.dart';
+import 'reading_sync.dart';
 import 'timeline.dart';
+import 'unified_shelf.dart';
+
+String _duration(int ms) {
+  final minutes = ms ~/ 60000;
+  return minutes == 0
+      ? '${ms ~/ 1000} sec'
+      : minutes < 60
+      ? '$minutes min'
+      : '${minutes ~/ 60} hr ${minutes % 60} min';
+}
+
+class _Availability extends StatelessWidget {
+  const _Availability(this.item);
+  final ShelfItem item;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final conflict = item.status == SyncState.conflict;
+    final label = conflict ? 'Choose position' : item.location;
+    final icon = conflict || item.differentEdition
+        ? Icons.sync_problem_rounded
+        : item.local == null
+        ? Icons.cloud_outlined
+        : item.source != null
+        ? Icons.offline_pin_outlined
+        : Icons.book_outlined;
+    final color = conflict || item.differentEdition
+        ? colors.error
+        : colors.primary;
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BookProgress extends StatelessWidget {
+  const _BookProgress(this.book);
+  final ShelfItem book;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final saved = book.progress;
+    final timeline = BookTimeline(book.durations ?? []);
+    final total = timeline.totalMs;
+    final position = timeline.positionMs(saved.track, saved.positionMs);
+    final fraction = position == null || total == null
+        ? null
+        : (position / total).clamp(0.0, 1.0);
+    final elapsed = Duration(milliseconds: saved.positionMs)
+        .toString()
+        .split('.')
+        .first
+        .replaceFirst(RegExp(r'^0:'), '');
+    final track = book.local?.tracks.elementAtOrNull(saved.track)?.title;
+    final description = book.started
+        ? (fraction == null
+              ? 'Track ${saved.track + 1} · $elapsed'
+              : book.finished
+              ? 'Finished'
+              : '${(fraction * 100).floor()}%  ·  $elapsed  ·  ${track ?? "Track ${saved.track + 1}"}')
+        : total == null
+        ? null
+        : _duration(total);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (book.started && fraction != null) ...[
+          LinearProgressIndicator(
+            value: fraction,
+            minHeight: 4,
+            backgroundColor: theme.colorScheme.primary.withValues(alpha: .13),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          const SizedBox(height: 6),
+        ],
+        if (description != null)
+          Text(
+            description,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
+    );
+  }
+}
 
 class ShelfBook extends StatelessWidget {
   const ShelfBook({
     super.key,
     required this.book,
-    required this.progress,
     required this.onTap,
+    this.onDownload,
   });
-
-  final ReaderBook book;
-  final Future<ReadingProgress> progress;
-  final VoidCallback? onTap;
-
+  final ShelfItem book;
+  final VoidCallback? onTap, onDownload;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final timeline = BookTimeline(book.tracks.map((t) => t.durationMs));
-    final total = timeline.totalMs;
-    final files = book.tracks.length;
-    final mode = switch (book.alignment['engine']) {
-      'fast' => 'Fast · ',
-      'hybrid' => 'Hybrid · ',
-      _ => '',
-    };
-    final minutes = total == null ? 0 : total ~/ 60000;
-    final duration = total == null
-        ? '$files audio ${files == 1 ? "file" : "files"}'
-        : minutes == 0
-        ? '${total ~/ 1000} sec'
-        : minutes < 60
-        ? '$minutes min'
-        : '${minutes ~/ 60} hr ${minutes % 60} min';
     return Material(
       color: colors.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(17),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 14, 5, 14),
           child: Row(
             children: [
               _Cover(book: book),
-              const SizedBox(width: 18),
+              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -59,77 +143,38 @@ class ShelfBook extends StatelessWidget {
                       style: const TextStyle(
                         fontFamily: 'ReaderSerif',
                         fontSize: 19,
-                        height: 1.25,
+                        height: 1.18,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    if (book.author.isNotEmpty) ...[
-                      const SizedBox(height: 4),
+                    if (book.author.isNotEmpty)
                       Text(
                         book.author,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: colors.onSurfaceVariant),
                       ),
-                    ],
-                    const SizedBox(height: 15),
-                    FutureBuilder(
-                      future: progress,
-                      builder: (context, snapshot) {
-                        final value = snapshot.data;
-                        final position = value == null
-                            ? null
-                            : timeline.positionMs(
-                                value.track,
-                                value.positionMs,
-                              );
-                        final fraction =
-                            position == null || total == null || position == 0
-                            ? null
-                            : (position / total).clamp(0.0, 1.0);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.headphones_rounded,
-                                  color: colors.primary,
-                                  size: 16,
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    fraction == null
-                                        ? '$mode$duration'
-                                        : '$mode${(fraction * 100).floor()}%  ·  $duration',
-                                    style: TextStyle(
-                                      color: colors.primary,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (fraction != null) ...[
-                              const SizedBox(height: 8),
-                              LinearProgressIndicator(
-                                value: fraction,
-                                backgroundColor: colors.outlineVariant,
-                                minHeight: 3,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
+                    const SizedBox(height: 8),
+                    _Availability(book),
+                    const SizedBox(height: 5),
+                    _BookProgress(book),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+              if (onDownload != null)
+                IconButton(
+                  onPressed: onDownload,
+                  tooltip: 'Download for offline use',
+                  icon: const Icon(Icons.download_rounded),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.all(7),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
         ),
@@ -140,30 +185,73 @@ class ShelfBook extends StatelessWidget {
 
 class _Cover extends StatelessWidget {
   const _Cover({required this.book});
-  final ReaderBook book;
-
+  final ShelfItem book;
   @override
   Widget build(BuildContext context) {
-    final image = book.isRemote
-        ? null
-        : book.blocks.map((b) => b.image).nonNulls.firstOrNull;
-    final fallback = ColoredBox(
-      color: const [
-        Color(0xff145548),
-        Color(0xff763f35),
-        Color(0xff354962),
-      ][book.id.codeUnits.fold(0, (a, b) => a + b) % 3],
+    final image = book.local?.blocks.map((b) => b.image).nonNulls.firstOrNull;
+    final base = const [
+      Color(0xff145548),
+      Color(0xff813f36),
+      Color(0xff354962),
+      Color(0xff725034),
+    ][book.id.codeUnits.fold(0, (a, b) => a + b) % 4];
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            Color.lerp(base, Colors.black, .35)!,
+            base,
+            Color.lerp(base, Colors.white, .14)!,
+          ],
+          stops: const [0, .1, 1],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
+      ),
       child: Center(
-        child: Text(
-          book.title.characters.firstOrNull ?? 'A',
-          style: const TextStyle(
-            fontFamily: 'ReaderSerif',
-            fontSize: 44,
-            fontStyle: FontStyle.italic,
-            color: Color(0xffffe7b6),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(9, 7, 6, 7),
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0x80ffe3ac), width: .75),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              const Icon(
+                Icons.auto_stories_outlined,
+                color: Color(0xfff7db9c),
+                size: 13,
+              ),
+              SizedBox(
+                width: 60,
+                child: Text(
+                  book.title.characters.firstOrNull ?? 'D',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontFamily: 'ReaderSerif',
+                    fontSize: 37,
+                    height: 1.1,
+                    fontStyle: FontStyle.italic,
+                    color: Color(0xffffedc7),
+                  ),
+                  textScaler: TextScaler.noScaling,
+                ),
+              ),
+              const SizedBox(
+                width: 19,
+                child: Divider(height: 1, color: Color(0xfff1d494)),
+              ),
+            ],
           ),
         ),
       ),
+    );
+    Widget file(File f) => Image.file(
+      f,
+      cacheWidth: 360,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => fallback,
     );
     return ExcludeSemantics(
       child: Container(
@@ -176,20 +264,22 @@ class _Cover extends StatelessWidget {
           ),
           boxShadow: [
             BoxShadow(
-              color: Color(0x29000000),
-              offset: Offset(0, 3),
-              blurRadius: 7,
+              color: Color(0x32000000),
+              offset: Offset(0, 4),
+              blurRadius: 8,
             ),
           ],
         ),
         clipBehavior: Clip.antiAlias,
-        child: image == null
+        child: image != null
+            ? file(File(book.local!.resolve(image)))
+            : book.local != null
             ? fallback
-            : Image.file(
-                File(book.resolve(image)),
-                cacheWidth: 256,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => fallback,
+            : FutureBuilder<File?>(
+                key: ValueKey(book.source?.entry.revision),
+                future: book.artwork,
+                builder: (_, snap) =>
+                    snap.data == null ? fallback : file(snap.data!),
               ),
       ),
     );
@@ -209,13 +299,13 @@ class DeskRail extends StatelessWidget {
     required this.selected,
     required this.onSelect,
   });
-  final List<ReaderBook> books;
-  final ReaderBook selected;
-  final ValueChanged<ReaderBook> onSelect;
+  final List<ShelfItem> books;
+  final ShelfItem selected;
+  final ValueChanged<ShelfItem> onSelect;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final items = books.any((b) => b.id == selected.id)
+    final items = books.any((b) => b.key == selected.key)
         ? books
         : [selected, ...books];
     return Material(
@@ -237,7 +327,7 @@ class DeskRail extends StatelessWidget {
                 );
               }
               final book = items[i - 1];
-              final active = selected.id == book.id;
+              final active = selected.key == book.key;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Material(
@@ -283,6 +373,8 @@ class DeskRail extends StatelessWidget {
                                         color: colors.onSurfaceVariant,
                                       ),
                                     ),
+                                  const SizedBox(height: 4),
+                                  _Availability(book),
                                 ],
                               ),
                             ),
@@ -305,165 +397,209 @@ class ContinueBook extends StatelessWidget {
   const ContinueBook({
     super.key,
     required this.book,
-    required this.progress,
     required this.onOpen,
+    this.onDownload,
     this.wide = false,
   });
-  final ReaderBook book;
-  final Future<ReadingProgress> progress;
-  final VoidCallback? onOpen;
+  final ShelfItem book;
+  final VoidCallback? onOpen, onDownload;
   final bool wide;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return FutureBuilder<ReadingProgress>(
-      future: progress,
-      builder: (context, snapshot) {
-        final saved = snapshot.data ?? const ReadingProgress();
-        final timeline = BookTimeline(book.tracks.map((t) => t.durationMs));
-        final at = timeline.positionMs(saved.track, saved.positionMs) ?? 0;
-        final fraction = (at / (timeline.totalMs ?? 1)).clamp(0.0, 1.0);
-        final started = at > 0;
-        final track = book.tracks.elementAtOrNull(saved.track);
-        final near = wide
-            ? book.cues
-                  .where(
-                    (c) => c.track == saved.track && c.endMs > saved.positionMs,
-                  )
-                  .firstOrNull
-            : null;
-        final paragraph = wide
-            ? book.blocks
-                  .where(
-                    (b) => near == null
-                        ? b.text.trim().isNotEmpty
-                        : b.id == near.blockId,
-                  )
-                  .firstOrNull
-            : null;
-        final compact = MediaQuery.sizeOf(context).width < 360;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Material(
-              color: colors.primary.withValues(alpha: .105),
-              borderRadius: BorderRadius.circular(20),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onOpen,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 14 : 22,
-                    vertical: 24,
-                  ),
-                  child: Row(
-                    children: [
-                      Transform.rotate(
-                        angle: -.055,
-                        child: SizedBox(
-                          width: compact
-                              ? 60
-                              : wide
-                              ? 112
-                              : 83,
-                          child: FittedBox(child: _Cover(book: book)),
-                        ),
+    final saved = book.progress;
+    final local = book.local;
+    final near = wide
+        ? local?.cues
+              .where(
+                (c) => c.track == saved.track && c.endMs > saved.positionMs,
+              )
+              .firstOrNull
+        : null;
+    final paragraph = wide
+        ? local?.blocks
+              .where(
+                (b) => near == null
+                    ? b.text.trim().isNotEmpty
+                    : b.id == near.blockId,
+              )
+              .firstOrNull
+        : null;
+    final compact = MediaQuery.sizeOf(context).width < 360;
+    final label = book.finished
+        ? 'FINISHED'
+        : book.started
+        ? 'CONTINUE READING'
+        : 'READY TO READ';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: colors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: colors.primary.withValues(alpha: .14)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colors.primary.withValues(alpha: .15),
+                  colors.primary.withValues(alpha: .045),
+                ],
+              ),
+            ),
+            child: InkWell(
+              onTap: onOpen,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 14 : 22,
+                  vertical: wide ? 30 : 22,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: colors.primary,
+                        fontSize: 11,
+                        letterSpacing: 1.6,
+                        fontWeight: FontWeight.w700,
                       ),
-                      SizedBox(width: compact ? 15 : 24),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              started ? 'CONTINUE READING' : 'READY TO READ',
-                              style: TextStyle(
-                                color: colors.primary,
-                                fontSize: 11,
-                                letterSpacing: 1.4,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              book.title,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'ReaderSerif',
-                                fontSize: wide ? 29 : 22,
-                                height: 1.16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (book.author.isNotEmpty) ...[
-                              const SizedBox(height: 5),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Transform.rotate(
+                          angle: -.04,
+                          child: SizedBox(
+                            width: compact
+                                ? 64
+                                : wide
+                                ? 108
+                                : 86,
+                            child: FittedBox(child: _Cover(book: book)),
+                          ),
+                        ),
+                        SizedBox(width: compact ? 16 : 23),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                book.author,
-                                maxLines: 1,
+                                book.title,
+                                maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  color: colors.onSurfaceVariant,
+                                  fontFamily: 'ReaderSerif',
+                                  fontSize: wide ? 29 : 22,
+                                  height: 1.16,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ],
-                            if (started) ...[
+                              if (book.author.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  book.author,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 12),
-                              LinearProgressIndicator(
-                                value: fraction,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                '${(fraction * 100).floor()}% · ${track?.title ?? "Track ${saved.track + 1}"}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall,
-                              ),
+                              _Availability(book),
+                              const SizedBox(height: 8),
+                              _BookProgress(book),
                             ],
-                            const SizedBox(height: 15),
-                            FilledButton.icon(
-                              onPressed: onOpen,
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: Text(started ? 'Resume' : 'Read'),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      spacing: 9,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: onOpen,
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: Text(
+                            book.started
+                                ? 'Resume'
+                                : book.local == null
+                                ? 'Stream'
+                                : 'Read',
+                          ),
+                        ),
+                        if (onDownload != null)
+                          OutlinedButton.icon(
+                            onPressed: onDownload,
+                            icon: const Icon(Icons.download_rounded, size: 19),
+                            label: const Text('Download'),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
-            if (paragraph != null && paragraph.text.trim().isNotEmpty) ...[
-              const SizedBox(height: 32),
-              Text(
-                paragraph.chapter,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: colors.primary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                paragraph.text,
-                maxLines: 7,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'ReaderSerif',
-                  fontSize: 20,
-                  height: 1.65,
+          ),
+        ),
+        if (paragraph != null && paragraph.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 28),
+          Row(
+            children: [
+              Icon(Icons.menu_book_rounded, size: 18, color: colors.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  paragraph.chapter.isEmpty
+                      ? 'From the book'
+                      : paragraph.chapter,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: colors.primary,
+                  ),
                 ),
               ),
             ],
-          ],
-        );
-      },
+          ),
+          const SizedBox(height: 12),
+          Text(
+            paragraph.text,
+            maxLines: 7,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: 'ReaderSerif',
+              fontSize: 20,
+              height: 1.65,
+            ),
+          ),
+        ] else if (wide && book.source != null) ...[
+          const SizedBox(height: 24),
+          Text(book.source!.server.name, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Text(
+            book.differentEdition
+                ? 'Another edition uses this book ID on your device. Assign a separate ID before importing it.'
+                : 'Stream directly or download ${(book.source!.entry.packageBytes / 1048576).ceil()} MB to listen offline.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
-/// A small open book with a landscape rising out of the fold.
 class LibraryIllustration extends StatelessWidget {
   const LibraryIllustration({super.key});
   @override

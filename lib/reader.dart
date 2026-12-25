@@ -13,6 +13,7 @@ import 'appearance.dart';
 import 'appearance_panel.dart';
 import 'book.dart';
 import 'bookshelf.dart';
+import 'unified_shelf.dart';
 import 'reading_sync.dart';
 import 'reader_display.dart';
 import 'reader_audio.dart';
@@ -73,6 +74,7 @@ class ReaderScreen extends StatefulWidget {
     this.syncStatus,
     this.switchBook,
     this.shelf = const [],
+    this.selectedItem,
     required this.appearance,
   });
 
@@ -80,8 +82,9 @@ class ReaderScreen extends StatefulWidget {
   final ReadingProgress progress;
   final Future<void> Function(ReadingProgress) onProgress;
   final ValueNotifier<SyncState>? syncStatus;
-  final List<ReaderBook> shelf;
-  final ValueChanged<ReaderBook>? switchBook;
+  final List<ShelfItem> shelf;
+  final ShelfItem? selectedItem;
+  final ValueChanged<ShelfItem>? switchBook;
   final AppearanceController appearance;
 
   @override
@@ -837,7 +840,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     await _saveProgress();
   });
 
-  Future<void> _close({ReaderBook? switchTo}) async {
+  Future<void> _close({ShelfItem? switchTo}) async {
     if (_closing) return;
     if (_displayNeedsRestore) {
       await _setFullscreen(false);
@@ -1208,7 +1211,7 @@ class _ReaderScreenState extends State<ReaderScreen>
           if (showDesk)
             DeskRail(
               books: widget.shelf,
-              selected: _book,
+              selected: widget.selectedItem ?? ShelfItem(local: _book),
               onSelect: (book) {
                 if (!_closing) unawaited(_close(switchTo: book));
               },

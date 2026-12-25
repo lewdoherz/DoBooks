@@ -57,6 +57,31 @@ void main() {
         expect(find.text('Resume'), findsOneWidget);
         expect(find.byType(DeskRail), desk ? findsOneWidget : findsNothing);
         expect(tester.takeException(), isNull);
+        await tester.enterText(find.byType(TextField), '  cLIff ');
+        await tester.pumpAndSettle();
+        expect(find.text('Birch'), findsNothing);
+        expect(find.text('Read'), findsOneWidget);
+        await tester.tap(find.byTooltip('Clear search'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Filter and sort'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(CheckedPopupMenuItem<String>, 'In progress'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Cliff'), findsNothing);
+        expect(find.text('Resume'), findsOneWidget);
+        final chip = tester.widget<InputChip>(find.byType(InputChip));
+        chip.onDeleted!();
+        await tester.pumpAndSettle();
+        if (Platform.isWindows && width < 440) {
+          expect(find.byTooltip('Prepare on this PC'), findsNothing);
+          await tester.tap(find.byTooltip('Library tools'));
+          await tester.pumpAndSettle();
+          expect(find.text('Prepare on this PC'), findsOneWidget);
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+        }
         if (desk) {
           await tester.tap(find.text('Cliff').first);
           await tester.pumpAndSettle();

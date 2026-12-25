@@ -60,6 +60,10 @@ class RemoteFixture {
   List<int>? transmittedPackage;
   String? packageEtag;
   bool truncatePackage = false;
+  bool rangePackages = false;
+  bool corruptRange = false;
+  String? packageRange;
+  String? packageIfRange;
   bool truncateAudio = false;
   bool duplicateCatalog = false;
   bool missingImage = false;
@@ -182,11 +186,27 @@ class RemoteFixture {
           packageEtag ?? '"${entry.revision}"',
         );
         response.headers.contentType = ContentType('application', 'zip');
-        response.contentLength = entry.packageBytes;
+        var start = 0;
+        packageRange = request.headers.value(HttpHeaders.rangeHeader);
+        packageIfRange = request.headers.value(HttpHeaders.ifRangeHeader);
+        if (rangePackages) {
+          response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+          if (packageRange != null) {
+            start = int.parse(
+              packageRange!.substring(6, packageRange!.length - 1),
+            );
+            response.statusCode = HttpStatus.partialContent;
+            response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes ${corruptRange ? 0 : start}-${entry.packageBytes - 1}/${entry.packageBytes}',
+            );
+          }
+        }
+        response.contentLength = entry.packageBytes - start;
         await response.flush();
         if (!packageStarted.isCompleted) packageStarted.complete();
         await packageGate?.future;
-        final bytes = transmittedPackage ?? packageBytes;
+        final bytes = (transmittedPackage ?? packageBytes).sublist(start);
         if (truncatePackage) {
           final socket = await response.detachSocket();
           socket.add(bytes.sublist(0, bytes.length ~/ 2));
