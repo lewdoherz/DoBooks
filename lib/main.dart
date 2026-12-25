@@ -13,6 +13,8 @@ import 'appearance_panel.dart';
 import 'backup.dart';
 import 'book.dart';
 import 'bookshelf.dart';
+import 'book_details.dart';
+import 'detail_editor.dart';
 import 'branding.dart';
 import 'library.dart';
 import 'preparation.dart';
@@ -118,7 +120,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   File get _preference =>
       File('${widget.library.root.parent.path}/upload-after-preparation.json');
   bool get _transfer => _remote?.download != null || _remote?.upload != null;
-  bool get _locked => _busy || _opening || _transfer;
+  bool get _locked => _busy || _opening || _transfer || _managing;
 
   @override
   void initState() {
@@ -188,7 +190,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         }
       }
       if (!mounted) return;
-      if (remote.servers.isNotEmpty) {
+      if (remote.servers.isNotEmpty && !_managing) {
         await _shelf.merge(_books, remote);
         _changed();
       }
@@ -208,7 +210,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _sync() async {
-    if (!mounted || !_foreground || _locked || _managing) return;
+    if (!mounted || !_foreground || _locked) return;
     final remote = _remote;
     if (remote == null) return;
     await _shelf.refresh(remote, _books, _changed);
@@ -541,9 +543,9 @@ class _LibraryScreenState extends State<LibraryScreen>
             fileName: ReadingBackup.filename,
             bytes: backup.encode(),
             mimeType: 'application/json',
-            dialogTitle: 'Save positions and appearance',
+            dialogTitle: 'Save reading data and book details',
           );
-          if (saved != null) note = 'Reading positions and appearance saved.';
+          if (saved != null) note = 'Reading data and book details saved.';
         } else {
           final dir = await FilePicker.getDirectoryPath(
             dialogTitle: 'Choose a folder for your backup',
@@ -568,7 +570,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           builder: (context) => AlertDialog(
             title: const Text('Restore reading data?'),
             content: Text(
-              'Restore appearance, merge saved passages and replace ${data.positions.length} saved positions by book ID? Your books and connections will stay on this device.',
+              'Restore appearance, merge saved passages and replace ${data.positions.length} saved positions by book ID? ${data.details.isNotEmpty ? "Replace details and covers for ${data.details.length} editions and sync them when connected. " : ""}Your books and connections will stay on this device.',
             ),
             actions: [
               TextButton(
@@ -603,7 +605,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _remoteLibraries() async {
-    if (_locked || _managing) return;
+    if (_locked) return;
     _managing = true;
     try {
       await _connect();
@@ -624,6 +626,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (mounted) await _refresh();
     } finally {
       _managing = false;
+      _changed();
       if (mounted) unawaited(_sync());
     }
   }
@@ -650,6 +653,189 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  String? _collection, _series;
+
+  Future<void> _organize(Future<void> Function() action) async {
+    if (_locked) return;
+    setState(() => _managing = true);
+    try {
+      await _shelf.suspend();
+      if (mounted) await action();
+    } on FormatException catch (e) {
+      _message(e.message);
+    } catch (_) {
+      _message('Could not save all changes. Check storage and try again.');
+    } finally {
+      _managing = false;
+      _changed();
+      if (mounted) unawaited(_sync());
+    }
+  }
+
+  void _edit(ShelfItem book, {bool star = false}) => _organize(() async {
+    if (book.detailsError) {
+      throw const FormatException(
+        'Could not read this edition’s details. Check the local library data before editing.',
+      );
+    }
+    if (book.detailsConflict != null) {
+      final choice = await chooseDetails(context, book);
+      if (choice != null && mounted) {
+        await _shelf.saveDetails(book, book.details, keepDevice: choice);
+      }
+      return;
+    }
+    final value = star
+        ? book.details.organize(favorite: !book.details.favorite)
+        : await showDialog<BookDetails>(
+            context: context,
+            builder: (_) => BookEditor(book: book, books: _shelf.items),
+          );
+    if (value != null && mounted) {
+      await _shelf.saveDetails(book, value);
+      bool hasGroup(String group, {bool series = false}) => shelfNames(
+        _shelf.items,
+        series: series,
+      ).any((s) => s.toLowerCase() == group.toLowerCase());
+      if (_series != null && !hasGroup(_series!, series: true)) {
+        _series = value.series.isEmpty ? null : value.series;
+      }
+      if (_collection != null && !hasGroup(_collection!)) _collection = null;
+    }
+  });
+
+  void _showGroup({String? collection, String? series}) {
+    setState(() {
+      _collection = collection;
+      _series = series;
+      _filter = ShelfFilter.all;
+      _search.clear();
+      _selected = null;
+    });
+  }
+
+  void _browse(bool series) => _organize(() async {
+    final books = ShelfItem.filter(
+      _shelf.items,
+      '',
+      ShelfFilter.all,
+      ShelfSort.title,
+      null,
+    );
+    final result = await showDialog<GroupChoice>(
+      context: context,
+      builder: (_) => ShelfGroups(books: books, series: series),
+    );
+    if (result == null || !mounted) return;
+    if (!result.edit) {
+      _showGroup(
+        collection: series ? null : result.name,
+        series: series ? result.name : null,
+      );
+      return;
+    }
+    final update = await showDialog<CollectionChange>(
+      context: context,
+      builder: (_) => CollectionEditor(books: books, name: result.name),
+    );
+    if (update == null || !mounted) return;
+    final changes = <ShelfItem, BookDetails>{};
+    for (final book in books) {
+      final details = book.details;
+      final had = update.original != null && details.contains(update.original!);
+      final include = update.members.contains(book);
+      if (!had && !include ||
+          had && include && update.original == update.name) {
+        continue;
+      }
+      if (book.detailsError || book.detailsConflict != null) {
+        throw const FormatException(
+          'Review this book in Edit book details before changing its collections.',
+        );
+      }
+      final groups = [
+        for (final group in details.collections)
+          if (group.toLowerCase() != update.original?.toLowerCase()) group,
+        if (include) update.name!,
+      ];
+      if (groups.length > 64) {
+        throw const FormatException('A book can be in up to 64 collections.');
+      }
+      changes[book] = BookDetails.parse(
+        details.organize(collections: groups).toJson(),
+      );
+    }
+    for (final edit in changes.entries) {
+      await _shelf.saveDetails(edit.key, edit.value);
+    }
+    if (mounted) _showGroup(collection: update.name);
+  });
+
+  Widget _groups() {
+    final colors = Theme.of(context).colorScheme;
+    final starred = _filter == ShelfFilter.favorites;
+    Widget button(
+      IconData icon,
+      String text,
+      VoidCallback action, {
+      bool active = false,
+    }) {
+      final narrow = MediaQuery.sizeOf(context).width < 380;
+      final style = TextButton.styleFrom(
+        foregroundColor: active
+            ? colors.onPrimaryContainer
+            : colors.onSurfaceVariant,
+        backgroundColor: active ? colors.primaryContainer : null,
+        minimumSize: const Size(40, 40),
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 12),
+        textStyle: Theme.of(context).textTheme.labelLarge,
+      );
+      if (text == 'Favorites' && narrow) {
+        return IconButton(
+          tooltip: text,
+          onPressed: action,
+          icon: Icon(icon),
+          style: style,
+        );
+      }
+      return TextButton.icon(
+        style: style,
+        onPressed: action,
+        icon: Icon(icon, size: 18),
+        label: Text(text),
+      );
+    }
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          button(
+            starred ? Icons.star_rounded : Icons.star_outline_rounded,
+            'Favorites',
+            () => setState(() {
+              _selected = null;
+              _filter = starred ? ShelfFilter.all : ShelfFilter.favorites;
+            }),
+            active: starred,
+          ),
+          button(
+            Icons.collections_bookmark_outlined,
+            'Collections',
+            () => _browse(false),
+            active: _collection != null,
+          ),
+          button(
+            Icons.library_books_outlined,
+            'Series',
+            () => _browse(true),
+            active: _series != null,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _controls(bool desk) {
     final theme = Theme.of(context), remote = _remote;
     final paired = remote != null && remote.servers.isNotEmpty;
@@ -664,7 +850,15 @@ class _LibraryScreenState extends State<LibraryScreen>
         : conflict
         ? 'Check position'
         : 'Connected';
-    final filterLabels = ['All books', 'In progress', 'On device', 'Online'];
+    final filterLabels = [
+      'All books',
+      'In progress',
+      'On device',
+      'Online',
+      'Favorites',
+      'Unread',
+      'Finished',
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -713,7 +907,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _selected = null;
                 }),
                 decoration: InputDecoration(
-                  hintText: 'Title or author',
+                  hintText: 'Search your library',
                   isDense: true,
                   filled: true,
                   fillColor: theme.colorScheme.surfaceContainerLow,
@@ -760,13 +954,43 @@ class _LibraryScreenState extends State<LibraryScreen>
                   CheckedPopupMenuItem(
                     value: s.name,
                     checked: _sort == s,
-                    child: Text(['Continue first', 'Title', 'Author'][s.index]),
+                    child: Text(
+                      [
+                        'Continue first',
+                        'Title',
+                        'Author',
+                        'Series order',
+                      ][s.index],
+                    ),
                   ),
               ],
             ),
           ],
         ),
-        if (_filter != ShelfFilter.all)
+        const SizedBox(height: 6),
+        _groups(),
+        if (_collection != null || _series != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InputChip(
+              avatar: Icon(
+                _series == null
+                    ? Icons.collections_bookmark_outlined
+                    : Icons.library_books_outlined,
+                size: 16,
+              ),
+              label: Text(
+                _series ?? _collection!,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onDeleted: () => setState(() {
+                _collection = null;
+                _series = null;
+                _selected = null;
+              }),
+            ),
+          ),
+        if (_filter != ShelfFilter.all && _filter != ShelfFilter.favorites)
           Align(
             alignment: Alignment.centerLeft,
             child: InputChip(
@@ -832,6 +1056,8 @@ class _LibraryScreenState extends State<LibraryScreen>
       _filter,
       _sort,
       _shelf.recent,
+      collection: _collection,
+      series: _series,
     );
     final current =
         visible.where((b) => b.key == _selected).firstOrNull ??
@@ -1072,6 +1298,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   onPressed: () => setState(() {
                                     _search.clear();
                                     _filter = ShelfFilter.all;
+                                    _series = null;
+                                    _collection = null;
                                   }),
                                   child: const Text('Show all books'),
                                 ),
@@ -1098,6 +1326,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     wide: true,
                                     book: current,
                                     onDownload: download(current),
+                                    onEdit: _locked
+                                        ? null
+                                        : () => _edit(current),
+                                    onFavorite: _locked
+                                        ? null
+                                        : () => _edit(current, star: true),
+                                    onCollection: (name) =>
+                                        _showGroup(collection: name),
+                                    onSeries: () => _showGroup(
+                                      series: current.details.series,
+                                    ),
                                     onOpen: _locked
                                         ? null
                                         : () => _readItem(current),
@@ -1114,6 +1353,14 @@ class _LibraryScreenState extends State<LibraryScreen>
                             child: ContinueBook(
                               book: current,
                               onDownload: download(current),
+                              onEdit: _locked ? null : () => _edit(current),
+                              onFavorite: _locked
+                                  ? null
+                                  : () => _edit(current, star: true),
+                              onCollection: (name) =>
+                                  _showGroup(collection: name),
+                              onSeries: () =>
+                                  _showGroup(series: current.details.series),
                               onOpen: _locked ? null : () => _readItem(current),
                             ),
                           ),
@@ -1140,6 +1387,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   key: ValueKey(book.key),
                                   book: book,
                                   onDownload: download(book),
+                                  onEdit: _locked ? null : () => _edit(book),
+                                  onFavorite: _locked
+                                      ? null
+                                      : () => _edit(book, star: true),
                                   onTap: _locked ? null : () => _readItem(book),
                                 ),
                               );

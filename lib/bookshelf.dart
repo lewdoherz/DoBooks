@@ -22,15 +22,29 @@ class _Availability extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final conflict = item.status == SyncState.conflict;
-    final label = conflict ? 'Choose position' : item.location;
-    final icon = conflict || item.differentEdition
+    final label = item.detailsError
+        ? 'Check book details'
+        : item.detailsConflict != null
+        ? 'Review edits'
+        : conflict
+        ? 'Choose position'
+        : item.location;
+    final icon =
+        item.detailsError ||
+            item.detailsConflict != null ||
+            conflict ||
+            item.differentEdition
         ? Icons.sync_problem_rounded
         : item.local == null
         ? Icons.cloud_outlined
         : item.source != null
         ? Icons.offline_pin_outlined
         : Icons.book_outlined;
-    final color = conflict || item.differentEdition
+    final color =
+        item.detailsError ||
+            item.detailsConflict != null ||
+            conflict ||
+            item.differentEdition
         ? colors.error
         : colors.primary;
     return Row(
@@ -108,15 +122,89 @@ class _BookProgress extends StatelessWidget {
   }
 }
 
+class _Actions extends StatelessWidget {
+  const _Actions(this.book, this.edit, this.favorite, {this.vertical = false});
+  final ShelfItem book;
+  final VoidCallback? edit, favorite;
+  final bool vertical;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final starred = book.details.favorite;
+    return Flex(
+      direction: vertical ? Axis.vertical : Axis.horizontal,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          onPressed: favorite,
+          tooltip: starred ? 'Remove from favorites' : 'Add to favorites',
+          icon: Icon(
+            starred ? Icons.star_rounded : Icons.star_outline_rounded,
+            color: starred ? colors.primary : colors.onSurfaceVariant,
+            size: 24,
+          ),
+        ),
+        IconButton(
+          onPressed: edit,
+          tooltip: 'Edit book details',
+          icon: Icon(
+            book.detailsConflict != null
+                ? Icons.sync_problem_rounded
+                : Icons.edit_outlined,
+            size: 20,
+            color: book.detailsConflict != null
+                ? colors.error
+                : colors.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Series extends StatelessWidget {
+  const _Series(this.book, {this.select});
+  final ShelfItem book;
+  final VoidCallback? select;
+  @override
+  Widget build(BuildContext context) {
+    final label = Text(
+      book.details.seriesLabel,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+    if (select == null) return label;
+    return InkWell(
+      onTap: select,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: label),
+            const Icon(Icons.chevron_right_rounded, size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class ShelfBook extends StatelessWidget {
   const ShelfBook({
     super.key,
     required this.book,
     required this.onTap,
     this.onDownload,
+    required this.onEdit,
+    required this.onFavorite,
   });
   final ShelfItem book;
-  final VoidCallback? onTap, onDownload;
+  final VoidCallback? onTap, onDownload, onEdit, onFavorite;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -130,12 +218,13 @@ class ShelfBook extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 14, 5, 14),
           child: Row(
             children: [
-              _Cover(book: book),
+              ShelfCover(book: book),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (book.details.series.isNotEmpty) _Series(book),
                     Text(
                       book.title,
                       maxLines: 2,
@@ -161,20 +250,18 @@ class ShelfBook extends StatelessWidget {
                   ],
                 ),
               ),
-              if (onDownload != null)
-                IconButton(
-                  onPressed: onDownload,
-                  tooltip: 'Download for offline use',
-                  icon: const Icon(Icons.download_rounded),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.all(7),
-                  child: Icon(
-                    Icons.chevron_right_rounded,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Actions(book, onEdit, onFavorite, vertical: true),
+                  if (onDownload != null)
+                    IconButton(
+                      onPressed: onDownload,
+                      tooltip: 'Download for offline use',
+                      icon: const Icon(Icons.download_rounded),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -183,8 +270,9 @@ class ShelfBook extends StatelessWidget {
   }
 }
 
-class _Cover extends StatelessWidget {
-  const _Cover({required this.book});
+class ShelfCover extends StatelessWidget {
+  const ShelfCover({super.key, required this.book, this.original = false});
+  final bool original;
   final ShelfItem book;
   @override
   Widget build(BuildContext context) {
@@ -271,7 +359,13 @@ class _Cover extends StatelessWidget {
           ],
         ),
         clipBehavior: Clip.antiAlias,
-        child: image != null
+        child: !original && book.details.cover != null
+            ? Image.memory(
+                book.details.cover!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => fallback,
+              )
+            : image != null
             ? file(File(book.local!.resolve(image)))
             : book.local != null
             ? fallback
@@ -345,13 +439,35 @@ class DeskRail extends StatelessWidget {
                             SizedBox(
                               width: 42,
                               height: 61,
-                              child: FittedBox(child: _Cover(book: book)),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                clipBehavior: Clip.none,
+                                children: [
+                                  FittedBox(child: ShelfCover(book: book)),
+                                  if (book.details.favorite)
+                                    Positioned(
+                                      right: -4,
+                                      top: -4,
+                                      child: CircleAvatar(
+                                        radius: 9,
+                                        backgroundColor: colors.primary,
+                                        child: Icon(
+                                          Icons.star_rounded,
+                                          size: 14,
+                                          color: colors.onPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  if (book.details.series.isNotEmpty)
+                                    _Series(book),
                                   Text(
                                     book.title,
                                     maxLines: 2,
@@ -399,10 +515,15 @@ class ContinueBook extends StatelessWidget {
     required this.book,
     required this.onOpen,
     this.onDownload,
+    required this.onEdit,
+    required this.onFavorite,
+    required this.onCollection,
+    required this.onSeries,
     this.wide = false,
   });
   final ShelfItem book;
-  final VoidCallback? onOpen, onDownload;
+  final VoidCallback? onOpen, onDownload, onEdit, onFavorite, onSeries;
+  final ValueChanged<String> onCollection;
   final bool wide;
 
   @override
@@ -459,21 +580,28 @@ class ContinueBook extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: compact ? 14 : 22,
-                  vertical: wide ? 30 : 22,
+                  vertical: wide ? 18 : 12,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: colors.primary,
-                        fontSize: 11,
-                        letterSpacing: 1.6,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: colors.primary,
+                              fontSize: 11,
+                              letterSpacing: 1.6,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        _Actions(book, onEdit, onFavorite),
+                      ],
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Transform.rotate(
@@ -484,7 +612,7 @@ class ContinueBook extends StatelessWidget {
                                 : wide
                                 ? 108
                                 : 86,
-                            child: FittedBox(child: _Cover(book: book)),
+                            child: FittedBox(child: ShelfCover(book: book)),
                           ),
                         ),
                         SizedBox(width: compact ? 16 : 23),
@@ -492,6 +620,8 @@ class ContinueBook extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              if (book.details.series.isNotEmpty)
+                                _Series(book, select: onSeries),
                               Text(
                                 book.title,
                                 maxLines: 3,
@@ -514,6 +644,15 @@ class ContinueBook extends StatelessWidget {
                                   ),
                                 ),
                               ],
+                              if (book.details.narrator.isNotEmpty)
+                                Text(
+                                  'Read by ${book.details.narrator}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
                               const SizedBox(height: 12),
                               _Availability(book),
                               const SizedBox(height: 8),
@@ -523,7 +662,42 @@ class ContinueBook extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
+                    if (book.details.collections.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final group in book.details.collections)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ActionChip(
+                                  avatar: const Icon(
+                                    Icons.collections_bookmark_outlined,
+                                    size: 15,
+                                  ),
+                                  label: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 180,
+                                    ),
+                                    child: Text(
+                                      group,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  onPressed: () => onCollection(group),
+                                  side: BorderSide.none,
+                                  backgroundColor: colors.surface.withValues(
+                                    alpha: .7,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
                     Wrap(
                       spacing: 9,
                       runSpacing: 8,

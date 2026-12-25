@@ -16,7 +16,7 @@ import tempfile
 
 
 SNAPSHOT = re.compile(r"dobooks-\d{8}T\d{12}Z-[0-9a-f]{8}")
-RECORD = re.compile(r"(?:position|passages)-[0-9a-f]{64}\.json")
+RECORD = re.compile(r"(?:position|passages|details)-[0-9a-f]{64}\.json")
 SHA = re.compile(r"[0-9a-f]{64}")
 RESERVE = 2 * 1024**3
 
@@ -57,7 +57,7 @@ def read_state(private):
     data = {}
     for path in sorted(private.iterdir()):
         if path.name == 'identity.json' or RECORD.fullmatch(path.name):
-            check(0 < regular(path)[2] <= (524288 if path.name.startswith("passages-") else 65536), 'Invalid private record size')
+            check(0 < regular(path)[2] <= (524288 if path.name.startswith(("passages-", "details-")) else 65536), 'Invalid private record size')
             raw = path.read_bytes()
             check(isinstance(json.loads(raw), dict), 'Invalid private record')
             data[path.name] = base64.b64encode(raw).decode('ascii')

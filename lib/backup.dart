@@ -10,20 +10,24 @@ import 'appearance.dart';
 import 'annotations.dart';
 import 'passage_store.dart';
 import 'book.dart';
+import 'book_details.dart';
+import 'details_store.dart';
 import 'library.dart';
 
 /// Deliberately excludes credentials, server details, model weights and terms.
 class ReadingBackup {
-  static const maxBytes = 8 * 1024 * 1024;
+  static const maxBytes = 32 * 1024 * 1024;
   static const filename = 'DoBooks-reading.json';
   final ReaderPreferences preferences;
   final Map<String, ReadingProgress> positions;
   final Map<String, Annotations> passages;
+  final Map<String, BookDetails> details;
   static final _key = RegExp(r'^[a-f0-9]{64}$');
   const ReadingBackup(
     this.preferences,
     this.positions, [
     this.passages = const {},
+    this.details = const {},
   ]);
 
   static Future<ReadingBackup> capture(
@@ -47,13 +51,18 @@ class ReadingBackup {
         }
         bytes += await item.length();
         if (bytes > maxBytes) {
-          throw const FormatException('Backup exceeds 8 MiB.');
+          throw const FormatException('Backup exceeds 32 MiB.');
         }
         passages[p.basenameWithoutExtension(item.path)] =
             await PassageStore.read(item);
       }
     }
-    return ReadingBackup(preferences, await library.savedPositions(), passages);
+    return ReadingBackup(
+      preferences,
+      await library.savedPositions(),
+      passages,
+      await DetailsStore(library).capture(maxBytes),
+    );
   }
 
   Uint8List encode() {
@@ -61,12 +70,13 @@ class ReadingBackup {
       jsonEncode({
         'format': 'dobooks-reading-1',
         'appearance': preferences.toJson(),
+        if (details.isNotEmpty) 'details': details,
         if (passages.isNotEmpty) 'passages': passages,
         'positions': positions.map((k, v) => MapEntry(k, v.toJson())),
       }),
     );
     if (bytes.length > maxBytes) {
-      throw const FormatException('Backup exceeds 8 MiB.');
+      throw const FormatException('Backup exceeds 32 MiB.');
     }
     return bytes;
   }
@@ -75,7 +85,7 @@ class ReadingBackup {
     final bytes = BytesBuilder();
     await for (final chunk in stream) {
       if (bytes.length + chunk.length > maxBytes) {
-        throw const FormatException('Backup exceeds 8 MiB.');
+        throw const FormatException('Backup exceeds 32 MiB.');
       }
       bytes.add(chunk);
     }
@@ -105,6 +115,11 @@ class ReadingBackup {
       }
       positions[entry.key] = position;
     }
+    final edits = data['details'] ?? <String, dynamic>{};
+    if (edits is! Map<String, dynamic> ||
+        edits.keys.any((k) => !_key.hasMatch(k))) {
+      throw invalid;
+    }
     final rawMarks = data['passages'] ?? <String, dynamic>{};
     if (rawMarks is! Map<String, dynamic> ||
         rawMarks.keys.any((k) => !_key.hasMatch(k))) {
@@ -115,6 +130,7 @@ class ReadingBackup {
       ReaderPreferences.fromJson(appearance),
       positions,
       saved,
+      edits.map((k, v) => MapEntry(k, BookDetails.parse(v))),
     );
   }
 
@@ -144,6 +160,17 @@ class ReadingBackup {
       merged[file] = await file.exists()
           ? (await PassageStore.read(file)).merge(entry.value)
           : entry.value;
+    }
+    final store = DetailsStore(library);
+    final updates = <String, ShelfRecord>{};
+    for (final entry in details.entries) {
+      final current = await store.read(entry.key);
+      if (!current.value.same(entry.value)) {
+        updates[entry.key] = current.edit(entry.value);
+      }
+    }
+    for (final entry in updates.entries) {
+      await store.write(entry.key, entry.value);
     }
     for (final entry in merged.entries) {
       await PassageStore.write(entry.key, entry.value);

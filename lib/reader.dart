@@ -170,6 +170,8 @@ class _ReaderScreenState extends State<ReaderScreen>
   late BookTimeline _timeline;
 
   ReaderBook get _book => widget.book;
+  String get _displayTitle => widget.selectedItem?.title ?? _book.title;
+  String get _displayAuthor => widget.selectedItem?.author ?? _book.author;
   bool get _hasAudio => _book.tracks.isNotEmpty;
   int get _durationMs =>
       !_hasAudio ? 0 : _durations[_track] ?? _book.tracks[_track].durationMs;
@@ -651,7 +653,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     await _player.load(
       remote == null ? _book.resolve(path) : path,
       remote,
-      _book.title,
+      _displayTitle,
       _book.tracks[index].title,
     );
     if (_remoteTransportFailed) throw StateError('Remote stream interrupted.');
@@ -2150,7 +2152,7 @@ class _ReaderScreenState extends State<ReaderScreen>
             Expanded(
               child: Text(
                 _chapters.isEmpty
-                    ? _book.title
+                    ? _displayTitle
                     : _chapters[_currentChapter].title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -2338,7 +2340,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _book.title,
+                    _displayTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -2348,9 +2350,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                       height: 1.3,
                     ),
                   ),
-                  if (_book.author.isNotEmpty)
+                  if (_displayAuthor.isNotEmpty)
                     Text(
-                      _book.author,
+                      _displayAuthor,
                       style: TextStyle(
                         fontSize: 13,
                         height: 1.4,
@@ -3066,7 +3068,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                           final title = preview != null && target == null
                               ? _book.tracks[preview.track].title
                               : _chapters.isEmpty
-                              ? _book.title
+                              ? _displayTitle
                               : _chapters[current].title;
                           final showLeft =
                               span != null &&

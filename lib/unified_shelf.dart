@@ -2,13 +2,23 @@ import 'dart:async';
 import 'dart:io';
 
 import 'book.dart';
+import 'book_details.dart';
+import 'details_store.dart';
 import 'library.dart';
 import 'reading_sync.dart';
 import 'remote_library.dart';
 
-enum ShelfFilter { all, inProgress, onDevice, online }
+enum ShelfFilter {
+  all,
+  inProgress,
+  onDevice,
+  online,
+  favorites,
+  unread,
+  finished,
+}
 
-enum ShelfSort { recent, title, author }
+enum ShelfSort { recent, title, author, series }
 
 /// Catalog records are deliberately separate from playable books. Opening a
 /// stream is the only operation that fetches its manifest and creates a bridge.
@@ -38,8 +48,20 @@ class ShelfItem {
   String get id => local?.id ?? source!.entry.id;
   String get key =>
       local != null ? 'local:$id' : 'online:${source!.server.id}:$id';
-  String get title => local?.title ?? source!.entry.title;
-  String get author => local?.author ?? source!.entry.author;
+  ShelfRecord record = const ShelfRecord();
+  String? detailsKey;
+  EditionDetails? detailsConflict;
+  bool detailsError = false;
+  BookDetails get details => record.value;
+  String get originalTitle => local?.title ?? source!.entry.title;
+  String get originalAuthor => local?.author ?? source!.entry.author;
+  String get title => details.title ?? originalTitle;
+  String get author => details.author ?? originalAuthor;
+  bool get syncDetails =>
+      canSync &&
+      source!.entry.detailsVersion != null &&
+      (record.binding == null ||
+          record.binding == DetailsStore.binding(source!));
   bool get started => progress.track > 0 || progress.positionMs > 0;
   bool get finished =>
       durations != null &&
@@ -64,21 +86,52 @@ class ShelfItem {
     String query,
     ShelfFilter filter,
     ShelfSort sort,
-    String? recent,
-  ) {
+    String? recent, {
+    String? collection,
+    String? series,
+  }) {
     final terms = query.trim().toLowerCase().split(RegExp(r'\s+'));
     final visible = items.where((item) {
       final match = switch (filter) {
         ShelfFilter.all => true,
+        ShelfFilter.favorites => item.details.favorite,
+        ShelfFilter.unread => !item.started,
+        ShelfFilter.finished => item.finished,
         ShelfFilter.inProgress => item.started && !item.finished,
         ShelfFilter.onDevice => item.local != null,
         ShelfFilter.online => item.source != null,
       };
-      final text = '${item.title} ${item.author}'.toLowerCase();
+      if (collection != null && !item.details.contains(collection)) {
+        return false;
+      }
+      if (series != null &&
+          item.details.series.toLowerCase() != series.toLowerCase()) {
+        return false;
+      }
+      final text = [
+        item.title,
+        item.author,
+        item.originalTitle,
+        item.originalAuthor,
+        item.details.seriesLabel,
+        item.details.narrator,
+        ...item.details.collections,
+      ].join(' ').toLowerCase();
       return match && terms.every(text.contains);
     }).toList();
     visible.sort((a, b) {
-      if (sort == ShelfSort.recent) {
+      if (series != null || sort == ShelfSort.series) {
+        final x = a.details, y = b.details;
+        if (x.series.isEmpty != y.series.isEmpty) {
+          return x.series.isEmpty ? 1 : -1;
+        }
+        final order = x.series.toLowerCase().compareTo(y.series.toLowerCase());
+        if (order != 0) return order;
+        final volume = (x.number ?? double.infinity).compareTo(
+          y.number ?? double.infinity,
+        );
+        if (volume != 0) return volume;
+      } else if (sort == ShelfSort.recent) {
         if ((a.key == recent) != (b.key == recent)) {
           return a.key == recent ? -1 : 1;
         }
@@ -114,6 +167,71 @@ class UnifiedShelf {
     } catch (_) {
       return null;
     }
+  }
+
+  late final _details = DetailsStore(library);
+  Future<String> _key(ShelfItem item) async {
+    final entry = item.source?.entry;
+    final manifest =
+        entry?.syncManifest ??
+        entry?.revision ??
+        await (_hashes[item.local!] ??= _hash(item.local!));
+    if (manifest == null) {
+      throw const FormatException('Could not verify this edition.');
+    }
+    return item.detailsKey = editionKey(item.id, manifest);
+  }
+
+  Future<void> saveDetails(
+    ShelfItem item,
+    BookDetails next, {
+    bool? keepDevice,
+  }) async {
+    if (!items.contains(item) || item.detailsError) {
+      throw const FormatException('Reload the shelf before editing.');
+    }
+    final conflict = item.detailsConflict;
+    if (conflict != null && keepDevice == null) {
+      throw const FormatException(
+        'Resolve the two versions in Edit book details first.',
+      );
+    }
+    final key = item.detailsKey ?? await _key(item);
+    final value = BookDetails.parse(next.toJson());
+    final record = conflict == null
+        ? item.record.edit(value)
+        : ShelfRecord(
+            version: conflict.version,
+            binding: DetailsStore.binding(item.source!),
+            pending: keepDevice!,
+            value: keepDevice ? value : conflict.value,
+          );
+    if (conflict == null && item.details.same(value)) return;
+    await _details.write(key, record);
+    item.record = record;
+    item.detailsConflict = null;
+  }
+
+  Future<void> _exchange(ShelfItem item, bool Function() current) async {
+    if (!item.syncDetails ||
+        item.detailsError ||
+        item.detailsConflict != null) {
+      return;
+    }
+    final source = item.source!;
+    if (!item.record.pending &&
+        item.record.version == source.entry.detailsVersion) {
+      return;
+    }
+    final key = item.detailsKey ?? await _key(item);
+    final result = await _details.sync(
+      key,
+      item.record,
+      source,
+      active: current,
+    );
+    item.record = result.record;
+    item.detailsConflict = result.conflict;
   }
 
   Future<void> merge(
@@ -168,17 +286,31 @@ class UnifiedShelf {
         );
       }
     }
+    final haveDetails = _details.directory.existsSync();
     for (final item in next) {
       if (epoch != _epoch) return;
       final old = previous[item.key];
       if (!reload &&
           old != null &&
+          old.local == item.local &&
           old.source?.entry.revision == item.source?.entry.revision &&
           old.source?.server.serverId == item.source?.server.serverId) {
+        item.record = old.record;
+        item.detailsKey = old.detailsKey;
+        item.detailsConflict = old.detailsConflict;
+        item.detailsError = old.detailsError;
         item.progress = old.progress;
         item.status = old.status;
         item.durations ??= old.durations;
-      } else if (!item.differentEdition) {
+      } else {
+        if (haveDetails) {
+          try {
+            item.record = await _details.read(await _key(item));
+          } catch (_) {
+            item.detailsError = true;
+          }
+        }
+        if (item.differentEdition) continue;
         try {
           item.progress = item.local != null
               ? await library.progress(item.local!)
@@ -241,12 +373,26 @@ class UnifiedShelf {
       // book responsive even with thousands of titles.
       final batch = <ShelfItem>{
         ...candidates.where((i) => i.key == recent),
+        ...candidates
+            .where(
+              (i) =>
+                  i.record.pending &&
+                  i.syncDetails &&
+                  i.detailsConflict == null,
+            )
+            .take(4),
         for (var j = 0; j < candidates.length && j < 24; j++)
           candidates[(_cursor + j) % candidates.length],
       }.toList();
       _cursor = (_cursor + 24) % candidates.length;
       final moved = <ShelfItem>[];
       Future<void> reconcile(ShelfItem item) async {
+        try {
+          await _exchange(item, current);
+        } catch (_) {
+          failed = true;
+        }
+        if (!current()) return;
         final sync = PositionSync(library, item.source!, item.local?.tracks);
         final old = item.progress;
         final saved = item.local == null

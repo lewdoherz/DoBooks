@@ -74,6 +74,8 @@ class RoundTrip(unittest.TestCase):
         (self.private/'identity.json').write_text('{"serverId":"example","clients":{}}')
         self.position = self.private/('position-'+'a'*64+'.json')
         self.position.write_text('{"positionMs":42}')
+        self.details = self.private/('details-'+'a'*64+'.json')
+        self.details.write_text(json.dumps({'version': 1, 'value': {'collections': ['Fiction'], 'series': 'Volumes'}}))
         self.passages = self.private/('passages-'+'a'*64+'.json')
         self.passages.write_text(json.dumps({'items': {'b'*43: {'track': 0, 'ms': 42, 'note': 'sample note'}}}))
         self.output = self.root/'recovery'
@@ -111,6 +113,7 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual((dest/'private/uploads/Upload.abook').read_bytes(), b'uploaded book')
             self.assertEqual(json.loads((dest/'private'/self.position.name).read_bytes())['positionMs'], expected)
             self.assertEqual((dest/'private'/self.passages.name).read_bytes(), self.passages.read_bytes())
+            self.assertEqual((dest/'private'/self.details.name).read_bytes(), self.details.read_bytes())
             with self.assertRaises(db.DriveError):
                 db.recover(self.archive(), self.identity, 'age', dest)
 

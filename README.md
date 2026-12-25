@@ -1,16 +1,26 @@
 # DoBooks
 
-**DoBooks 0.13.0 preview** adds full-text search with synchronized playback, a return point for exploring the book, passage repeat, highlight colors and a compact Focus mode. See the [0.13.0 notes](RELEASE_0.13.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.14.0 Preview** adds favorites, collections, series order, editable book details and custom covers. See the [0.14.0 notes](RELEASE_0.14.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.13.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.14.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
 On Windows, use **Online library → Upload book** to send a prepared package. To send future preparations automatically, select your upload-enabled server under **Library tools → Upload new preparations**. This is off by default. The [Ubuntu guide](deploy/ubuntu/README.md) covers uploads, the optional nightly encrypted backup timer and recovery checks. An older server needs updating for uploads. Streaming and sync remain compatible.
 
 Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision, measure Hybrid recovery and score independent listening reviews. The benchmark works offline.
+
+## Organize your shelf
+
+On a phone, use the pencil on a book. On a tablet or PC, select a book in **Reading desk** and use the pencil on the large card. The star toggles **Favorites**. Use **Filter and sort** for unread, in-progress or finished books. Search combines words from original and edited titles, authors, narrators, series and collections.
+
+- **Collections** lets you create a named group, select several books or edit an existing group. A book can belong to more than one collection. Removing a collection leaves its books on the shelf.
+- **Series** groups books by series name. Set an optional volume in **Edit book details**. Numbered volumes sort first in numeric order, including decimals like 1.5. Tap a series or collection on the featured book to open it.
+- **Choose cover** imports an image from your device. **Use original cover** and **Reset text to original** work independently. Save changes to apply your edits.
+
+These changes stay separate from the original book, audio, timing and reading position. Use **Library tools → Back up reading data** to include book details and custom covers in the portable JSON file. Keep this file private. A matching 0.14.0 library server with progress sync enabled shares edits with paired devices. See [library organization and sync](REMOTE_LIBRARY.md#book-details-and-collections).
 
 ## Workflow
 
@@ -111,9 +121,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.13.0/DoBooks-0.13.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.14.0/DoBooks-0.14.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.13.0/DoBooks-Preview-0.13.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.14.0/DoBooks-Preview-0.14.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../annotations.dart';
+import '../book_details.dart';
 import '../book.dart';
 import '../branding.dart';
 import 'auth.dart';
@@ -94,6 +95,30 @@ class LibraryServer {
   int _active = 0;
   int _authEpoch = 0;
   Future<void> _progressWrites = Future.value();
+  final _detailVersions = <String, int>{};
+  File _detailsFile(String revision) =>
+      File(p.join(privateDirectory.path, 'details-$revision.json'));
+  Future<EditionDetails> _details(String revision) async {
+    final file = _detailsFile(revision);
+    if (!await file.exists()) return const EditionDetails.empty();
+    if (await file.length() > BookDetails.maxBytes) {
+      throw const FileSystemException('Invalid details');
+    }
+    return EditionDetails.parse(jsonDecode(await file.readAsString()));
+  }
+
+  Future<int?> _detailVersion(String revision) async {
+    final cached = _detailVersions[revision];
+    if (cached != null) return cached;
+    try {
+      final current = await _details(revision);
+      return _detailVersions[revision] ??= current.version;
+    } catch (_) {
+      // A damaged sidecar must not hide the rest of the catalog.
+      return null;
+    }
+  }
+
   Future<void>? _stopped;
   LibraryServer._(this.options, this._auth, this._index, this._http);
 
@@ -338,6 +363,8 @@ class LibraryServer {
                 ...book.toJson(),
                 if (options.syncProgress) 'syncManifest': book.manifestDigest,
                 if (options.syncProgress) 'passages': 1,
+                if (options.syncProgress)
+                  'detailsVersion': await _detailVersion(book.revision),
               },
           ],
           'warnings': _index.warnings,
@@ -370,6 +397,54 @@ class LibraryServer {
           409,
           'Book source changed; refresh the catalog.',
         );
+        return;
+      }
+      if (options.syncProgress && parts.length == 5 && parts[4] == 'details') {
+        EditionDetails? update;
+        if (request.method == 'POST') {
+          if (request.contentLength > BookDetails.maxBytes) {
+            throw const _BodyTooLarge();
+          }
+          bodyReader = StreamIterator<List<int>>(request);
+          final raw = await _smallBody(bodyReader, limit: BookDetails.maxBytes);
+          bodyComplete = true;
+          update = EditionDetails.parse(jsonDecode(utf8.decode(raw)));
+        } else if (request.method != 'GET') {
+          await _method(response, 'GET, POST');
+          return;
+        }
+        final op = _progressWrites.then((_) async {
+          final existing = await _details(book.revision);
+          if (!await _index.isCurrent(book) ||
+              !_auth.accepts(
+                _header(request, HttpHeaders.authorizationHeader),
+              )) {
+            return null;
+          }
+          final change = update;
+          if (change == null) return existing.toJson();
+          if (change.value.same(existing.value)) {
+            return {...existing.toJson(), 'accepted': true};
+          }
+          if (change.version != existing.version) {
+            return {...existing.toJson(), 'accepted': false};
+          }
+          final next = EditionDetails(existing.version + 1, change.value);
+          final encoded = jsonEncode(next);
+          if (utf8.encode(encoded).length > BookDetails.maxBytes) {
+            throw const _BodyTooLarge();
+          }
+          await privateAtomicWrite(_detailsFile(book.revision), encoded);
+          _detailVersions[book.revision] = next.version;
+          return {...next.toJson(), 'accepted': true};
+        });
+        _progressWrites = op.then<void>((_) {}, onError: (Object _) {});
+        final data = await op;
+        if (data == null) {
+          await _error(response, 409, 'Registration or book changed.');
+        } else {
+          await _json(response, data);
+        }
         return;
       }
       if (options.syncProgress && parts.length == 5 && parts[4] == 'passages') {

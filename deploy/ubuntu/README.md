@@ -95,6 +95,8 @@ The unit enables `--sync-progress`. Readers exchange track and position on book 
 
 On 0.12 and later, the same flag also shares bookmarks, highlights and notes with all devices paired to this library. Update both the server and the installed `backup.py` to include `passages-<revision>.json` in encrypted snapshots. Keep the existing configuration and registration directories. An older client can keep using progress sync.
 
+On 0.14.0 the flag also shares [book details and collections](../../REMOTE_LIBRARY.md#book-details-and-collections) with paired devices. To upgrade from 0.12, verify a fresh encrypted backup, keep a rollback copy of the original server and backup script, install the new `dobooks-server` and `backup.py` into `/opt/dobooks` and restart `dobooks.service`. Existing registrations, service flags, gateway and timers can stay in place. Use the updated backup script for both save and restore so `details-<revision>.json` records and custom cover images are included. Confirm both backup jobs and restore to a separate directory after upgrading.
+
 ## Encrypted nightly backups
 
 Install `age` on Ubuntu. On a trusted recovery machine, create a dedicated key with `age-keygen -o recovery.key` or use a protected existing recovery key. Keep the secret on the recovery machine and store a second copy securely elsewhere. Transfer only the public recipient file to the server. Each line should contain a public age recipient or an SSH public key.

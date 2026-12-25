@@ -150,6 +150,7 @@ class RemoteBookEntry {
   final int packageBytes, expandedBytes;
   final String? coverPath, syncManifest;
   final bool passages;
+  final int? detailsVersion;
   const RemoteBookEntry({
     required this.id,
     required this.title,
@@ -161,6 +162,7 @@ class RemoteBookEntry {
     this.coverPath,
     this.syncManifest,
     this.passages = false,
+    this.detailsVersion,
   });
 
   factory RemoteBookEntry.fromJson(Map<String, dynamic> json) {
@@ -219,6 +221,12 @@ class RemoteBookEntry {
       coverPath: cover,
       syncManifest: syncManifest as String?,
       passages: syncManifest != null && json['passages'] == 1,
+      detailsVersion:
+          syncManifest != null &&
+              json['detailsVersion'] is int &&
+              (json['detailsVersion'] as int) >= 0
+          ? json['detailsVersion'] as int
+          : null,
     );
   }
 
@@ -233,6 +241,7 @@ class RemoteBookEntry {
     if (coverPath != null) 'coverPath': coverPath,
     if (syncManifest != null) 'syncManifest': syncManifest,
     if (passages) 'passages': 1,
+    if (detailsVersion != null) 'detailsVersion': detailsVersion,
   };
 }
 

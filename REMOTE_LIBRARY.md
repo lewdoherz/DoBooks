@@ -4,9 +4,19 @@ For an always-on personal server, use the [Ubuntu setup guide](deploy/ubuntu/REA
 
 ## The unified shelf
 
-After the first connection, return to **Bookshelf** or **Reading desk**. A saved catalog appears even when the server is unreachable. Select **Stream** for a remote book or **Download** to keep a copy. **On device** means local only. **Available offline** means a matching local copy and an online entry share one card. Search accepts words from the title and author together. The filter button includes **In progress**, **On device** and **Online**. Sort by title or author, or keep the current book first.
+After the first connection, return to **Bookshelf** or **Reading desk**. A saved catalog appears even when the server is unreachable. Select **Stream** for a remote book or **Download** to keep a copy. **On device** means local only. **Available offline** means a matching local copy and an online entry share one card. Search accepts a combination of title, author, narrator, series and collection terms. Filter by availability, favorites or reading progress. Sort by title, author or series, or keep the current book first.
 
 A downloaded or imported edition needs a matching book ID and manifest digest from exactly one source to merge. Ambiguous sources stay separate. A different edition using the same ID needs a unique ID to coexist on this device. A legacy host without a digest cannot confirm the match. Use **Online library** for connections, uploads and removing local copies.
+
+## Book details and collections
+
+On 0.14.0, the shelf saves presentation edits in a separate record for each edition. It does not rewrite the package. The original title and author remain searchable. Local books can be edited offline. A local edit can also sync when a matching edition becomes available online.
+
+**Every paired device with a compatible client can see and edit these details**, including favorites, names, collections, narrator, series, volume and cover. Start the 0.14.0 server with `--sync-progress` to enable this. Older servers still support their existing features. The shelf keeps edits locally while the server lacks support or is unavailable. A different edition, an unverified match or an ambiguous pairing does not sync edits automatically.
+
+The catalog advertises `detailsVersion` per supported book. On shelf refresh, compatible clients exchange changed records at `GET` or `POST /v1/books/{id}/{revision}/details`. Covers travel in these records, outside the catalog. Conflicting edits to one edition require a choice in **Edit book details**. **Use online** takes the server copy. **Keep this device** submits the device copy against the latest seen version. This choice replaces the entire details record, including the cover and collection memberships. A collection is derived from each book’s memberships, so a multi-book change can appear in stages.
+
+Images are limited to 16 MiB, 32 megapixels and 16,384 pixels per side. The app stores a PNG of up to 480 × 720 pixels and 320 KiB. Each book can belong to 64 collections. The portable reading backup has a 32 MiB limit and includes these edits without connection credentials. A restore replaces details for the editions listed and queues those changes for sync. Older backups without this section leave existing details alone.
 
 ## Desktop uploads
 
