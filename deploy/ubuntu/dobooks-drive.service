@@ -1,0 +1,29 @@
+[Unit]
+Description=Verify and publish encrypted DoBooks snapshots on Google Drive
+Wants=network-online.target
+After=network-online.target dobooks-backup.service
+RequiresMountsFor=/var/backups/dobooks
+
+[Service]
+Type=oneshot
+UMask=0077
+LoadCredential=job.json:/etc/dobooks-drive/job.json
+LoadCredential=mac.key:/etc/dobooks-drive/mac.key
+LoadCredential=rclone.conf:/etc/dobooks-drive/rclone.conf
+ExecStart=/usr/bin/python3 -IB /opt/dobooks/drive_backup.py upload
+TimeoutStartSec=6h
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/dobooks -/srv/dobooks
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+MemoryMax=256M
+LimitNOFILE=65536

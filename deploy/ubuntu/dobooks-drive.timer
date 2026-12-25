@@ -1,0 +1,12 @@
+[Unit]
+Description=Nightly DoBooks off-site backup and two retry windows
+
+[Timer]
+OnCalendar=*-*-* 21:05:00 UTC
+OnCalendar=*-*-* 22:35:00 UTC
+OnCalendar=*-*-* 00:05:00 UTC
+Persistent=true
+Unit=dobooks-drive.service
+
+[Install]
+WantedBy=timers.target

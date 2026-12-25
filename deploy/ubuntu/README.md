@@ -117,6 +117,43 @@ python3 backup.py restore /path/to/dobooks-TIMESTAMP-ID --identity /secure/recov
 
 For a real restore, stop DoBooks, preserve existing data for rollback and restore the verified `books/` to `/srv/dobooks/books` and `private/` to `/var/lib/dobooks/private`. Restore the configured upload owner's group-readable originals and restrict private data to the dobooks user. Restart DoBooks and check that a previously paired reader can open a title and see its position. Restoring an older identity can also restore revoked device access. Revoke and pair again if needed.
 
+## Optional Google Drive backup
+
+This integration uses an existing, private Drive backup account and a preconfigured parent folder. It creates a dedicated **DoBooks** child. The other jobs and folders keep their own schedules. The server requires Python 3.11+ and the local backup service above. Run the install from this source directory after making a current local backup.
+
+```bash
+sudo systemctl start dobooks-backup.service
+sudo bash install-drive.sh /etc/your-existing-private-drive-job
+systemctl list-timers dobooks-drive.timer
+sudo journalctl -u dobooks-drive.service -n 15 --no-pager
+```
+
+The settings directory must be root-only on the VPS. Keep a private copy on the recovery machine. It must contain these three files.
+
+* `rclone.conf` contains a single Google Drive remote with its own client ID, client secret and refresh token. The granted scope must be exactly `drive.file`. The same app must have access to the parent. No rclone executable is required.
+* `job.json` supplies `base`, the private parent folder ID, and `job`, the matching value of the parent's `appProperties.job`.
+* `mac.key` contains 32 random bytes used to derive the DoBooks receipt key. Keep these settings out of version control. Retain the original receipt key and parent settings for recovery even when changing accounts.
+
+The installer links `/etc/dobooks-drive` to the existing settings directory. The service opens the latest completed snapshot and drops to a dedicated system account before contacting Google. Only age ciphertext leaves the VPS. Drive filenames reveal backup times and ciphertext hashes. Sizes and reuse are visible. Titles, original names, registrations and positions are encrypted. The age decryption identity stays off the VPS.
+
+The persistent timer runs at 21:05, 22:35 and 00:05 UTC. The last two runs recheck the inventory and retry missing work. Sources must be less than 23 hours old. Uploads use 8 MiB chunks. New files are downloaded in full, checked against their SHA-256 hashes and given signed receipts. The encrypted index is published last. A retry can verify an already uploaded file or restart an incomplete transfer. Unchanged book objects are reused by ciphertext hash. Changing age recipients or re-encrypting an object creates a new copy.
+
+Drive storage is append-only for this job. It does not mirror local rotation or remove previous books. Monitor quota and retain all book objects referenced by historical indexes. The off-site copy includes the same data as the local snapshot. Keep the recovery identity, Drive credentials and receipt key separately available in case the server or PC is lost.
+
+### Restore directly from Drive
+
+Use the matching `drive_backup.py` and `backup.py` on a trusted recovery machine. `list` shows signed indexes. `check` decrypts the latest recent index and checks signed Drive references without fetching the books. `restore` downloads all referenced ciphertext into fresh temporary storage, verifies it, decrypts and checks all books before publishing a new directory. Allow room for both the encrypted and recovered library. Pass `--snapshot NAME` to select an older snapshot. The default is the newest verified index.
+
+```bash
+python3 drive_backup.py --config /private/drive list
+python3 drive_backup.py --config /private/drive check --identity /private/recovery.key
+python3 drive_backup.py --config /private/drive restore --identity /private/recovery.key --dest /private/new-restore
+```
+
+Follow the restore instructions above to return a verified copy to service. To disable future uploads, run `sudo systemctl disable --now dobooks-drive.timer`. This leaves the remote data and local backup timer intact.
+
+Run offline tests with `python3 -m unittest test_backup test_drive_backup` in this directory with `age` and `age-keygen` on PATH.
+
 ## Maintenance and rollback
 
 * Check logs with `sudo journalctl -u dobooks -n 40 --no-pager`. If the catalog is empty, check the file suffix, group read permission and disk space.

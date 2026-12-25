@@ -67,6 +67,10 @@ __pycache__/
 *.keystore
 *.pfx
 *.key
+*.agekey
+*.age
+rclone.conf
+/deploy/ubuntu/job.json
 .env
 .env.*
 !.env.example
