@@ -201,10 +201,11 @@ class ShelfBook extends StatelessWidget {
     required this.onTap,
     this.onDownload,
     required this.onEdit,
+    required this.onDetails,
     required this.onFavorite,
   });
   final ShelfItem book;
-  final VoidCallback? onTap, onDownload, onEdit, onFavorite;
+  final VoidCallback? onTap, onDownload, onDetails, onEdit, onFavorite;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -218,7 +219,16 @@ class ShelfBook extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 14, 5, 14),
           child: Row(
             children: [
-              ShelfCover(book: book),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ShelfCover(book: book),
+                  TextButton(
+                    onPressed: onDetails,
+                    child: const Text('Details'),
+                  ),
+                ],
+              ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -270,6 +280,163 @@ class ShelfBook extends StatelessWidget {
   }
 }
 
+/// Original jacket for editions that have no artwork. All dimensions use the
+/// same display space, from the small rail thumbnail to the large details card.
+class _Jacket extends StatelessWidget {
+  const _Jacket(this.book);
+  final ShelfItem book;
+  @override
+  Widget build(BuildContext context) {
+    final seed = book.id.codeUnits.fold(0, (a, b) => (a * 31 + b) % 65521);
+    const colors = [
+      Color(0xff11433e),
+      Color(0xff6c3038),
+      Color(0xff213554),
+      Color(0xff53365b),
+      Color(0xff1a505e),
+      Color(0xff7d4129),
+    ];
+    final base = colors[seed % colors.length];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(base, Colors.white, .08)!,
+            base,
+            Color.lerp(base, Colors.black, .35)!,
+          ],
+        ),
+      ),
+      child: CustomPaint(
+        painter: _JacketArt(seed),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 7, 7),
+          child: Column(
+            children: [
+              SizedBox(
+                height: 39,
+                child: Center(
+                  child: RichText(
+                    textScaler: TextScaler.noScaling,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    maxLines: 4,
+                    text: TextSpan(
+                      text: book.title,
+                      style: TextStyle(
+                        fontFamily: 'ReaderSerif',
+                        fontWeight: FontWeight.bold,
+                        fontSize: book.title.length > 30 ? 7 : 8.5,
+                        height: 1.05,
+                        color: const Color(0xffffedc6),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const Spacer(),
+              SizedBox(
+                height: 12,
+                child: Center(
+                  child: Text(
+                    book.author.toUpperCase(),
+                    textScaler: TextScaler.noScaling,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    style: const TextStyle(
+                      fontSize: 4.6,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: .55,
+                      height: 1.18,
+                      color: Color(0xffffdfa4),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _JacketArt extends CustomPainter {
+  const _JacketArt(this.seed);
+  final int seed;
+  @override
+  void paint(Canvas c, Size size) {
+    c.save();
+    c.scale(size.width / 76, size.height / 108);
+    final gold = Paint()..color = const Color(0xffefc587);
+    final fine = Paint()
+      ..color = const Color(0xabefc587)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .48;
+    c.drawRect(const Rect.fromLTRB(8, 5, 72, 103), fine);
+    for (final x in [8.0, 72.0]) {
+      for (final y in [5.0, 103.0]) {
+        c.drawCircle(Offset(x, y), 1, gold);
+      }
+    }
+    c.save();
+    c.clipRect(const Rect.fromLTRB(8, 48, 72, 86));
+    final x = 26.0 + seed % 28;
+    c.drawCircle(Offset(x, 62), 8, gold);
+    c.drawCircle(Offset(x, 62), 10, fine);
+    for (var i = 0; i < 7; i++) {
+      final p = Offset(13.0 + (i * 17 + seed) % 57, 50.0 + (i * 7 + seed) % 13);
+      if ((p.dx - x).abs() < 12) continue;
+      c.drawLine(p - const Offset(0, 1.4), p + const Offset(0, 1.4), fine);
+      c.drawLine(p - const Offset(1.1, 0), p + const Offset(1.1, 0), fine);
+    }
+    for (var layer = 0; layer < 3; layer++) {
+      final y = 64.0 + layer * 6;
+      final path = Path()..moveTo(6, y + 5);
+      for (var i = 0; i < 8; i++) {
+        final dy = ((seed + i * 11 + layer * 7) % 17 - 8) * (.85 - layer * .18);
+        path.lineTo(10 + i * 10.0, y + dy);
+      }
+      path
+        ..lineTo(80, 88)
+        ..lineTo(6, 88)
+        ..close();
+      c.drawPath(
+        path,
+        Paint()
+          ..color = [
+            const Color(0xff927548),
+            const Color(0xff39484a),
+            const Color(0xff19292f),
+          ][layer],
+      );
+      c.drawPath(path, fine);
+    }
+    c.restore();
+    c.drawLine(const Offset(8, 86), const Offset(72, 86), fine);
+    c.drawRect(
+      const Rect.fromLTRB(0, 0, 7, 108),
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [
+            Color(0x92000000),
+            Color(0x27ffffff),
+            Color(0x53000000),
+            Color(0x00000000),
+          ],
+          stops: [0, .48, .7, 1],
+        ).createShader(const Rect.fromLTRB(0, 0, 7, 108)),
+    );
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(_JacketArt old) => seed != old.seed;
+}
+
 class ShelfCover extends StatelessWidget {
   const ShelfCover({super.key, required this.book, this.original = false});
   final bool original;
@@ -277,64 +444,7 @@ class ShelfCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final image = book.local?.blocks.map((b) => b.image).nonNulls.firstOrNull;
-    final base = const [
-      Color(0xff145548),
-      Color(0xff813f36),
-      Color(0xff354962),
-      Color(0xff725034),
-    ][book.id.codeUnits.fold(0, (a, b) => a + b) % 4];
-    final fallback = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Color.lerp(base, Colors.black, .35)!,
-            base,
-            Color.lerp(base, Colors.white, .14)!,
-          ],
-          stops: const [0, .1, 1],
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-        ),
-      ),
-      child: Center(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(9, 7, 6, 7),
-          decoration: BoxDecoration(
-            border: Border.all(color: const Color(0x80ffe3ac), width: .75),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              const Icon(
-                Icons.auto_stories_outlined,
-                color: Color(0xfff7db9c),
-                size: 13,
-              ),
-              SizedBox(
-                width: 60,
-                child: Text(
-                  book.title.characters.firstOrNull ?? 'D',
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  style: const TextStyle(
-                    fontFamily: 'ReaderSerif',
-                    fontSize: 37,
-                    height: 1.1,
-                    fontStyle: FontStyle.italic,
-                    color: Color(0xffffedc7),
-                  ),
-                  textScaler: TextScaler.noScaling,
-                ),
-              ),
-              const SizedBox(
-                width: 19,
-                child: Divider(height: 1, color: Color(0xfff1d494)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final fallback = _Jacket(book);
     Widget file(File f) => Image.file(
       f,
       cacheWidth: 360,
@@ -516,13 +626,19 @@ class ContinueBook extends StatelessWidget {
     required this.onOpen,
     this.onDownload,
     required this.onEdit,
+    required this.onDetails,
     required this.onFavorite,
     required this.onCollection,
     required this.onSeries,
     this.wide = false,
   });
   final ShelfItem book;
-  final VoidCallback? onOpen, onDownload, onEdit, onFavorite, onSeries;
+  final VoidCallback? onOpen,
+      onDownload,
+      onDetails,
+      onEdit,
+      onFavorite,
+      onSeries;
   final ValueChanged<String> onCollection;
   final bool wide;
 
@@ -712,6 +828,14 @@ class ContinueBook extends StatelessWidget {
                                 ? 'Stream'
                                 : 'Read',
                           ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: onDetails,
+                          icon: const Icon(
+                            Icons.info_outline_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Details'),
                         ),
                         if (onDownload != null)
                           OutlinedButton.icon(

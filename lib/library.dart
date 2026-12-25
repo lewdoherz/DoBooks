@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
+import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:file_picker/file_picker.dart' show PlatformFile;
 import 'package:flutter/services.dart';
@@ -474,13 +475,34 @@ Future<ReaderBook> _importPackage(
         throw FormatException('Package is missing $relative.');
       }
     }
+    final destination = Directory(p.join(root, book.id));
+    if (await destination.exists()) {
+      final saved = await ReaderBook.load(destination.path);
+      // A matching ID alone cannot establish that the existing text and
+      // recordings are the ones the user selected. Never overwrite either.
+      for (final relative in {
+        'book.json',
+        ...book.tracks.map((t) => t.path),
+        ...book.blocks.map((b) => b.image).nonNulls,
+      }) {
+        await _importBoundary(requests);
+        final a = File(book.resolve(relative)),
+            b = File(saved.resolve(relative));
+        if (!await b.exists() ||
+            await a.length() != await b.length() ||
+            await sha256.bind(a.openRead()).first !=
+                await sha256.bind(b.openRead()).first) {
+          throw const FormatException(
+            'A different edition already uses this book ID. Your existing copy is unchanged. Prepare the new edition with a different ID.',
+          );
+        }
+      }
+      await _importBoundary(requests, -1);
+      return saved;
+    }
     await _importBoundary(requests, -1);
     if (await cancellation.exists()) {
       throw const FileSystemException('Book import cancelled.');
-    }
-    final destination = Directory(p.join(root, book.id));
-    if (await destination.exists()) {
-      return await ReaderBook.load(destination.path);
     }
     await staging.rename(destination.path);
     return await ReaderBook.load(destination.path);

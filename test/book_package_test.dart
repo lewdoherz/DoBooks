@@ -84,6 +84,35 @@ void main() {
     },
   );
 
+  test(
+    'A conflicting package ID never reuses or replaces a different book',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('id-collision-');
+      addTearDown(() => temp.delete(recursive: true));
+      final root = await Directory('${temp.path}/books').create();
+      final library = BookLibrary(root, freeSpaceProvider: () async => 1 << 40);
+      final input = await package(temp, manifest());
+      final first = await library.importPackage(input.path);
+      final different = await package(
+        temp,
+        manifest()..['title'] = 'Another title',
+      );
+      await expectLater(
+        library.importPackage(different.path),
+        throwsFormatException,
+      );
+      expect((await library.books()).single.title, first.title);
+      final audio = File(first.resolve('audio/000.wav'));
+      await audio.writeAsBytes([4, 5, 6]);
+      final original = await package(temp, manifest());
+      await expectLater(
+        library.importPackage(original.path),
+        throwsFormatException,
+      );
+      expect(await audio.readAsBytes(), [4, 5, 6]);
+    },
+  );
+
   test('out-of-range alignment cannot be loaded into a reader', () {
     final json = manifest();
     (json['cues'] as List).first['end'] = 100;

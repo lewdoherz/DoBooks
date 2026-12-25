@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'book.dart';
 import 'book_details.dart';
+import 'book_names.dart';
 import 'details_store.dart';
 import 'library.dart';
 import 'reading_sync.dart';
@@ -16,6 +17,7 @@ enum ShelfFilter {
   favorites,
   unread,
   finished,
+  duplicates,
 }
 
 enum ShelfSort { recent, title, author, series }
@@ -81,6 +83,37 @@ class ShelfItem {
     return local == null ? 'Stream' : 'Available offline';
   }
 
+  Set<String> get _matchKeys => <String>{
+    'id:$id',
+    ?bookNameKey(originalTitle, originalAuthor),
+    if (title != originalTitle || author != originalAuthor)
+      ?bookNameKey(title, author),
+  };
+
+  /// Group candidates without pairwise comparisons across the entire shelf.
+  static Set<ShelfItem> duplicateItems(List<ShelfItem> items) {
+    final first = <String, ShelfItem>{};
+    final duplicates = <ShelfItem>{};
+    for (final item in items) {
+      for (final name in item._matchKeys) {
+        final previous = first.putIfAbsent(name, () => item);
+        if (previous != item) {
+          duplicates
+            ..add(item)
+            ..add(previous);
+        }
+      }
+    }
+    return duplicates;
+  }
+
+  List<ShelfItem> similar(List<ShelfItem> items) {
+    final keys = _matchKeys;
+    return items
+        .where((b) => b != this && b._matchKeys.any(keys.contains))
+        .toList();
+  }
+
   static List<ShelfItem> filter(
     List<ShelfItem> items,
     String query,
@@ -91,9 +124,13 @@ class ShelfItem {
     String? series,
   }) {
     final terms = query.trim().toLowerCase().split(RegExp(r'\s+'));
+    final duplicates = filter == ShelfFilter.duplicates
+        ? duplicateItems(items)
+        : null;
     final visible = items.where((item) {
       final match = switch (filter) {
         ShelfFilter.all => true,
+        ShelfFilter.duplicates => duplicates!.contains(item),
         ShelfFilter.favorites => item.details.favorite,
         ShelfFilter.unread => !item.started,
         ShelfFilter.finished => item.finished,

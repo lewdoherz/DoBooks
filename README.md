@@ -1,16 +1,32 @@
 # DoBooks
 
-**DoBooks 0.14.0 Preview** adds favorites, collections, series order, editable book details and custom covers. See the [0.14.0 notes](RELEASE_0.14.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.15.0 Preview** adds a dedicated book details page, optional automatic metadata lookup, online cover selection and duplicate review. See the [0.15.0 notes](RELEASE_0.15.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.14.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.15.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
 On Windows, use **Online library → Upload book** to send a prepared package. To send future preparations automatically, select your upload-enabled server under **Library tools → Upload new preparations**. This is off by default. The [Ubuntu guide](deploy/ubuntu/README.md) covers uploads, the optional nightly encrypted backup timer and recovery checks. An older server needs updating for uploads. Streaming and sync remain compatible.
 
 Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision, measure Hybrid recovery and score independent listening reviews. The benchmark works offline.
+
+## Book details and online suggestions
+
+Select **Details** beside the reading button or below a book’s cover. On the reading desk, select a book in the left column first. The details page shows the available listening time, recordings, progress, location and organization. Use the pencil for manual edits. A book without artwork gets an illustrated jacket based on its title and author.
+
+**Find online** runs a search on [Open Library](https://openlibrary.org/) using the displayed title and author. Select a different result or change either search field and try again. The publication year and edition count help distinguish results. Check the title and author you want to save. Tap a cover to select it, or use **More covers** to explore additional designs. Press **Apply selection** to save. You can keep an existing title or cover independently. Use **Edit book details** to reset the text or restore the original artwork.
+
+**Automatic lookup** is off by default. Turn it on inside the details page to search whenever you open a book’s details on this device. Enabling it also searches the current book if the search panel is closed. The [Search API](https://openlibrary.org/dev/docs/api/search) receives the search title and author. Requests for works and [cover art](https://openlibrary.org/dev/docs/api/covers) use public record or image IDs and may load images from the Internet Archive. The app keeps a short-lived in-memory cache and stores selected artwork locally. It never sends book files, notes, listening positions or library credentials to the catalog provider. Accepted edits use normal book detail sync. Looking up a book does not modify it.
+
+## Possible duplicates
+
+Open **Filter and sort → Possible duplicates** or use the review shortcut that appears on the unfiltered shelf when matches exist. Select **Details** to compare the source, available duration, narrator and reading status of related copies.
+
+DoBooks flags reused IDs and matches on original or current title and author, ignoring case, punctuation and extra spaces. Two books without a listed author may match on title alone. Similarities are suggestions. Separate editions stay separate and the shelf never deletes or merges books based on their titles. A verified offline copy and its online entry already count as one card.
+
+For a local import with an existing book ID, DoBooks compares the manifest and referenced recordings and illustrations. Matching contents reopen your existing copy with its progress. Different contents require a new ID. Your current edition stays in place.
 
 ## Organize your shelf
 
@@ -121,9 +137,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.14.0/DoBooks-0.14.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.15.0/DoBooks-0.15.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.14.0/DoBooks-Preview-0.14.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.15.0/DoBooks-Preview-0.15.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

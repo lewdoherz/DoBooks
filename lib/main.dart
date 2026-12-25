@@ -14,6 +14,8 @@ import 'backup.dart';
 import 'book.dart';
 import 'bookshelf.dart';
 import 'book_details.dart';
+import 'book_page.dart';
+import 'catalog_search.dart';
 import 'detail_editor.dart';
 import 'branding.dart';
 import 'library.dart';
@@ -340,6 +342,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       _busy = true;
       _error = null;
     });
+    final existing = _books.map((b) => b.id).toSet();
     ReaderBook? imported;
     try {
       await _shelf.suspend();
@@ -351,7 +354,40 @@ class _LibraryScreenState extends State<LibraryScreen>
     final error = _error;
     await _refresh();
     if (error != null && mounted) setState(() => _error = error);
-    if (imported != null && mounted) await _read(imported);
+    if (imported != null && mounted) {
+      final match = _shelf.items
+          .where((s) => s.local != null && s.id == imported!.id)
+          .firstOrNull;
+      if (match != null && existing.contains(imported.id)) {
+        _message('Already on this device. Opening your existing copy.');
+      } else if (match != null && match.similar(_shelf.items).isNotEmpty) {
+        final review = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Possible duplicate'),
+            content: Text(
+              'Another copy may match “${match.title}”. Both books are still available.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Open book'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Compare copies'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || review == null) return;
+        if (review) {
+          await _details(match);
+          return;
+        }
+      }
+      await _read(imported);
+    }
   }
 
   bool _opening = false;
@@ -672,7 +708,65 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
-  void _edit(ShelfItem book, {bool star = false}) => _organize(() async {
+  Future<void> _details(ShelfItem initial) async {
+    DetailTarget? result;
+    await _organize(() async {
+      var item =
+          _shelf.items
+              .where(
+                (b) =>
+                    b.key == initial.key &&
+                    b.source?.entry.revision == initial.source?.entry.revision,
+              )
+              .firstOrNull ??
+          initial;
+      if (!_shelf.items.contains(item)) {
+        throw const FormatException('The shelf changed. Open this book again.');
+      }
+      while (mounted) {
+        final current = item;
+        final target = await Navigator.push<DetailTarget>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => BookPage(
+              book: current,
+              books: _shelf.items,
+              setting: LookupSetting(widget.library.root),
+              save: (value) => _shelf.saveDetails(current, value),
+              edit: (star) => _updateBook(current, star: star),
+            ),
+          ),
+        );
+        if (!mounted) return;
+        _selected = current.key;
+        if (target == null) return;
+        if (target.action == DetailAction.compare) {
+          item = target.book;
+          continue;
+        }
+        result = target;
+        return;
+      }
+    });
+    final target = result;
+    if (target == null || !mounted) return;
+    switch (target.action) {
+      case DetailAction.read:
+        await _readItem(target.book);
+      case DetailAction.download:
+        await _download(target.book);
+      case DetailAction.collection:
+        _showGroup(collection: target.group);
+      case DetailAction.series:
+        _showGroup(series: target.group);
+      case DetailAction.compare:
+        break;
+    }
+  }
+
+  void _edit(ShelfItem book, {bool star = false}) =>
+      _organize(() => _updateBook(book, star: star));
+  Future<void> _updateBook(ShelfItem book, {bool star = false}) async {
     if (book.detailsError) {
       throw const FormatException(
         'Could not read this edition’s details. Check the local library data before editing.',
@@ -702,7 +796,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
       if (_collection != null && !hasGroup(_collection!)) _collection = null;
     }
-  });
+  }
 
   void _showGroup({String? collection, String? series}) {
     setState(() {
@@ -858,7 +952,9 @@ class _LibraryScreenState extends State<LibraryScreen>
       'Favorites',
       'Unread',
       'Finished',
+      'Possible duplicates',
     ];
+    final possible = ShelfItem.duplicateItems(_shelf.items).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -969,6 +1065,22 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
         const SizedBox(height: 6),
         _groups(),
+        if (possible > 0 &&
+            _filter == ShelfFilter.all &&
+            _collection == null &&
+            _series == null &&
+            _search.text.isEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.library_books_outlined, size: 18),
+              onPressed: () => setState(() {
+                _selected = null;
+                _filter = ShelfFilter.duplicates;
+              }),
+              label: Text('Review possible duplicates ($possible)'),
+            ),
+          ),
         if (_collection != null || _series != null)
           Align(
             alignment: Alignment.centerLeft,
@@ -1326,6 +1438,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     wide: true,
                                     book: current,
                                     onDownload: download(current),
+                                    onDetails: _locked
+                                        ? null
+                                        : () => _details(current),
                                     onEdit: _locked
                                         ? null
                                         : () => _edit(current),
@@ -1353,6 +1468,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                             child: ContinueBook(
                               book: current,
                               onDownload: download(current),
+                              onDetails: _locked
+                                  ? null
+                                  : () => _details(current),
                               onEdit: _locked ? null : () => _edit(current),
                               onFavorite: _locked
                                   ? null
@@ -1387,6 +1505,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   key: ValueKey(book.key),
                                   book: book,
                                   onDownload: download(book),
+                                  onDetails: _locked
+                                      ? null
+                                      : () => _details(book),
                                   onEdit: _locked ? null : () => _edit(book),
                                   onFavorite: _locked
                                       ? null
