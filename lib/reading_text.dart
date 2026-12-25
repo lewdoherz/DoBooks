@@ -13,53 +13,43 @@ RenderParagraph? readerParagraph(RenderObject? object) {
 
 /// Paint behind the actual laid-out characters. Inserting padded widgets in
 /// the text would change wrapping, selection, and the book's UTF-16 offsets.
+typedef TextMark = ({TextRange range, Color color, bool search});
+
 class ReadingMarker extends SingleChildRenderObjectWidget {
   const ReadingMarker({
     super.key,
     required this.range,
     this.saved = const [],
-    this.savedColor = const Color(0x443caa9d),
     required this.color,
     required super.child,
   });
 
   final TextRange range;
-  final List<TextRange> saved;
-  final Color savedColor;
+  final List<TextMark> saved;
   final Color color;
 
   @override
   RenderReadingMarker createRenderObject(BuildContext context) =>
-      RenderReadingMarker(range, color, saved, savedColor);
+      RenderReadingMarker(range, color, saved);
 
   @override
   void updateRenderObject(
     BuildContext context,
     RenderReadingMarker renderObject,
-  ) => renderObject.update(range, color, saved, savedColor);
+  ) => renderObject.update(range, color, saved);
 }
 
 class RenderReadingMarker extends RenderProxyBox {
-  RenderReadingMarker(this._range, this._color, this._saved, this._savedColor);
-  List<TextRange> _saved;
-  Color _savedColor;
+  RenderReadingMarker(this._range, this._color, this._saved);
+  List<TextMark> _saved;
   TextRange _range;
   Color _color;
 
-  void update(
-    TextRange range,
-    Color color,
-    List<TextRange> saved,
-    Color savedColor,
-  ) {
-    if (_range == range &&
-        _color == color &&
-        _savedColor == savedColor &&
-        listEquals(_saved, saved)) {
+  void update(TextRange range, Color color, List<TextMark> saved) {
+    if (_range == range && _color == color && listEquals(_saved, saved)) {
       return;
     }
     _saved = saved;
-    _savedColor = savedColor;
     _range = range;
     _color = color;
     markNeedsPaint();
@@ -71,8 +61,12 @@ class RenderReadingMarker extends RenderProxyBox {
     if (paragraph != null && _saved.isNotEmpty) {
       final origin =
           offset + paragraph.localToGlobal(Offset.zero, ancestor: this);
-      final paint = Paint()..color = _savedColor;
-      for (final range in _saved) {
+      final paint = Paint();
+      for (final mark in _saved) {
+        final range = mark.range;
+        paint.color = mark.search
+            ? mark.color.withValues(alpha: .18)
+            : mark.color;
         for (final box in paragraph.getBoxesForSelection(
           TextSelection(baseOffset: range.start, extentOffset: range.end),
         )) {
@@ -121,6 +115,24 @@ class RenderReadingMarker extends RenderProxyBox {
         }
       }
       if (previous != null) draw(previous);
+    }
+    if (paragraph != null && _saved.isNotEmpty && _saved.last.search) {
+      final mark = _saved.last;
+      final origin =
+          offset + paragraph.localToGlobal(Offset.zero, ancestor: this);
+      final line = Paint()
+        ..color = mark.color
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round;
+      for (final box in paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: mark.range.start,
+          extentOffset: mark.range.end,
+        ),
+      )) {
+        final rect = box.toRect().shift(origin);
+        context.canvas.drawLine(rect.bottomLeft, rect.bottomRight, line);
+      }
     }
     super.paint(context, offset);
   }

@@ -36,6 +36,12 @@ A 0.12 server started with `--sync-progress` advertises `passages: 1` on support
 
 Each device writes locally first. It exchanges saved passages on open, after edits and every 30 seconds while the reader is open. Reopen the edition online to retry after offline use. A deletion marker prevents a stale device from bringing a removed passage back. Independently edited copies can both appear. Each edition has a 512 KiB limit and up to 8,000 records including deletion markers. Older hosts still support their existing features and keep new passages local.
 
+### Search and saved colors in 0.13
+
+Search uses the manifest already open in the reader. Neither the query nor search results are uploaded. While previewing a result, the reader continues to save the original resume position. Choosing **Keep here** commits the current audio location. Only the current reader session retains the return point.
+
+The 0.12 server supports highlight colors without a migration. Non-default colors use three reserved final characters of the 43-character record ID. Older readers display the default color and can reset a color when editing a note. Synced notes remain visible to every device paired to the library.
+
 ## Optional Windows address override
 
 For a paired HTTPS library with a known server address and a broken DNS route, a local `windows-route.json` beside `remote-library/state.json` can specify `serverId`, `origin` (the exact paired base URL) and `address` (an IP literal). Omit credentials. This file changes only the TCP destination for the matching saved library. DoBooks keeps the original hostname for TLS and HTTP and checks server identity. Remove the file and restart to use normal DNS again. Pairing, Android and other applications keep their usual routes.

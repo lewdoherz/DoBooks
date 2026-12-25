@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.12.0 preview** adds a searchable chapter list, chapter timing, a sleep timer and synced bookmarks, highlights and notes. Local and online books share one shelf. See the [0.12.0 notes](RELEASE_0.12.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.13.0 preview** adds full-text search with synchronized playback, a return point for exploring the book, passage repeat, highlight colors and a compact Focus mode. See the [0.13.0 notes](RELEASE_0.13.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.12.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.13.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -27,6 +27,14 @@ Following keeps the active word visible, including inside paragraphs longer than
 Tap the chapter name above the slider to search by title or number. Larger screens have a collapsible sidebar for chapters and books. A timed chapter jumps to its first matched word. Opening an untimed chapter lets you read without moving the audio. Tap the book title for audio files. The player includes previous and next chapter, 15-second skips, playback from 0.5× to 3× and a sleep timer for 5–60 minutes or the end of a timed chapter. On Windows use Space to play or pause, Left and Right to skip and Ctrl plus either arrow to change chapters.
 
 Select text by long press on Android or select and right-click on Windows. **Listen from here** starts at the first matched word in the selection. **Highlight** saves the selection. **Add note** attaches a note. Open **Saved passages** with the bookmark button or **More reader options** to save the current audio position, jump back, edit a note or remove an entry. A 0.12 server with progress sync enabled shares saved passages between devices paired to that library. Older servers keep them on this device. **Previous sentence** and **Next sentence** remain available in **More reader options**.
+
+### Find and revisit a passage
+
+Choose **Find** in the sidebar, the phone search icon or **Ctrl+F** on Windows. Search works inside the open book. It matches case-insensitive literal phrases, including across formatting runs and paragraphs. Straight and curly quotes match. Search terms stay on the device. A downloaded book works offline.
+
+Tap a result to preview the text and pause at its first timed word, or use the result’s play button to listen. Untimed matches open as text. The search underline is separate from the narration highlight. Choose **Return** to restore the original position and playback state. After a timed preview, **Keep here** saves the current audio position. Until then, the original place remains the resume point, including on paired devices. If you already made a normal navigation jump, use **More reader options → Return to previous position** or **Alt+Left** during the same session.
+
+In a timed preview, the repeat button loops between matched cues. You can also select text and choose **Repeat selection**. Use **Saved passages** to filter by type or search chapter names, notes and highlighted text. Highlights have four colors. Open the passage menu to change a color. Use **More reader options → Focus mode** for minimal playback controls and search.
 
 On Android, Media3 keeps playback running when you leave the app or turn off the screen. Use system media controls to pause and resume. Closing the reader or dismissing the app from Recents ends the session. Reopening a book restores progress in a paused state.
 
@@ -103,9 +111,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.12.0/DoBooks-0.12.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.13.0/DoBooks-0.13.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.12.0/DoBooks-Preview-0.12.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.13.0/DoBooks-Preview-0.13.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

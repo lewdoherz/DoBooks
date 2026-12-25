@@ -13,6 +13,31 @@ import 'reading_sync.dart';
 import 'remote_library.dart';
 import 'remote_media.dart';
 
+// Keep the 0.12 wire format. A standard 32-byte base64url ID cannot
+// end in B, C or D. The final character tags a non-default ink while the
+// other 42 characters remain random. Recolouring is an ordinary edit.
+enum PassageInk {
+  jade(''),
+  rose('B'),
+  sky('C'),
+  violet('D');
+
+  const PassageInk(this.tag);
+  final String tag;
+  String newId() {
+    final id = remoteNonce();
+    return tag.isEmpty ? id : id.substring(0, 42) + tag;
+  }
+
+  static PassageInk ofId(String id) =>
+      switch (id.isEmpty ? '' : id[id.length - 1]) {
+        'B' => rose,
+        'C' => sky,
+        'D' => violet,
+        _ => jade,
+      };
+}
+
 enum PassageStatus { local, connected, pending, syncing }
 
 class PassageStore extends ChangeNotifier {
@@ -23,6 +48,8 @@ class PassageStore extends ChangeNotifier {
     for (final block in book.blocks) block.id: block.text.length,
   };
   Annotations _data = const Annotations.empty();
+  final _inks = <Passage, PassageInk>{};
+  PassageInk ink(Passage mark) => _inks[mark] ?? PassageInk.jade;
   final _byBlock = <String, List<Passage>>{};
   Future<void> _writes = Future.value();
   Future<void>? _sync;
@@ -92,8 +119,13 @@ class PassageStore extends ChangeNotifier {
   void _index(Annotations data) {
     _data = data;
     _byBlock.clear();
-    for (final m in data.records.values.whereType<Passage>()) {
-      if (m.block != null) (_byBlock[m.block!] ??= []).add(m);
+    _inks.clear();
+    for (final item in data.records.entries) {
+      final m = item.value;
+      if (m != null && m.block != null) {
+        (_byBlock[m.block!] ??= []).add(m);
+        _inks[m] = PassageInk.ofId(item.key);
+      }
     }
   }
 
@@ -127,14 +159,18 @@ class PassageStore extends ChangeNotifier {
     return task;
   }
 
-  Future<void> save(Passage mark, {String? replace}) async {
-    await _commit((data) => data.change(remoteNonce(), mark, replace: replace));
+  Future<void> save(Passage mark, {String? replace, PassageInk? color}) async {
+    final ink = color ?? PassageInk.ofId(replace ?? '');
+    await _commit((data) => data.change(ink.newId(), mark, replace: replace));
     unawaited(sync());
   }
 
-  Future<void> saveSelection(List<Passage> marks) async {
+  Future<void> saveSelection(
+    List<Passage> marks, {
+    PassageInk color = PassageInk.jade,
+  }) async {
     await _commit(
-      (data) => data.addAll({for (final mark in marks) remoteNonce(): mark}),
+      (data) => data.addAll({for (final mark in marks) color.newId(): mark}),
     );
     unawaited(sync());
   }

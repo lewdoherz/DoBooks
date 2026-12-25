@@ -104,11 +104,12 @@ void main() {
         end: 5,
         note: 'on the PC',
       ),
-    ]);
+    ], color: PassageInk.violet);
     await first.sync();
     expect(first.status, PassageStatus.connected);
     await second.sync();
     expect(second.highlights('p1').single.note, 'on the PC');
+    expect(second.ink(second.highlights('p1').single), PassageInk.violet);
     final mark = second.entries.single.key;
     await server.stop();
     await second.save(const Passage(track: 0, ms: 2900, note: 'offline'));

@@ -91,6 +91,14 @@ void main() {
     expect((await pc.progress(stream)).speed, 1.75);
     expect(choices, 0);
     await server.stop();
+    // While looking up passages the reader pins progress to this position.
+    pocket = await open(phone, local);
+    expect(pocket.status.value, SyncState.offline);
+    server = await start(port);
+    pocket.schedule(await phone.progress(local));
+    await pocket.flush();
+    expect(pocket.status.value, SyncState.synced);
+    await server.stop();
     await save(pocket, 1500);
     expect(pocket.status.value, SyncState.offline);
     server = await start(port);
@@ -113,6 +121,17 @@ void main() {
     desk = await open(pc, stream);
     expect((await pc.progress(stream)).positionMs, 555);
     expect(choices, 2);
+    await server.stop();
+    pocket = await open(phone, local);
+    expect(pocket.status.value, SyncState.offline);
+    server = await start(port);
+    await save(desk, 1234);
+    pocket.schedule(await phone.progress(local));
+    await pocket.flush();
+    expect(pocket.status.value, SyncState.conflict);
+    expect((await phone.progress(local)).positionMs, 555);
+    desk = await open(pc, stream);
+    expect((await pc.progress(stream)).positionMs, 1234);
     // Even with the same ID a different local manifest must not publish.
     await File('${local.directory}/book.json')
         .writeAsString(' ', mode: FileMode.append);

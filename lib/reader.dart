@@ -15,6 +15,8 @@ import 'passage_store.dart';
 import 'passage_panel.dart';
 import 'appearance_panel.dart';
 import 'book.dart';
+import 'book_search.dart';
+import 'search_panel.dart';
 import 'chapters.dart';
 import 'chapter_directory.dart';
 import 'bookshelf.dart';
@@ -104,6 +106,8 @@ typedef _SeekRange = ({
   int? duration,
   int track,
 });
+
+enum _DeskTab { chapters, find, saved, books }
 
 class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
@@ -278,6 +282,23 @@ class _ReaderScreenState extends State<ReaderScreen>
       return true;
     }
     final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed &&
+        event.logicalKey == LogicalKeyboardKey.keyF) {
+      unawaited(_withControls(_showSearch));
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape &&
+        !_searchFocus.hasFocus &&
+        (_origin != null || _focusMode)) {
+      unawaited(_back());
+      return true;
+    }
+    if (keyboard.isAltPressed &&
+        event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        (_previous != null || _origin != null)) {
+      unawaited(_returnToPlace());
+      return true;
+    }
     if (_closing ||
         _loading ||
         _hasSelection ||
@@ -379,6 +400,14 @@ class _ReaderScreenState extends State<ReaderScreen>
       await _setFullscreen(false);
       return;
     }
+    if (_origin != null) {
+      await _returnToPlace();
+      return;
+    }
+    if (_focusMode) {
+      setState(() => _focusMode = false);
+      return;
+    }
     await _close();
   }
 
@@ -477,6 +506,12 @@ class _ReaderScreenState extends State<ReaderScreen>
           );
           return;
         }
+        final loop = _repeat;
+        if (loop != null && loop.reached(_track, position.inMilliseconds)) {
+          _acceptEvents = false;
+          unawaited(_restartLoop(loop));
+          return;
+        }
         _setPosition(position.inMilliseconds);
       }, onError: (Object error) => _reportError('Audio position', error)),
       _player.onDurationChanged.listen((duration) {
@@ -512,6 +547,12 @@ class _ReaderScreenState extends State<ReaderScreen>
             }
             if (_reachedBoundary(_track + 1, 0)) {
               await _finishSleep(atBoundary: true);
+              return;
+            }
+            final loop = _repeat;
+            if (loop != null && loop.reached(_track + 1, 0)) {
+              _acceptEvents = false;
+              unawaited(_restartLoop(loop));
               return;
             }
             if (_track + 1 < _book.tracks.length) {
@@ -590,7 +631,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     bool play = false,
   }) async {
     if (!_hasAudio || !mounted) return;
-    if (_reachedBoundary(index, positionMs)) _clearSleep();
+    if (_origin == null && _reachedBoundary(index, positionMs)) _clearSleep();
     _remoteTransportFailed = false;
     _acceptEvents = false;
     _trackComplete = false;
@@ -665,9 +706,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _saveProgress() {
+    final place = _savedPlace;
     final progress = ReadingProgress(
-      track: _track,
-      positionMs: _positionMs,
+      track: place.track,
+      positionMs: place.positionMs,
       speed: _speed,
     );
     final next = _saveQueue.then((_) async {
@@ -751,7 +793,9 @@ class _ReaderScreenState extends State<ReaderScreen>
     final target = _durationMs > 0
         ? positionMs.clamp(0, _durationMs)
         : math.max(0, positionMs);
-    if (_reachedBoundary(_track, target)) setState(_clearSleep);
+    if (_origin == null && _reachedBoundary(_track, target)) {
+      setState(_clearSleep);
+    }
     if (!_ready || _loadedTrack != _track) {
       await _loadTrack(_track, positionMs: target, play: _playing);
       return;
@@ -814,10 +858,14 @@ class _ReaderScreenState extends State<ReaderScreen>
     final target = range.mode == TimelineMode.file
         ? TimelinePosition(range.track, ms)
         : _timeline.seek(range.origin + ms);
-    if (target != null) await _jump(target);
+    if (target != null) {
+      _rememberJump();
+      await _jump(target);
+    }
   });
 
   Future<void> _skip(int deltaMs) => _runAudio(() async {
+    _repeat = null;
     if (_range.mode == TimelineMode.file || _absolute == null) {
       await _seekWithinTrack(_positionMs + deltaMs);
     } else {
@@ -827,6 +875,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   });
 
   Future<void> _changeTrack(int track) => _runAudio(() async {
+    _rememberJump();
     await _saveProgress();
     await _loadTrack(track, play: _playing);
   });
@@ -834,6 +883,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   Future<void> _goToCue(BookCue cue, {bool play = false}) =>
       _runAudio(() async {
         if (_closing || !mounted) return;
+        _rememberJump();
         setState(() => _follow = true);
         if (_track != cue.track) {
           await _loadTrack(
@@ -851,6 +901,313 @@ class _ReaderScreenState extends State<ReaderScreen>
         }
       });
 
+  final _searchFocus = FocusNode(debugLabel: 'Find in book');
+  final _matchKey = GlobalKey();
+  late final _search = SearchSession(_book);
+  BookHit? _match;
+  CueSpan? _previewSpan, _repeat;
+  bool _focusMode = false;
+  ({
+    TimelinePosition audio,
+    bool playing,
+    bool follow,
+    int block,
+    double edge,
+    int? chapter,
+  })?
+  _origin;
+  TimelinePosition? _previous;
+  TimelinePosition get _here => TimelinePosition(_track, _positionMs);
+  TimelinePosition get _savedPlace => _origin?.audio ?? _here;
+
+  void _rememberJump() {
+    _repeat = null;
+    if (_origin == null && _hasAudio && _ready) _previous = _here;
+  }
+
+  void _capturePlace() {
+    if (_origin != null) return;
+    final visible =
+        _positions.itemPositions.value
+            .where((item) => item.itemTrailingEdge > 0)
+            .toList()
+          ..sort((a, b) => a.index.compareTo(b.index));
+    final top = visible.firstOrNull;
+    _origin = (
+      audio: _here,
+      playing: _playing,
+      follow: _follow,
+      block: top?.index ?? 0,
+      edge: top?.itemLeadingEdge ?? 0,
+      chapter: _browsingChapter,
+    );
+  }
+
+  Future<void> _visit(SearchChoice choice, {bool loop = false}) =>
+      _runAudio(() async {
+        if (!mounted || _closing) return;
+        _capturePlace();
+        _scrollRequest++;
+        final hit = choice.hit, span = choice.span;
+        setState(() {
+          _match = hit;
+          _previewSpan = span;
+          _repeat = loop ? span : null;
+          _follow = false;
+          _browsingChapter = _index.forBlock(hit.first);
+        });
+        await _saveProgress();
+        if (_ready && _playing) await _player.pause();
+        if (!mounted) return;
+        setState(() => _playing = false);
+        if (span != null) {
+          await _jump(TimelinePosition(span.first.track, span.first.startMs));
+          if (!mounted) return;
+          setState(() {
+            _follow = true;
+            _browsingChapter = null;
+          });
+          if (choice.play) {
+            await _player.resume();
+            if (!mounted) return;
+            setState(() => _playing = true);
+          }
+        }
+        if (choice.play && span != null) {
+          _followCue(jump: true);
+        } else {
+          _followCue(jump: true, hit: hit);
+        }
+        _revealControls();
+      });
+
+  void _endPreview() {
+    _origin = null;
+    _match = null;
+    _previewSpan = null;
+    _repeat = null;
+  }
+
+  Future<void> _keepPreview() => _runAudio(() async {
+    if (_origin == null ||
+        !mounted ||
+        !_ready ||
+        _previewSpan == null ||
+        _closing) {
+      return;
+    }
+    _previous = _origin!.audio;
+    setState(_endPreview);
+    if (_reachedBoundary(_track, _positionMs)) setState(_clearSleep);
+    await _saveProgress();
+  });
+
+  Future<void> _returnToPlace() => _runAudio(() async {
+    final original = _origin;
+    final target = original?.audio ?? _previous;
+    if (target == null || !mounted || _closing) return;
+    _repeat = null;
+    final play = original?.playing ?? _playing;
+    if (_playing && _ready) await _player.pause();
+    if (!mounted) return;
+    setState(() {
+      _playing = false;
+      _follow = false;
+    });
+    if (_hasAudio) {
+      await _jump(target);
+      if (!mounted || !_ready) return;
+      if (play) await _player.resume();
+    }
+    if (!mounted) return;
+    setState(() {
+      _playing = play;
+      _follow = original?.follow ?? true;
+      _browsingChapter = original?.chapter;
+      if (original == null) _previous = null;
+      _endPreview();
+    });
+    if (_follow && _cue != null) {
+      _followCue(jump: true);
+    } else if (original != null && _book.blocks.isNotEmpty) {
+      _scrollToBlock(original.block, jump: true, alignment: original.edge);
+    }
+    await _saveProgress();
+  });
+
+  Future<void> _restartLoop(CueSpan span) => _runAudio(() async {
+    if (!mounted || _closing) return;
+    try {
+      if (_repeat != span) return;
+      final start = span.first;
+      await _jump(TimelinePosition(start.track, start.startMs));
+      if (!mounted || _repeat != span) return;
+      await _player.resume();
+      if (mounted) setState(() => _playing = true);
+      _followCue(jump: true);
+    } finally {
+      if (mounted && _ready && !_remoteTransportFailed) _acceptEvents = true;
+    }
+  });
+
+  void _toggleLoop() {
+    final span = _previewSpan;
+    if (span == null) return;
+    if (_repeat != null) {
+      setState(() => _repeat = null);
+    } else {
+      setState(() {
+        _repeat = span;
+        _follow = true;
+      });
+      unawaited(_restartLoop(span));
+    }
+  }
+
+  void _repeatSelection(SelectableRegionState region) {
+    final ids = _selections.keys.toList()
+      ..sort((a, b) => _blockIndices[a]!.compareTo(_blockIndices[b]!));
+    if (ids.isEmpty) return;
+    final hit = BookHit(
+      _blockIndices[ids.first]!,
+      _selections[ids.first]!.start,
+      _blockIndices[ids.last]!,
+      _selections[ids.last]!.end,
+    );
+    final span = hit.audio(_book, _navigation);
+    region.hideToolbar();
+    region.clearSelection();
+    if (span != null) {
+      unawaited(_visit((hit: hit, span: span, play: true), loop: true));
+    }
+  }
+
+  Widget _searchRail() => SearchPanel(
+    session: _search,
+    chapters: _index,
+    timeline: _timeline,
+    navigation: _navigation,
+    focus: _searchFocus,
+    rail: true,
+    close: () => setState(() => _tab = _DeskTab.chapters),
+    onPick: (choice) => unawaited(_visit(choice)),
+  );
+
+  Future<void> _showSearch() async {
+    if (_closing) return;
+    if (_hasDesk) {
+      setState(() {
+        _tab = _DeskTab.find;
+        _hideDesk = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tab == _DeskTab.find) _searchFocus.requestFocus();
+      });
+      return;
+    }
+    final choice = await showModalBottomSheet<SearchChoice>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 620),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * .8,
+            child: Builder(
+              builder: (inner) => SearchPanel(
+                session: _search,
+                chapters: _index,
+                timeline: _timeline,
+                navigation: _navigation,
+                focus: _searchFocus,
+                rail: false,
+                close: () => Navigator.of(inner).pop(),
+                onPick: (result) => Navigator.of(inner).pop(result),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (choice != null && mounted) await _visit(choice);
+  }
+
+  Widget _previewBar(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final original = _origin!.audio;
+    final time = _timeline.positionMs(original.track, original.positionMs);
+    final stamp = time == null
+        ? 'File ${original.track + 1} · ${readerTime(original.positionMs)}'
+        : readerTime(time);
+    final enabled = !_closing && !_loading;
+    return Material(
+      color: colors.secondaryContainer,
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: Row(
+            children: [
+              const SizedBox(width: 4),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: enabled ? _returnToPlace : null,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    icon: const Icon(Icons.undo_rounded, size: 19),
+                    label: Text(
+                      _hasAudio ? 'Return · $stamp' : 'Return',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              if (MediaQuery.sizeOf(context).width >= 550) ...[
+                Text(
+                  'Preview',
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: colors.onSecondaryContainer),
+                ),
+                const Spacer(),
+              ],
+              if (_previewSpan != null) ...[
+                IconButton(
+                  tooltip: _repeat == null
+                      ? 'Repeat passage'
+                      : 'Stop repeating',
+                  onPressed: enabled ? _toggleLoop : null,
+                  icon: Icon(
+                    _repeat == null
+                        ? Icons.repeat_rounded
+                        : Icons.repeat_one_on_rounded,
+                  ),
+                ),
+                TextButton(
+                  onPressed: enabled && _ready ? _keepPreview : null,
+                  child: const Text('Keep here'),
+                ),
+              ] else
+                Text(
+                  'Text only',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              const SizedBox(width: 6),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _passagesChanged() {
     if (mounted && !_closing) setState(() {});
   }
@@ -864,7 +1221,10 @@ class _ReaderScreenState extends State<ReaderScreen>
         if (!mounted || text == null) return;
         marks[0] = marks.first.withNote(text);
       }
-      await store.saveSelection(marks);
+      if (!mounted) return;
+      final color = note ? PassageInk.jade : await chooseInk(context);
+      if (color == null || !mounted) return;
+      await store.saveSelection(marks, color: color);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -879,19 +1239,33 @@ class _ReaderScreenState extends State<ReaderScreen>
   Future<void> _showPassages() async {
     final store = widget.passages;
     if (store == null) return;
+    if (_hasDesk) {
+      setState(() {
+        _hideDesk = false;
+        _tab = _DeskTab.saved;
+      });
+      return;
+    }
     final selected = await showModalBottomSheet<Passage>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
       useSafeArea: true,
       constraints: const BoxConstraints(maxWidth: 620),
-      builder: (_) => PassagePanel(
-        store: store,
-        location: Passage(track: _track, ms: _positionMs),
-        blocks: _blockIndices,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: PassagePanel(
+          store: store,
+          location: Passage(track: _track, ms: _positionMs),
+          chapters: _index,
+        ),
       ),
     );
     if (selected == null || !mounted) return;
+    await _visitPassage(selected);
+  }
+
+  Future<void> _visitPassage(Passage selected) async {
     final block = selected.block;
     if (block != null) {
       final cue = _navigation.selected(block, selected.start, selected.end);
@@ -904,6 +1278,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       setState(() => _browsingChapter = _index.forBlock(n));
       _scrollToBlock(n, jump: true);
     } else if (_hasAudio) {
+      _rememberJump();
       setState(() => _follow = true);
       await _runAudio(
         () => _jump(TimelinePosition(selected.track, selected.ms)),
@@ -976,6 +1351,11 @@ class _ReaderScreenState extends State<ReaderScreen>
               unawaited(_goToCue(cue, play: true));
             },
           ),
+        if (cue != null && !_loading)
+          ContextMenuButtonItem(
+            label: 'Repeat selection',
+            onPressed: () => _repeatSelection(region),
+          ),
         if (widget.passages != null && firstBlock < _book.blocks.length) ...[
           ContextMenuButtonItem(
             label: 'Highlight',
@@ -1025,12 +1405,25 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   bool _reachedBoundary(int track, int ms) {
     final end = _sleepTarget;
-    return end != null &&
+    return _origin == null &&
+        end != null &&
         (track > end.track || (track == end.track && ms >= end.positionMs));
   }
 
   Future<void> _finishSleep({bool atBoundary = false}) async {
     if (!_timerSet || !mounted || _closing) return;
+    _repeat = null;
+    final origin = _origin;
+    if (origin != null) {
+      _origin = (
+        audio: origin.audio,
+        playing: false,
+        follow: origin.follow,
+        block: origin.block,
+        edge: origin.edge,
+        chapter: origin.chapter,
+      );
+    }
     final end = atBoundary ? _sleepTarget : null;
     setState(_clearSleep);
     if (_ready) await _player.pause();
@@ -1255,8 +1648,8 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (!mounted) return;
     final saved = _lastSaved;
     if (saved == null ||
-        saved.track != _track ||
-        saved.positionMs != _positionMs ||
+        saved.track != _savedPlace.track ||
+        saved.positionMs != _savedPlace.positionMs ||
         saved.speed != _speed) {
       // Keep the error visible and permit another exit attempt if storage failed.
       setState(() => _closing = false);
@@ -1275,33 +1668,46 @@ class _ReaderScreenState extends State<ReaderScreen>
     setState(() => _follow = false);
   }
 
-  void _followCue({bool jump = false}) {
-    if (!_follow || _cue == null || !mounted) return;
-    final cue = _cue!;
-    final block = _blockIndices[cue.blockId];
+  void _followCue({bool jump = false, BookHit? hit, int retries = 3}) {
+    if (!mounted || (hit == null && (!_follow || _cue == null))) return;
+    final cue = _cue;
+    final block = hit?.first ?? _blockIndices[cue!.blockId];
     if (block == null) return;
     final request = ++_scrollRequest;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          !_follow ||
           request != _scrollRequest ||
-          !identical(_cue, cue)) {
+          (hit == null
+              ? (!_follow || !identical(_cue, cue))
+              : !identical(_match, hit))) {
         return;
       }
-      final textContext = _activeTextKey.currentContext;
+      final textContext =
+          (hit == null ? _activeTextKey : _matchKey).currentContext;
       final paragraph = readerParagraph(textContext?.findRenderObject());
       if (textContext == null || paragraph == null || !paragraph.attached) {
         // Materialize a distant virtualized block before revealing a word in it.
         _scrollToBlock(block, jump: true);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _follow && identical(_cue, cue)) {
-            _followCue(jump: jump);
+          if (mounted &&
+              retries > 0 &&
+              (hit == null
+                  ? (_follow && identical(_cue, cue))
+                  : identical(_match, hit))) {
+            _followCue(jump: jump, hit: hit, retries: retries - 1);
           }
         });
         return;
       }
       final boxes = paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: cue.start, extentOffset: cue.end),
+        TextSelection(
+          baseOffset: hit?.start ?? cue!.start,
+          extentOffset: hit == null
+              ? cue!.end
+              : hit.first == hit.last
+              ? hit.end
+              : _book.blocks[block].text.length,
+        ),
       );
       if (boxes.isEmpty) return;
       final viewport = RenderAbstractViewport.of(paragraph);
@@ -1333,7 +1739,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  void _scrollToBlock(int block, {bool jump = false}) {
+  void _scrollToBlock(int block, {bool jump = false, double alignment = .12}) {
     final request = ++_scrollRequest;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
@@ -1351,7 +1757,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         return;
       }
       if (jump) {
-        _scrollController.jumpTo(index: block, alignment: 0.12);
+        _scrollController.jumpTo(index: block, alignment: alignment);
       } else {
         unawaited(
           _scrollController.scrollTo(
@@ -1585,6 +1991,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     _clearSleep();
     _controlsTimer?.cancel();
     _fullscreenHintTimer?.cancel();
+    _searchFocus.dispose();
     _toolbarFocus.dispose();
     _playbackFocus.dispose();
     if (_displayNeedsRestore || _fullscreenChanging) {
@@ -1610,14 +2017,24 @@ class _ReaderScreenState extends State<ReaderScreen>
     super.dispose();
   }
 
-  bool _showBooks = false;
+  _DeskTab _tab = _DeskTab.chapters;
   bool _hideDesk = false;
   bool get _hasDesk =>
-      widget.switchBook != null && !_fullscreen && useReadingDesk(context);
+      widget.switchBook != null &&
+      !_fullscreen &&
+      !_focusMode &&
+      useReadingDesk(context);
 
   Widget _desk(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final width = (MediaQuery.sizeOf(context).width * .29).clamp(222.0, 312.0);
+    final width = (MediaQuery.sizeOf(context).width * .29).clamp(240.0, 340.0);
+    final tabs = [
+      (_DeskTab.chapters, 'Chapters', Icons.format_list_numbered_rounded),
+      (_DeskTab.find, 'Find', Icons.search_rounded),
+      if (widget.passages != null)
+        (_DeskTab.saved, 'Saved', Icons.bookmarks_outlined),
+      (_DeskTab.books, 'Books', Icons.auto_stories_outlined),
+    ];
     return Material(
       color: colors.surfaceContainerLow,
       child: SizedBox(
@@ -1626,36 +2043,138 @@ class _ReaderScreenState extends State<ReaderScreen>
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 6),
-                child: SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  style: SegmentedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Chapters')),
-                    ButtonSegment(value: true, label: Text('Books')),
+                padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
+                child: Row(
+                  children: [
+                    for (final (tab, name, icon) in tabs)
+                      Expanded(
+                        child: Semantics(
+                          selected: _tab == tab,
+                          button: true,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () {
+                              if (tab == _DeskTab.find) {
+                                _showSearch();
+                              } else {
+                                setState(() => _tab = tab);
+                              }
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 150),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 8,
+                                horizontal: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                color: _tab == tab
+                                    ? colors.secondaryContainer
+                                    : Colors.transparent,
+                              ),
+                              child: Column(
+                                children: [
+                                  Icon(
+                                    icon,
+                                    size: 21,
+                                    color: _tab == tab
+                                        ? colors.primary
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      name,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium
+                                          ?.copyWith(
+                                            fontWeight: _tab == tab
+                                                ? FontWeight.bold
+                                                : FontWeight.normal,
+                                            color: _tab == tab
+                                                ? colors.primary
+                                                : colors.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
-                  selected: {_showBooks},
-                  onSelectionChanged: (s) =>
-                      setState(() => _showBooks = s.first),
                 ),
               ),
               Expanded(
-                child: _showBooks
-                    ? DeskRail(
-                        books: widget.shelf,
-                        selected:
-                            widget.selectedItem ?? ShelfItem(local: _book),
-                        onSelect: (book) {
-                          if (!_closing) unawaited(_close(switchTo: book));
-                        },
-                      )
-                    : _contents(rail: true, select: _goChapter),
+                child: switch (_tab) {
+                  _DeskTab.find => _searchRail(),
+                  _DeskTab.saved when widget.passages != null => PassagePanel(
+                    store: widget.passages!,
+                    location: Passage(track: _track, ms: _positionMs),
+                    chapters: _index,
+                    navigate: _visitPassage,
+                  ),
+                  _DeskTab.books => DeskRail(
+                    books: widget.shelf,
+                    selected: widget.selectedItem ?? ShelfItem(local: _book),
+                    onSelect: (book) {
+                      if (!_closing) unawaited(_close(switchTo: book));
+                    },
+                  ),
+                  _ => _contents(rail: true, select: _goChapter),
+                },
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _compactPlayer(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainerLow,
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Exit focus mode',
+              onPressed: () => setState(() => _focusMode = false),
+              icon: const Icon(Icons.unfold_more_rounded),
+            ),
+            Expanded(
+              child: Text(
+                _chapters.isEmpty
+                    ? _book.title
+                    : _chapters[_currentChapter].title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontFamily: 'ReaderSerif'),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Find in book',
+              onPressed: () => _withControls(_showSearch),
+              icon: const Icon(Icons.search_rounded),
+            ),
+            if (_hasAudio) ...[
+              _skipButton(false, !_loading && !_closing),
+              IconButton.filled(
+                tooltip: _playing ? 'Pause' : 'Play',
+                onPressed: _loading || _closing ? null : _togglePlayback,
+                icon: Icon(
+                  _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                ),
+              ),
+              _skipButton(true, !_loading && !_closing),
+            ],
+          ],
         ),
       ),
     );
@@ -1678,12 +2197,16 @@ class _ReaderScreenState extends State<ReaderScreen>
                 data: MediaQuery.of(context)
                     .copyWith(size: constraints.biggest),
                 child: Scaffold(
-                  appBar: _fullscreen ? null : _buildToolbar(context),
+                  appBar: _fullscreen || _focusMode
+                      ? null
+                      : _buildToolbar(context),
                   body: Stack(
                     fit: StackFit.expand,
                     children: [
                       Column(
                         children: [
+                          if (!_fullscreen && _origin != null)
+                            _previewBar(context),
                           if (!_fullscreen && _visibleError != null)
                             _buildError(context),
                           Expanded(
@@ -1728,7 +2251,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                           if (!_fullscreen)
                             _controlRegion(
                               _playbackFocus,
-                              _buildControls(context),
+                              _focusMode
+                                  ? _compactPlayer(context)
+                                  : _buildControls(context),
                             ),
                         ],
                       ),
@@ -1840,6 +2365,12 @@ class _ReaderScreenState extends State<ReaderScreen>
           ),
         ),
         actions: [
+          if (!_hasDesk || _hideDesk)
+            IconButton(
+              tooltip: 'Find in book',
+              onPressed: () => _withControls(_showSearch),
+              icon: const Icon(Icons.search_rounded),
+            ),
           if (widget.passages != null &&
               MediaQuery.sizeOf(context).width >= 360)
             IconButton(
@@ -1857,34 +2388,38 @@ class _ReaderScreenState extends State<ReaderScreen>
               ),
               onPressed: () => setState(() => _hideDesk = !_hideDesk),
             ),
-          if (widget.syncStatus case final status?)
-            ValueListenableBuilder<SyncState>(
-              valueListenable: status,
-              builder: (context, state, _) {
-                final (icon, message) = switch (state) {
-                  SyncState.synced => (
-                    Icons.cloud_done_outlined,
-                    'Reading position synced',
-                  ),
-                  SyncState.offline => (
-                    Icons.cloud_off_outlined,
-                    'Saved on this device. Sync will retry.',
-                  ),
-                  SyncState.conflict => (
-                    Icons.sync_problem_outlined,
-                    'Two places saved. Reopen to choose.',
-                  ),
-                  _ => (Icons.cloud_sync_outlined, 'Syncing reading position'),
-                };
-                return IconButton(
-                  tooltip: message,
-                  icon: Icon(icon, size: 20),
-                  onPressed: () =>
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text(message))),
-                );
-              },
-            ),
+          if (MediaQuery.sizeOf(context).width >= 440)
+            if (widget.syncStatus case final status?)
+              ValueListenableBuilder<SyncState>(
+                valueListenable: status,
+                builder: (context, state, _) {
+                  final (icon, message) = switch (state) {
+                    SyncState.synced => (
+                      Icons.cloud_done_outlined,
+                      'Reading position synced',
+                    ),
+                    SyncState.offline => (
+                      Icons.cloud_off_outlined,
+                      'Saved on this device. Sync will retry.',
+                    ),
+                    SyncState.conflict => (
+                      Icons.sync_problem_outlined,
+                      'Two places saved. Reopen to choose.',
+                    ),
+                    _ => (
+                      Icons.cloud_sync_outlined,
+                      'Syncing reading position',
+                    ),
+                  };
+                  return IconButton(
+                    tooltip: message,
+                    icon: Icon(icon, size: 20),
+                    onPressed: () =>
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text(message))),
+                  );
+                },
+              ),
           if (MediaQuery.sizeOf(context).width >= 455)
             IconButton(
               tooltip: _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
@@ -1919,6 +2454,12 @@ class _ReaderScreenState extends State<ReaderScreen>
               _releaseControls();
               if (value == 'fullscreen') {
                 unawaited(_setFullscreen(!_fullscreen));
+              } else if (value == 'find') {
+                unawaited(_withControls(_showSearch));
+              } else if (value == 'back') {
+                unawaited(_returnToPlace());
+              } else if (value == 'focus') {
+                setState(() => _focusMode = !_focusMode);
               } else if (value == 'passages') {
                 unawaited(_withControls(_showPassages));
               } else if (value == 'timer') {
@@ -1940,6 +2481,23 @@ class _ReaderScreenState extends State<ReaderScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'find',
+                child: _menuEntry(Icons.search_rounded, 'Find in book'),
+              ),
+              if (_origin != null || _previous != null)
+                PopupMenuItem(
+                  value: 'back',
+                  child: _menuEntry(
+                    Icons.undo_rounded,
+                    'Return to previous position',
+                  ),
+                ),
+              if (!_fullscreen)
+                PopupMenuItem(
+                  value: 'focus',
+                  child: _menuEntry(Icons.unfold_less_rounded, 'Focus mode'),
+                ),
               PopupMenuItem(
                 value: 'fullscreen',
                 enabled: !_fullscreenChanging && !_closing,
@@ -2005,7 +2563,11 @@ class _ReaderScreenState extends State<ReaderScreen>
   );
 
   Widget _menuEntry(IconData icon, String label) => Row(
-    children: [Icon(icon, size: 20), const SizedBox(width: 14), Text(label)],
+    children: [
+      Icon(icon, size: 20),
+      const SizedBox(width: 14),
+      Flexible(child: Text(label)),
+    ],
   );
 
   Widget _buildFullscreenOverlay(BuildContext context) => Positioned.fill(
@@ -2022,6 +2584,7 @@ class _ReaderScreenState extends State<ReaderScreen>
               child: _buildToolbar(context),
             ),
           ),
+          if (_origin != null && _controlsVisible) _previewBar(context),
           if (_visibleError != null) _buildError(context),
           Expanded(
             child: Align(
@@ -2083,7 +2646,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Widget _buildPage(BuildContext context) => SafeArea(
-    top: _fullscreen,
+    top: _fullscreen || _focusMode,
     bottom: _fullscreen,
 
     child: LayoutBuilder(
@@ -2263,15 +2826,28 @@ class _ReaderScreenState extends State<ReaderScreen>
       }
       offset += run.text.length;
     }
+    final match = _match?.range(_blockIndices[block.id]!, block.text.length);
     Widget text = ReadingMarker(
       saved: [
         for (final mark
             in widget.passages?.highlights(block.id) ?? const <Passage>[])
-          TextRange(start: mark.start, end: mark.end),
+          (
+            range: TextRange(start: mark.start, end: mark.end),
+            search: false,
+            color: widget.passages!
+                .ink(mark)
+                .swatch(theme.brightness)
+                .withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.30 : 0.22,
+                ),
+          ),
+        if (match != null)
+          (
+            range: TextRange(start: match.$1, end: match.$2),
+            color: theme.colorScheme.primary,
+            search: true,
+          ),
       ],
-      savedColor: theme.brightness == Brightness.dark
-          ? const Color(0x555cbfbb)
-          : const Color(0x4724ab9b),
       key: block.id == _cue?.blockId ? _activeTextKey : null,
       color: range == null
           ? Colors.transparent
@@ -2287,6 +2863,9 @@ class _ReaderScreenState extends State<ReaderScreen>
             : TextAlign.start,
       ),
     );
+    if (_match?.first == _blockIndices[block.id]) {
+      text = KeyedSubtree(key: _matchKey, child: text);
+    }
     if (heading) {
       text = Semantics(
         header: true,

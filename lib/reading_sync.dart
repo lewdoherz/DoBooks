@@ -116,7 +116,10 @@ class PositionSync {
     return ReadingProgress(track: track, positionMs: ms, speed: speed);
   }
 
-  Future<Map<String, dynamic>> _exchange([ReadingProgress? value]) async {
+  Future<Map<String, dynamic>> _exchange([
+    ReadingProgress? value,
+    Duration timeout = const Duration(seconds: 3),
+  ]) async {
     final client = RemoteTransport.client();
     try {
       final entry = source.entry;
@@ -132,7 +135,7 @@ class PositionSync {
                 'track': value.track,
                 'positionMs': value.positionMs,
               },
-      ).timeout(const Duration(seconds: 3));
+      ).timeout(timeout);
     } finally {
       client.close(force: true);
     }
@@ -225,7 +228,11 @@ class PositionSync {
   /// survive restarts, so failed sends can be reconciled on the next open.
   void schedule(ReadingProgress value) {
     if (_blocked) return;
-    if (_sending == null && _same(value, _base)) return;
+    if (_sending == null &&
+        _same(value, _base) &&
+        status.value != SyncState.offline) {
+      return;
+    }
     _queued = value;
     _sending ??= _drain();
   }
@@ -235,11 +242,30 @@ class PositionSync {
       while (_queued != null) {
         final local = _queued!;
         _queued = null;
-        if (_same(local, _base)) continue;
-        status.value = SyncState.saving;
+        final retry = status.value == SyncState.offline;
+        final unchanged = _same(local, _base);
+        if (unchanged && !retry) continue;
+        status.value = unchanged ? SyncState.checking : SyncState.saving;
         try {
-          final data = await _exchange(local);
+          // A failed initial read can leave a paused or previewing reader at
+          // the last acknowledged position. Probe without publishing that
+          // stale position or moving an active reader to another device's save.
+          final data = await _exchange(
+            unchanged ? null : local,
+            Duration(seconds: retry ? 8 : 3),
+          );
           final committed = _decode(data, local.speed);
+          if (unchanged) {
+            final version = data['version'] as int;
+            if (!_same(committed, local) || version < _version) {
+              _blocked = true;
+              status.value = SyncState.conflict;
+              return;
+            }
+            if (version != _version) await _remember(version, local);
+            status.value = SyncState.synced;
+            continue;
+          }
           if (data['accepted'] == false) {
             _blocked = true;
             status.value = SyncState.conflict;
