@@ -93,6 +93,8 @@ class LibraryInvite {
 class RemoteServerConfig {
   final String id, name, baseUrl, token, serverId;
   final bool allowHttp;
+  // Local transport setting. Never accepted from a server or serialized.
+  final String? connectIp;
   const RemoteServerConfig({
     required this.id,
     required this.name,
@@ -100,9 +102,13 @@ class RemoteServerConfig {
     required this.token,
     required this.serverId,
     required this.allowHttp,
+    this.connectIp,
   });
 
-  factory RemoteServerConfig.fromJson(Map<String, dynamic> json) {
+  factory RemoteServerConfig.fromJson(
+    Map<String, dynamic> json, {
+    String? connectIp,
+  }) {
     final allowHttp = json['allowHttp'];
     if (allowHttp is! bool) {
       throw const RemoteLibraryException(
@@ -117,6 +123,7 @@ class RemoteServerConfig {
       token: remoteText(json['token'], 'server credentials', limit: 1024),
       serverId: remoteText(json['serverId'], 'server identity', limit: 200),
       allowHttp: allowHttp,
+      connectIp: connectIp,
     );
     remoteOrigin(config.baseUrl, allowHttp: allowHttp);
     if (RegExp(r'\s').hasMatch(config.token)) {
@@ -142,6 +149,7 @@ class RemoteBookEntry {
   final String id, title, author, revision, sha256;
   final int packageBytes, expandedBytes;
   final String? coverPath, syncManifest;
+  final bool passages;
   const RemoteBookEntry({
     required this.id,
     required this.title,
@@ -152,6 +160,7 @@ class RemoteBookEntry {
     required this.expandedBytes,
     this.coverPath,
     this.syncManifest,
+    this.passages = false,
   });
 
   factory RemoteBookEntry.fromJson(Map<String, dynamic> json) {
@@ -209,6 +218,7 @@ class RemoteBookEntry {
       expandedBytes: expandedBytes,
       coverPath: cover,
       syncManifest: syncManifest as String?,
+      passages: syncManifest != null && json['passages'] == 1,
     );
   }
 
@@ -222,6 +232,7 @@ class RemoteBookEntry {
     'expandedBytes': expandedBytes,
     if (coverPath != null) 'coverPath': coverPath,
     if (syncManifest != null) 'syncManifest': syncManifest,
+    if (passages) 'passages': 1,
   };
 }
 

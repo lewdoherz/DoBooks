@@ -60,6 +60,37 @@ class RemoteTransport {
         allowHttp: server.allowHttp,
       ).replace(pathSegments: path);
 
+  // Only the TCP destination changes. TLS still authenticates the paired
+  // hostname and the original HTTPS URI supplies SNI and the Host header.
+  static Future<ConnectionTask<Socket>> _directTls(
+    Uri uri,
+    String address,
+  ) async {
+    final connect = await Socket.startConnect(
+      InternetAddress(address),
+      uri.port,
+    );
+    Socket? active;
+    var cancelled = false;
+    final secure = connect.socket.then<Socket>((socket) async {
+      active = socket;
+      try {
+        if (cancelled) throw const SocketException('Cancelled');
+        active = await SecureSocket.secure(socket, host: uri.host);
+        if (cancelled) throw const SocketException('Cancelled');
+        return active!;
+      } catch (_) {
+        active?.destroy();
+        rethrow;
+      }
+    });
+    return ConnectionTask.fromSocket<Socket>(secure, () {
+      cancelled = true;
+      connect.cancel();
+      active?.destroy();
+    });
+  }
+
   static Future<HttpClientResponse> request(
     HttpClient client,
     RemoteServerConfig server,
@@ -74,8 +105,18 @@ class RemoteTransport {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     try {
+      final target = endpoint(server, path);
+      final ip = server.connectIp;
+      if (ip != null && target.scheme == 'https') {
+        client.connectionFactory = (uri, proxy, port) {
+          if (uri.origin != target.origin || proxy != null) {
+            throw const SocketException('Unexpected destination');
+          }
+          return _directTls(uri, ip);
+        };
+      }
       final request = await client
-          .openUrl(method, endpoint(server, path))
+          .openUrl(method, target)
           .timeout(const Duration(seconds: 15));
       onRequest?.call(request);
       request.followRedirects = false;

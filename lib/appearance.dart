@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+enum ReadingPalette { classic, sepia, ocean }
+
 enum ReaderFont { system, serif, sans, mono }
 
 enum LineSpacing {
@@ -30,11 +32,12 @@ enum HighlightStyle { background, underline, text, none }
 
 enum HighlightRangeMode { word, phrase, sentence }
 
-enum TimelineMode { book, file }
+enum TimelineMode { book, chapter, file }
 
 @immutable
 class ReaderPreferences {
   final ThemeMode themeMode;
+  final ReadingPalette palette;
   final ReaderFont font;
   final double fontSize;
   final LineSpacing lineSpacing;
@@ -47,6 +50,7 @@ class ReaderPreferences {
 
   const ReaderPreferences({
     this.themeMode = ThemeMode.system,
+    this.palette = ReadingPalette.classic,
     this.font = ReaderFont.serif,
     this.fontSize = 19,
     this.lineSpacing = LineSpacing.standard,
@@ -60,6 +64,7 @@ class ReaderPreferences {
 
   ReaderPreferences copyWith({
     ThemeMode? themeMode,
+    ReadingPalette? palette,
     ReaderFont? font,
     double? fontSize,
     LineSpacing? lineSpacing,
@@ -71,6 +76,7 @@ class ReaderPreferences {
     TimelineMode? timelineMode,
   }) => ReaderPreferences(
     themeMode: themeMode ?? this.themeMode,
+    palette: palette ?? this.palette,
     font: font ?? this.font,
     fontSize: _safeFontSize(fontSize ?? this.fontSize),
     lineSpacing: lineSpacing ?? this.lineSpacing,
@@ -90,6 +96,11 @@ class ReaderPreferences {
         ThemeMode.values,
         json['themeMode'],
         ThemeMode.system,
+      ),
+      palette: _enumValue(
+        ReadingPalette.values,
+        json['palette'],
+        ReadingPalette.classic,
       ),
       font: _enumValue(ReaderFont.values, json['font'], ReaderFont.system),
       fontSize: _safeFontSize(json['fontSize']),
@@ -130,6 +141,7 @@ class ReaderPreferences {
   Map<String, dynamic> toJson() => {
     'schemaVersion': 1,
     'themeMode': themeMode.name,
+    'palette': palette.name,
     'font': font.name,
     'fontSize': _safeFontSize(fontSize),
     'lineSpacing': lineSpacing.name,
@@ -236,7 +248,7 @@ class ReaderPreferences {
   // These are app colors only; reader typography is applied by the book view.
   ThemeData theme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
-    final colors = ColorScheme.fromSeed(
+    var colors = ColorScheme.fromSeed(
       seedColor: dark ? const Color(0xffd5ae7c) : const Color(0xff185d50),
       brightness: brightness,
       primary: dark ? const Color(0xffe7c69a) : const Color(0xff145b4e),
@@ -264,6 +276,64 @@ class ReaderPreferences {
       outline: dark ? const Color(0xff939196) : null,
       outlineVariant: dark ? const Color(0xff414144) : const Color(0xffdeded2),
     );
+    if (palette != ReadingPalette.classic) {
+      final warm = palette == ReadingPalette.sepia;
+      Color tone(int paper, int coffee, int mist, int ocean) =>
+          Color(warm ? (dark ? coffee : paper) : (dark ? ocean : mist));
+      colors = colors.copyWith(
+        primary: tone(0xff834721, 0xfff0ba82, 0xff275c86, 0xff97cefe),
+        onPrimary: tone(0xffffffff, 0xff381c0b, 0xffffffff, 0xff0b2943),
+        primaryContainer: tone(0xffefd5af, 0xff553724, 0xffd9eafa, 0xff1d3e59),
+        secondaryContainer: tone(
+          0xffefd5af,
+          0xff553724,
+          0xffd9eafa,
+          0xff1d3e59,
+        ),
+        onSecondaryContainer: tone(
+          0xff5a3019,
+          0xffffe2c3,
+          0xff143d5b,
+          0xffd8edff,
+        ),
+        onPrimaryContainer: tone(
+          0xff5a3019,
+          0xffffe2c3,
+          0xff143d5b,
+          0xffd8edff,
+        ),
+        surface: tone(0xfffaf0d9, 0xff1e1814, 0xfff5f9fc, 0xff0e1722),
+        surfaceContainerLowest: tone(
+          0xfffff7e4,
+          0xff17120e,
+          0xffffffff,
+          0xff0b121a,
+        ),
+        surfaceContainerLow: tone(
+          0xfff3e7cb,
+          0xff2a211c,
+          0xffeaf1f7,
+          0xff152434,
+        ),
+        surfaceContainer: tone(0xffece0c3, 0xff342922, 0xffe4edf6, 0xff1b2c3d),
+        surfaceContainerHigh: tone(
+          0xffebdaba,
+          0xff3e3027,
+          0xffdee9f2,
+          0xff233649,
+        ),
+        surfaceContainerHighest: tone(
+          0xffe5d4b4,
+          0xff47372c,
+          0xffd8e4ee,
+          0xff2b4053,
+        ),
+        onSurface: tone(0xff38281a, 0xfff6e6ce, 0xff1d2d3b, 0xffe3edf8),
+        onSurfaceVariant: tone(0xff68533c, 0xffcdbda9, 0xff485d71, 0xffaec4d7),
+        outline: tone(0xff8a7157, 0xffa58d79, 0xff708290, 0xff819aaf),
+        outlineVariant: tone(0xffd8c5a3, 0xff544235, 0xffcbdbe6, 0xff32485e),
+      );
+    }
     return ThemeData(
       colorScheme: colors,
       useMaterial3: true,

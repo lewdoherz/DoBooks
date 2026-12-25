@@ -42,6 +42,45 @@ class RemoteLibrary extends ChangeNotifier {
   static final playbackSource =
       Expando<({RemoteServerConfig server, RemoteBookEntry entry})>();
 
+  static Future<Map<String, dynamic>?> _windowsRoute(Directory root) async {
+    if (!Platform.isWindows) return null;
+    try {
+      final file = File(p.join(root.path, 'windows-route.json'));
+      if (await file.exists() && await file.length() <= 4096) {
+        final value = jsonDecode(await file.readAsString());
+        if (value is Map<String, dynamic>) return value;
+      }
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+    return null;
+  }
+
+  static String? routeAddress(
+    Map<String, dynamic>? route,
+    Map<String, dynamic> server,
+  ) {
+    if (route == null ||
+        route['serverId'] != server['serverId'] ||
+        route['origin'] != server['baseUrl'] ||
+        route['address'] is! String ||
+        !(server['baseUrl'] is String &&
+            (server['baseUrl'] as String).startsWith('https://'))) {
+      return null;
+    }
+    final ip = InternetAddress.tryParse(route['address'] as String);
+    if (ip == null ||
+        ip.isLoopback ||
+        ip.isMulticast ||
+        ip.isLinkLocal ||
+        ip.rawAddress.every((b) => b == 0)) {
+      return null;
+    }
+    return ip.address;
+  }
+
   static Future<RemoteLibrary> open(
     BookLibrary library, {
     bool catalogOnly = false,
@@ -69,9 +108,11 @@ class RemoteLibrary extends ChangeNotifier {
           );
         }
         final ids = <String>{};
+        final route = await _windowsRoute(directory);
         result._servers = (data['servers'] as List).map((value) {
           final config = RemoteServerConfig.fromJson(
             value as Map<String, dynamic>,
+            connectIp: routeAddress(route, value),
           );
           if (!ids.add(config.id)) throw const FormatException();
           return config;
@@ -194,7 +235,7 @@ class RemoteLibrary extends ChangeNotifier {
   }
 
   RemoteServerConfig _validateServer(RemoteServerConfig server) =>
-      RemoteServerConfig.fromJson(server.toJson());
+      RemoteServerConfig.fromJson(server.toJson(), connectIp: server.connectIp);
 
   Future<void> _identity(HttpClient client, RemoteServerConfig server) async {
     final info = await RemoteTransport.json(client, server, [

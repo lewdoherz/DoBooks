@@ -18,6 +18,7 @@ import 'library.dart';
 import 'preparation.dart';
 import 'reader.dart';
 import 'reading_sync.dart';
+import 'passage_store.dart';
 import 'remote_screen.dart';
 import 'windows_terms.dart';
 
@@ -457,9 +458,23 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (!mounted) return;
     item.progress = progress;
     item.durations = book.tracks.map((t) => t.durationMs).toList();
+    PassageStore? passages;
+    try {
+      passages = await PassageStore.open(widget.library, book, sync?.source);
+    } catch (_) {
+      _message(
+        'Saved passages could not be loaded. You can still read this book.',
+      );
+    }
+    if (!mounted) {
+      await passages?.close();
+      return;
+    }
+    unawaited(passages?.sync());
     Timer? retry;
     if (sync != null) {
       retry = Timer.periodic(const Duration(seconds: 30), (_) {
+        unawaited(passages?.sync());
         if (sync.status.value == SyncState.offline) {
           sync.schedule(item.progress);
         }
@@ -474,6 +489,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             progress: progress,
             appearance: widget.appearance,
             syncStatus: sync?.status,
+            passages: passages,
             shelf: _shelf.items,
             selectedItem: item,
             switchBook: switchBook,
@@ -487,6 +503,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       );
     } finally {
       retry?.cancel();
+      await passages?.close();
     }
     await sync?.flush();
     if (!mounted) return;
@@ -551,7 +568,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           builder: (context) => AlertDialog(
             title: const Text('Restore reading data?'),
             content: Text(
-              'Restore appearance and replace ${data.positions.length} saved positions by book ID? Your books and connections will stay on this device.',
+              'Restore appearance, merge saved passages and replace ${data.positions.length} saved positions by book ID? Your books and connections will stay on this device.',
             ),
             actions: [
               TextButton(

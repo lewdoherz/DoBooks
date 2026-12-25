@@ -301,6 +301,79 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                     },
                     (value) => _change(preferences.copyWith(themeMode: value)),
                   ),
+                  Text('Palette', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      for (final option in ReadingPalette.values)
+                        Builder(
+                          builder: (context) {
+                            final selected = preferences.palette == option;
+                            final swatch = preferences
+                                .copyWith(palette: option)
+                                .theme(theme.brightness)
+                                .colorScheme;
+                            final label = switch (option) {
+                              ReadingPalette.classic => 'Classic',
+                              ReadingPalette.sepia => 'Sepia',
+                              ReadingPalette.ocean => 'Ocean',
+                            };
+                            return Semantics(
+                              selected: selected,
+                              button: true,
+                              child: Material(
+                                clipBehavior: Clip.antiAlias,
+                                color: swatch.surface,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  side: BorderSide(
+                                    width: selected ? 2 : 1,
+                                    color: selected
+                                        ? swatch.primary
+                                        : swatch.outlineVariant,
+                                  ),
+                                ),
+                                child: InkWell(
+                                  onTap: () => _change(
+                                    preferences.copyWith(palette: option),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          'Aa',
+                                          style: TextStyle(
+                                            fontSize: 21,
+                                            fontFamily: preferences.fontFamily,
+                                            color: swatch.primary,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        Text(
+                                          label,
+                                          style: theme.textTheme.labelMedium
+                                              ?.copyWith(
+                                                color: swatch.onSurface,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
                   _choices('Book font', preferences.font, const {
                     ReaderFont.system: 'System',
                     ReaderFont.serif: 'Serif',
@@ -347,6 +420,7 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                     preferences.timelineMode,
                     const {
                       TimelineMode.book: 'Whole book',
+                      TimelineMode.chapter: 'Chapter',
                       TimelineMode.file: 'Current file',
                     },
                     (value) =>

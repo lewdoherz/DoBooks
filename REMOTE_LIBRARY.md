@@ -10,7 +10,7 @@ A downloaded or imported edition needs a matching book ID and manifest digest fr
 
 ## Desktop uploads
 
-The Ubuntu service advertises `uploads: 1` only in its authenticated catalog when `--allow-uploads` is enabled. Every device paired to that personal library can add books. Windows exposes the file picker. Other active 0.11 shelves pick up additions automatically. One paired device at a time can upload an .abook up to 8 GiB. Selecting an unchanged file resumes its incomplete transfer within 30 minutes. A server restart clears incomplete data. Books already published cannot be removed or overwritten through this interface. A new edition needs a new book ID.
+The Ubuntu service advertises `uploads: 1` only in its authenticated catalog when `--allow-uploads` is enabled. Every device paired to that personal library can add books. Windows exposes the file picker. Other active shelves from version 0.11 onward pick up additions automatically. One paired device at a time can upload an .abook up to 8 GiB. Selecting an unchanged file resumes its incomplete transfer within 30 minutes. A server restart clears incomplete data. Books already published cannot be removed or overwritten through this interface. A new edition needs a new book ID.
 
 On Windows, **Library tools → Upload new preparations to …** selects one upload-enabled server. The preference starts off and is tied to that connection, server identity and address. Only newly prepared packages are sent automatically. Existing books and manual imports stay local until explicitly uploaded. If an automatic transfer fails, use **Online library → Upload book** to retry with the saved package.
 
@@ -29,6 +29,16 @@ The client also checks the stored position when opening the reader. Local progre
 The authenticated endpoint is `GET` or `POST /v1/books/{id}/{revision}/progress`. A new book starts at version zero. A write includes version, track and positionMs. The server serializes comparison and atomic replacement, checks track bounds and returns the current version with `accepted: false` on conflict. Retrying the same place is idempotent. Stale package revisions fail. Progress is stored in the private configuration directory by package revision. Protect this directory alongside registration state. No raw book package is modified.
 
 Replacing a package changes its revision. The server starts a separate record. Existing local positions still use book ID, so use distinct IDs for different editions of a book.
+
+## Saved passages
+
+A 0.12 server started with `--sync-progress` advertises `passages: 1` on supported catalog entries. A paired client can read and update the edition at `GET` or `POST /v1/books/{id}/{revision}/passages`. **Every device paired to this library can read and edit its notes.** Bookmarks store a file and time. Highlights reference paragraph IDs and text offsets. The record includes any note you type. Selected ebook text is reconstructed from the edition on each device.
+
+Each device writes locally first. It exchanges saved passages on open, after edits and every 30 seconds while the reader is open. Reopen the edition online to retry after offline use. A deletion marker prevents a stale device from bringing a removed passage back. Independently edited copies can both appear. Each edition has a 512 KiB limit and up to 8,000 records including deletion markers. Older hosts still support their existing features and keep new passages local.
+
+## Optional Windows address override
+
+For a paired HTTPS library with a known server address and a broken DNS route, a local `windows-route.json` beside `remote-library/state.json` can specify `serverId`, `origin` (the exact paired base URL) and `address` (an IP literal). Omit credentials. This file changes only the TCP destination for the matching saved library. DoBooks keeps the original hostname for TLS and HTTP and checks server identity. Remove the file and restart to use normal DNS again. Pairing, Android and other applications keep their usual routes.
 
 DoBooks for Windows can host a personal, read-only LAN library of `.abook` files. DoBooks for Windows and Android and the separate AudioSubs Reader TV app can pair, browse, stream and keep offline copies. Android/TV remain player-only. No cloud account, discovery scan, router configuration, firewall modification or automatic server startup is provided.
 

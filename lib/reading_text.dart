@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 
 RenderParagraph? readerParagraph(RenderObject? object) {
@@ -16,31 +17,49 @@ class ReadingMarker extends SingleChildRenderObjectWidget {
   const ReadingMarker({
     super.key,
     required this.range,
+    this.saved = const [],
+    this.savedColor = const Color(0x443caa9d),
     required this.color,
     required super.child,
   });
 
   final TextRange range;
+  final List<TextRange> saved;
+  final Color savedColor;
   final Color color;
 
   @override
   RenderReadingMarker createRenderObject(BuildContext context) =>
-      RenderReadingMarker(range, color);
+      RenderReadingMarker(range, color, saved, savedColor);
 
   @override
   void updateRenderObject(
     BuildContext context,
     RenderReadingMarker renderObject,
-  ) => renderObject.update(range, color);
+  ) => renderObject.update(range, color, saved, savedColor);
 }
 
 class RenderReadingMarker extends RenderProxyBox {
-  RenderReadingMarker(this._range, this._color);
+  RenderReadingMarker(this._range, this._color, this._saved, this._savedColor);
+  List<TextRange> _saved;
+  Color _savedColor;
   TextRange _range;
   Color _color;
 
-  void update(TextRange range, Color color) {
-    if (_range == range && _color == color) return;
+  void update(
+    TextRange range,
+    Color color,
+    List<TextRange> saved,
+    Color savedColor,
+  ) {
+    if (_range == range &&
+        _color == color &&
+        _savedColor == savedColor &&
+        listEquals(_saved, saved)) {
+      return;
+    }
+    _saved = saved;
+    _savedColor = savedColor;
     _range = range;
     _color = color;
     markNeedsPaint();
@@ -49,6 +68,24 @@ class RenderReadingMarker extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     final paragraph = readerParagraph(child);
+    if (paragraph != null && _saved.isNotEmpty) {
+      final origin =
+          offset + paragraph.localToGlobal(Offset.zero, ancestor: this);
+      final paint = Paint()..color = _savedColor;
+      for (final range in _saved) {
+        for (final box in paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: range.start, extentOffset: range.end),
+        )) {
+          context.canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              box.toRect().shift(origin),
+              const Radius.circular(3),
+            ),
+            paint,
+          );
+        }
+      }
+    }
     if (paragraph != null && _range.isValid && !_range.isCollapsed) {
       final origin =
           offset + paragraph.localToGlobal(Offset.zero, ancestor: this);

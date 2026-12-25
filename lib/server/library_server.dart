@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../annotations.dart';
 import '../book.dart';
 import '../branding.dart';
 import 'auth.dart';
@@ -336,6 +337,7 @@ class LibraryServer {
               {
                 ...book.toJson(),
                 if (options.syncProgress) 'syncManifest': book.manifestDigest,
+                if (options.syncProgress) 'passages': 1,
               },
           ],
           'warnings': _index.warnings,
@@ -368,6 +370,65 @@ class LibraryServer {
           409,
           'Book source changed; refresh the catalog.',
         );
+        return;
+      }
+      if (options.syncProgress && parts.length == 5 && parts[4] == 'passages') {
+        Annotations? changes;
+        if (request.method == 'POST') {
+          if (request.contentLength > Annotations.maxBytes) {
+            throw const _BodyTooLarge();
+          }
+          bodyReader = StreamIterator<List<int>>(request);
+          final bytes = await _smallBody(
+            bodyReader,
+            limit: Annotations.maxBytes,
+          );
+          bodyComplete = true;
+          changes = Annotations.parse(jsonDecode(utf8.decode(bytes)));
+          for (final mark in changes.records.values.whereType<Passage>()) {
+            if (mark.track >= book.durations.length ||
+                (book.durations[mark.track] > 0 &&
+                    mark.ms > book.durations[mark.track] + 2000)) {
+              throw const FormatException('Invalid location');
+            }
+          }
+        } else if (request.method != 'GET') {
+          await _method(response, 'GET, POST');
+          return;
+        }
+        final operation = _progressWrites.then((_) async {
+          final file = File(
+            p.join(privateDirectory.path, 'passages-${book.revision}.json'),
+          );
+          var data = const Annotations.empty();
+          if (await file.exists()) {
+            if (await file.length() > Annotations.maxBytes) {
+              throw const FileSystemException('Invalid saved passages');
+            }
+            data = Annotations.parse(jsonDecode(await file.readAsString()));
+          }
+          if (!await _index.isCurrent(book) ||
+              !_auth.accepts(
+                _header(request, HttpHeaders.authorizationHeader),
+              )) {
+            return null;
+          }
+          if (changes != null) {
+            final next = data.merge(changes);
+            if (jsonEncode(data) != jsonEncode(next)) {
+              await privateAtomicWrite(file, jsonEncode(next));
+            }
+            data = next;
+          }
+          return data;
+        });
+        _progressWrites = operation.then<void>((_) {}, onError: (Object _) {});
+        final data = await operation;
+        if (data == null) {
+          await _error(response, 409, 'Registration or book changed.');
+        } else {
+          await _json(response, data.toJson());
+        }
         return;
       }
       if (options.syncProgress && parts.length == 5 && parts[4] == 'progress') {
@@ -626,7 +687,10 @@ class _BodyTooLarge implements Exception {
   const _BodyTooLarge();
 }
 
-Future<List<int>> _smallBody(StreamIterator<List<int>> iterator) async {
+Future<List<int>> _smallBody(
+  StreamIterator<List<int>> iterator, {
+  int limit = 4096,
+}) async {
   final deadline = DateTime.now().add(const Duration(seconds: 5));
   final body = <int>[];
   while (true) {
@@ -636,7 +700,7 @@ Future<List<int>> _smallBody(StreamIterator<List<int>> iterator) async {
     }
     if (!await iterator.moveNext().timeout(remaining)) break;
     final chunk = iterator.current;
-    if (body.length + chunk.length > 4096) throw const _BodyTooLarge();
+    if (body.length + chunk.length > limit) throw const _BodyTooLarge();
     body.addAll(chunk);
   }
   return body;

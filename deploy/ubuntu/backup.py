@@ -16,7 +16,7 @@ import tempfile
 
 
 SNAPSHOT = re.compile(r"dobooks-\d{8}T\d{12}Z-[0-9a-f]{8}")
-POSITION = re.compile(r"position-[0-9a-f]{64}\.json")
+RECORD = re.compile(r"(?:position|passages)-[0-9a-f]{64}\.json")
 SHA = re.compile(r"[0-9a-f]{64}")
 RESERVE = 2 * 1024**3
 
@@ -56,8 +56,8 @@ def read_state(private):
     check(private.is_dir() and not private.is_symlink(), 'Missing private state')
     data = {}
     for path in sorted(private.iterdir()):
-        if path.name == 'identity.json' or POSITION.fullmatch(path.name):
-            check(0 < regular(path)[2] <= 65536, 'Invalid private record size')
+        if path.name == 'identity.json' or RECORD.fullmatch(path.name):
+            check(0 < regular(path)[2] <= (524288 if path.name.startswith("passages-") else 65536), 'Invalid private record size')
             raw = path.read_bytes()
             check(isinstance(json.loads(raw), dict), 'Invalid private record')
             data[path.name] = base64.b64encode(raw).decode('ascii')
@@ -144,7 +144,7 @@ def save(library, private, root, recipients, age='age', keep=14):
     for old in prior[keep-1:]:
         if (old/'receipt.json').is_file() and (old/'metadata.age').is_file():
             shutil.rmtree(old)
-    print(f'{name} · {len(books)} books, {reused} reused, {len(state)-1} positions')
+    print(f'{name} · {len(books)} books, {reused} reused, {len(state)-1} reading records')
     return root/name
 
 
@@ -162,7 +162,7 @@ def restore(snapshot, dest, identity, age='age'):
             folder.mkdir(mode=0o700)
         check('identity.json' in metadata['state'], 'Missing identity')
         for filename, data in metadata['state'].items():
-            check(filename == 'identity.json' or POSITION.fullmatch(filename), 'Invalid state name')
+            check(filename == 'identity.json' or RECORD.fullmatch(filename), 'Invalid state name')
             raw = base64.b64decode(data, validate=True)
             check(isinstance(json.loads(raw), dict), 'Invalid state record')
             (private/filename).write_bytes(raw)
@@ -183,7 +183,7 @@ def restore(snapshot, dest, identity, age='age'):
     finally:
         if temp.exists():
             shutil.rmtree(temp)
-    print(f"Verified {len(metadata['books'])} books, {len(metadata['state'])-1} positions and identity")
+    print(f"Verified {len(metadata['books'])} books, {len(metadata['state'])-1} reading records and identity")
 
 
 def main():

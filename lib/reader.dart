@@ -10,8 +10,13 @@ import 'package:flutter/services.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import 'appearance.dart';
+import 'annotations.dart';
+import 'passage_store.dart';
+import 'passage_panel.dart';
 import 'appearance_panel.dart';
 import 'book.dart';
+import 'chapters.dart';
+import 'chapter_directory.dart';
 import 'bookshelf.dart';
 import 'unified_shelf.dart';
 import 'reading_sync.dart';
@@ -72,6 +77,7 @@ class ReaderScreen extends StatefulWidget {
     required this.progress,
     required this.onProgress,
     this.syncStatus,
+    this.passages,
     this.switchBook,
     this.shelf = const [],
     this.selectedItem,
@@ -82,6 +88,7 @@ class ReaderScreen extends StatefulWidget {
   final ReadingProgress progress;
   final Future<void> Function(ReadingProgress) onProgress;
   final ValueNotifier<SyncState>? syncStatus;
+  final PassageStore? passages;
   final List<ShelfItem> shelf;
   final ShelfItem? selectedItem;
   final ValueChanged<ShelfItem>? switchBook;
@@ -91,11 +98,12 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _Chapter {
-  const _Chapter(this.title, this.block);
-  final String title;
-  final int block;
-}
+typedef _SeekRange = ({
+  TimelineMode mode,
+  int origin,
+  int? duration,
+  int track,
+});
 
 class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
@@ -104,12 +112,14 @@ class _ReaderScreenState extends State<ReaderScreen>
   final ItemPositionsListener _positions = ItemPositionsListener.create();
   final GlobalKey _activeTextKey = GlobalKey();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
-  final Map<String, int> _blockIndices = {};
+  late final _index = ChapterIndex(_book);
+  Map<String, int> get _blockIndices => _index.blocks;
   final _selections = <String, TextRange>{};
   late final _navigation = ReadingNavigation(_book);
   final Map<int, int> _durations = {};
-  final List<_Chapter> _chapters = [];
-  final List<BookCue?> _chapterCues = [];
+  List<ReaderChapter> get _chapters => _index.entries;
+  late List<ChapterSpan?> _spans;
+  _SeekRange? _dragRange;
   Future<void> _audioQueue = Future<void>.value();
   Future<void> _saveQueue = Future<void>.value();
   Timer? _saveTimer;
@@ -143,6 +153,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool _trackComplete = false;
   bool _ready = false;
   bool _follow = true;
+  int? _browsingChapter;
   bool _closing = false;
   bool _allowPop = false;
   bool _disposed = false;
@@ -164,6 +175,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       for (var i = 0; i < _book.tracks.length; i++)
         _durations[i] ?? _book.tracks[i].durationMs,
     ]);
+    _spans = _index.spans(_timeline);
   }
 
   bool get _controlsBusy =>
@@ -265,7 +277,39 @@ class _ReaderScreenState extends State<ReaderScreen>
       unawaited(_back());
       return true;
     }
-    return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (_closing ||
+        _loading ||
+        _hasSelection ||
+        _controlsBusy ||
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() !=
+            null ||
+        FocusManager.instance.primaryFocus?.context?.widget is EditableText ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return false;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space &&
+        _hasAudio &&
+        !keyboard.isControlPressed) {
+      unawaited(_togglePlayback());
+    } else if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      final forward = key == LogicalKeyboardKey.arrowRight;
+      if (keyboard.isControlPressed) {
+        unawaited(_goChapter(_currentChapter + (forward ? 1 : -1)));
+      } else if (_hasAudio) {
+        unawaited(_skip(forward ? 15000 : -15000));
+      } else {
+        return false;
+      }
+    } else {
+      return false;
+    }
+    _revealControls();
+    return true;
   }
 
   Future<void> _setFullscreen(bool enabled) async {
@@ -362,7 +406,10 @@ class _ReaderScreenState extends State<ReaderScreen>
         (next.highlightRange != _preferences.highlightRange &&
             next.boldHighlight);
     setState(() {
-      if (next.timelineMode != _preferences.timelineMode) _dragMs = null;
+      if (next.timelineMode != _preferences.timelineMode) {
+        _dragMs = null;
+        _dragRange = null;
+      }
       _preferences = next;
     });
     if (layoutChanged && _follow) _followCue(jump: true);
@@ -371,6 +418,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   @override
   void didUpdateWidget(covariant ReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.passages != widget.passages) {
+      oldWidget.passages?.removeListener(_passagesChanged);
+      widget.passages?.addListener(_passagesChanged);
+    }
     if (oldWidget.appearance != widget.appearance) {
       oldWidget.appearance.removeListener(_appearanceChanged);
       widget.appearance.addListener(_appearanceChanged);
@@ -389,36 +440,12 @@ class _ReaderScreenState extends State<ReaderScreen>
   @override
   void initState() {
     super.initState();
+    widget.passages?.addListener(_passagesChanged);
     WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_handleReaderKey);
     _preferences = widget.appearance.value;
     widget.appearance.addListener(_appearanceChanged);
     _rebuildTimeline();
-    for (var i = 0; i < _book.blocks.length; i++) {
-      final block = _book.blocks[i];
-      _blockIndices[block.id] = i;
-      if (i == 0 || block.chapter != _book.blocks[i - 1].chapter) {
-        final chapter = block.chapter.trim();
-        _chapters.add(_Chapter(chapter.isEmpty ? 'Beginning' : chapter, i));
-        _chapterCues.add(null);
-      }
-    }
-    for (final cue in _book.cues) {
-      final block = _blockIndices[cue.blockId];
-      if (block == null) continue;
-      // Index once, rather than rescanning every cue when opening chapters.
-      var low = 0;
-      var high = _chapters.length;
-      while (low + 1 < high) {
-        final middle = (low + high) ~/ 2;
-        if (_chapters[middle].block <= block) {
-          low = middle;
-        } else {
-          high = middle;
-        }
-      }
-      _chapterCues[low] ??= cue;
-    }
     _track = _hasAudio
         ? widget.progress.track.clamp(0, _book.tracks.length - 1)
         : 0;
@@ -433,6 +460,21 @@ class _ReaderScreenState extends State<ReaderScreen>
             _remoteTransportFailed ||
             _trackComplete ||
             !mounted) {
+          return;
+        }
+        if (_reachedBoundary(_track, position.inMilliseconds)) {
+          _acceptEvents = false;
+          unawaited(
+            _runAudio(() async {
+              try {
+                await _finishSleep(atBoundary: true);
+              } finally {
+                if (_ready && mounted && !_remoteTransportFailed) {
+                  _acceptEvents = true;
+                }
+              }
+            }),
+          );
           return;
         }
         _setPosition(position.inMilliseconds);
@@ -466,6 +508,10 @@ class _ReaderScreenState extends State<ReaderScreen>
             if (!mounted ||
                 _remoteTransportFailed ||
                 _track != completedTrack) {
+              return;
+            }
+            if (_reachedBoundary(_track + 1, 0)) {
+              await _finishSleep(atBoundary: true);
               return;
             }
             if (_track + 1 < _book.tracks.length) {
@@ -544,6 +590,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     bool play = false,
   }) async {
     if (!_hasAudio || !mounted) return;
+    if (_reachedBoundary(index, positionMs)) _clearSleep();
     _remoteTransportFailed = false;
     _acceptEvents = false;
     _trackComplete = false;
@@ -554,6 +601,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       _track = index;
       _positionMs = math.max(0, positionMs);
       _dragMs = null;
+      _dragRange = null;
       _error = null;
       _cue = _book.cueAt(_track, _positionMs);
     });
@@ -703,6 +751,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final target = _durationMs > 0
         ? positionMs.clamp(0, _durationMs)
         : math.max(0, positionMs);
+    if (_reachedBoundary(_track, target)) setState(_clearSleep);
     if (!_ready || _loadedTrack != _track) {
       await _loadTrack(_track, positionMs: target, play: _playing);
       return;
@@ -716,13 +765,42 @@ class _ReaderScreenState extends State<ReaderScreen>
     await _saveProgress();
   }
 
-  Future<void> _seek(int positionMs) => _runAudio(() async {
-    if (_preferences.timelineMode == TimelineMode.file) {
-      await _seekWithinTrack(positionMs);
-      return;
+  int? get _absolute => _timeline.positionMs(_track, _positionMs);
+  int? get _sounding => _index.forAudio(_track, _positionMs);
+  ChapterSpan? get _span {
+    final current = _sounding;
+    if (current == null || _timeline.totalMs == null) return null;
+    return _spans[current];
+  }
+
+  _SeekRange get _range {
+    final chapter = _span;
+    if (_preferences.timelineMode == TimelineMode.chapter && chapter != null) {
+      return (
+        mode: TimelineMode.chapter,
+        origin: chapter.start,
+        duration: chapter.duration,
+        track: _track,
+      );
     }
-    final target = _timeline.seek(positionMs);
-    if (target == null) return;
+    if (_preferences.timelineMode == TimelineMode.book &&
+        _timeline.totalMs != null) {
+      return (
+        mode: TimelineMode.book,
+        origin: 0,
+        duration: _timeline.totalMs,
+        track: _track,
+      );
+    }
+    return (
+      mode: TimelineMode.file,
+      origin: 0,
+      duration: _durationMs > 0 ? _durationMs : null,
+      track: _track,
+    );
+  }
+
+  Future<void> _jump(TimelinePosition target) async {
     if (target.track == _track) {
       await _seekWithinTrack(target.positionMs);
     } else {
@@ -730,26 +808,23 @@ class _ReaderScreenState extends State<ReaderScreen>
       await _saveProgress();
       await _loadTrack(target.track, positionMs: target.positionMs, play: play);
     }
+  }
+
+  Future<void> _seek(int ms, _SeekRange range) => _runAudio(() async {
+    final target = range.mode == TimelineMode.file
+        ? TimelinePosition(range.track, ms)
+        : _timeline.seek(range.origin + ms);
+    if (target != null) await _jump(target);
   });
 
-  int? get _timelinePositionMs => _preferences.timelineMode == TimelineMode.book
-      ? _timeline.positionMs(_track, _positionMs)
-      : _positionMs;
-
-  int? get _timelineDurationMs => _preferences.timelineMode == TimelineMode.book
-      ? _timeline.totalMs
-      : (_durationMs > 0 ? _durationMs : null);
-
-  Future<void> _skip(int deltaMs) {
-    if (_preferences.timelineMode == TimelineMode.file) {
-      return _seek(_positionMs + deltaMs);
+  Future<void> _skip(int deltaMs) => _runAudio(() async {
+    if (_range.mode == TimelineMode.file || _absolute == null) {
+      await _seekWithinTrack(_positionMs + deltaMs);
+    } else {
+      final target = _timeline.seek(_absolute! + deltaMs);
+      if (target != null) await _jump(target);
     }
-    final position = _timelinePositionMs;
-    if (position == null || _timelineDurationMs == null) {
-      return Future<void>.value();
-    }
-    return _seek(position + deltaMs);
-  }
+  });
 
   Future<void> _changeTrack(int track) => _runAudio(() async {
     await _saveProgress();
@@ -775,6 +850,94 @@ class _ReaderScreenState extends State<ReaderScreen>
           _followCue(jump: true);
         }
       });
+
+  void _passagesChanged() {
+    if (mounted && !_closing) setState(() {});
+  }
+
+  Future<void> _saveSelection(List<Passage> marks, bool note) async {
+    final store = widget.passages;
+    if (store == null || marks.isEmpty) return;
+    try {
+      if (note) {
+        final text = await editPassageNote(context, '');
+        if (!mounted || text == null) return;
+        marks[0] = marks.first.withNote(text);
+      }
+      await store.saveSelection(marks);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cannot save this selection. Try a shorter passage.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showPassages() async {
+    final store = widget.passages;
+    if (store == null) return;
+    final selected = await showModalBottomSheet<Passage>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 620),
+      builder: (_) => PassagePanel(
+        store: store,
+        location: Passage(track: _track, ms: _positionMs),
+        blocks: _blockIndices,
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final block = selected.block;
+    if (block != null) {
+      final cue = _navigation.selected(block, selected.start, selected.end);
+      if (cue != null) {
+        await _goToCue(cue);
+        return;
+      }
+      _pauseFollow();
+      final n = _blockIndices[block]!;
+      setState(() => _browsingChapter = _index.forBlock(n));
+      _scrollToBlock(n, jump: true);
+    } else if (_hasAudio) {
+      setState(() => _follow = true);
+      await _runAudio(
+        () => _jump(TimelinePosition(selected.track, selected.ms)),
+      );
+      _followCue(jump: true);
+    }
+  }
+
+  void _saveSelectedText(SelectableRegionState region, bool note) {
+    final ranges = _selections.entries.toList()
+      ..sort((a, b) => _blockIndices[a.key]!.compareTo(_blockIndices[b.key]!));
+    final values = <Passage>[];
+    for (final e in ranges) {
+      final start = e.value.start, end = e.value.end;
+      if (start < 0 ||
+          end <= start ||
+          end > _book.blocks[_blockIndices[e.key]!].text.length) {
+        continue;
+      }
+      final cue = _navigation.selected(e.key, start, end);
+      values.add(
+        Passage(
+          track: cue?.track ?? _track,
+          ms: cue?.startMs ?? _positionMs,
+          block: e.key,
+          start: start,
+          end: end,
+        ),
+      );
+    }
+    region.hideToolbar();
+    region.clearSelection();
+    unawaited(_withControls(() => _saveSelection(values, note)));
+  }
 
   Widget _selectionMenu(BuildContext context, SelectableRegionState region) {
     // Resolve the selection in the laid-out paragraph, not by searching for
@@ -813,6 +976,16 @@ class _ReaderScreenState extends State<ReaderScreen>
               unawaited(_goToCue(cue, play: true));
             },
           ),
+        if (widget.passages != null && firstBlock < _book.blocks.length) ...[
+          ContextMenuButtonItem(
+            label: 'Highlight',
+            onPressed: () => _saveSelectedText(region, false),
+          ),
+          ContextMenuButtonItem(
+            label: 'Add note',
+            onPressed: () => _saveSelectedText(region, true),
+          ),
+        ],
         ...region.contextMenuButtonItems,
       ],
     );
@@ -831,6 +1004,226 @@ class _ReaderScreenState extends State<ReaderScreen>
             : Icons.keyboard_double_arrow_left,
       ),
     );
+  }
+
+  Timer? _sleepTimer;
+  DateTime? _sleepBy;
+  TimelinePosition? _sleepTarget;
+  bool get _timerSet => _sleepBy != null || _sleepTarget != null;
+  String get _timerLabel {
+    if (_sleepTarget != null) return 'End of chapter';
+    if (_sleepBy == null) return 'Sleep timer';
+    return '${(_sleepBy!.difference(DateTime.now()).inSeconds / 60).ceil().clamp(1, 60)} min left';
+  }
+
+  void _clearSleep() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepTarget = null;
+    _sleepBy = null;
+  }
+
+  bool _reachedBoundary(int track, int ms) {
+    final end = _sleepTarget;
+    return end != null &&
+        (track > end.track || (track == end.track && ms >= end.positionMs));
+  }
+
+  Future<void> _finishSleep({bool atBoundary = false}) async {
+    if (!_timerSet || !mounted || _closing) return;
+    final end = atBoundary ? _sleepTarget : null;
+    setState(_clearSleep);
+    if (_ready) await _player.pause();
+    if (!mounted) return;
+    setState(() => _playing = false);
+    if (end != null) {
+      await _jump(end);
+    } else {
+      await _saveProgress();
+    }
+    if (!mounted) return;
+    _revealControls();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          atBoundary
+              ? 'Paused at the end of the chapter.'
+              : 'Sleep timer finished.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSleep() async {
+    final selected = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Sleep timer', style: _sheetTitle),
+              const SizedBox(height: 6),
+              Text(
+                _timerSet ? 'Pause · $_timerLabel' : 'Pause playback after…',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final minutes in [5, 10, 15, 20, 30, 45, 60])
+                    OutlinedButton(
+                      onPressed: () => Navigator.pop(context, minutes),
+                      child: Text('$minutes min'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (_span != null)
+                FilledButton.tonalIcon(
+                  onPressed: () => Navigator.pop(context, -1),
+                  icon: const Icon(Icons.nights_stay_outlined),
+                  label: const Text('End of this chapter'),
+                ),
+              if (_timerSet)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, 0),
+                  child: const Text('Cancel timer'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      _clearSleep();
+      if (selected < 0 && _span != null) {
+        _sleepTarget = _timeline.seek(_span!.end);
+      } else if (selected > 0) {
+        final wait = Duration(minutes: selected);
+        _sleepBy = DateTime.now().add(wait);
+        _sleepTimer = Timer(wait, () {
+          if (mounted && !_closing && _sleepBy != null) {
+            unawaited(_runAudio(() => _finishSleep()));
+          }
+        });
+      }
+    });
+  }
+
+  Future<void> _showSpeed() async {
+    var draft = (_speed * 100).round().clamp(50, 300);
+    final rate = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, change) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Playback speed',
+                  style: _sheetTitle,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton.outlined(
+                      tooltip: 'Slower',
+                      onPressed: draft <= 50
+                          ? null
+                          : () => change(
+                              () => draft = (draft - 5).clamp(50, 300),
+                            ),
+                      icon: const Icon(Icons.remove),
+                    ),
+                    SizedBox(
+                      width: 134,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${_speedLabel(draft / 100)}×',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineLarge
+                              ?.copyWith(
+                                fontFamily: 'ReaderSerif',
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                      ),
+                    ),
+                    IconButton.outlined(
+                      tooltip: 'Faster',
+                      onPressed: draft >= 300
+                          ? null
+                          : () => change(
+                              () => draft = (draft + 5).clamp(50, 300),
+                            ),
+                      icon: const Icon(Icons.add),
+                    ),
+                  ],
+                ),
+                Slider(
+                  min: 50,
+                  max: 300,
+                  divisions: 50,
+                  value: draft.toDouble(),
+                  onChanged: (v) => change(() => draft = v.round()),
+                  semanticFormatterCallback: (v) =>
+                      '${_speedLabel(v / 100)} times',
+                ),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 7,
+                  runSpacing: 5,
+                  children: [
+                    for (final preset in [
+                      75,
+                      100,
+                      125,
+                      150,
+                      175,
+                      200,
+                      250,
+                      300,
+                    ])
+                      ChoiceChip(
+                        showCheckmark: false,
+                        selected: draft == preset,
+                        label: Text('${_speedLabel(preset / 100)}×'),
+                        onSelected: (_) => change(() => draft = preset),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, draft),
+                  child: const Text('Apply speed'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && rate != null) await _changeSpeed(rate / 100);
   }
 
   Future<void> _changeSpeed(double speed) => _runAudio(() async {
@@ -974,18 +1367,17 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   int get _currentChapter {
-    int? block = _follow ? _blockIndices[_cue?.blockId] : null;
-    if (block == null) {
-      // Use the paragraph near the top of the page while browsing or in a gap.
-      for (final item in _positions.itemPositions.value) {
-        if (item.itemTrailingEdge > .16 &&
-            (block == null || item.index < block)) {
-          block = item.index;
-        }
+    if (_follow && _sounding != null) return _sounding!;
+    if (!_follow && _browsingChapter != null) return _browsingChapter!;
+    int? block;
+    // Use the paragraph near the top of the page while browsing or in a gap.
+    for (final item in _positions.itemPositions.value) {
+      if (item.itemTrailingEdge > .16 &&
+          (block == null || item.index < block)) {
+        block = item.index;
       }
     }
-    final index = _chapters.lastIndexWhere((c) => c.block <= (block ?? 0));
-    return math.max(index, 0);
+    return _index.forBlock(block ?? 0);
   }
 
   Widget _navigationSheet({
@@ -1029,51 +1421,70 @@ class _ReaderScreenState extends State<ReaderScreen>
       Theme.of(context).textTheme.titleLarge
           ?.copyWith(fontFamily: 'ReaderSerif', fontWeight: FontWeight.bold);
 
+  Future<void> _goChapter(int index) async {
+    if (_closing || _loading || index < 0 || index >= _chapters.length) return;
+    final chapter = _chapters[index];
+    final cue = chapter.first;
+    if (cue == null) {
+      _pauseFollow();
+      setState(() => _browsingChapter = index);
+      _scrollToBlock(chapter.block, jump: true);
+    } else {
+      await _goToCue(cue);
+    }
+  }
+
+  Widget _contents({
+    required bool rail,
+    required ValueChanged<int> select,
+    VoidCallback? tracks,
+  }) {
+    return ValueListenableBuilder(
+      valueListenable: _positions.itemPositions,
+      builder: (context, _, child) => ChapterDirectory(
+        index: _index,
+        spans: _spans,
+        current: _currentChapter,
+        absolute: _absolute,
+        speed: _speed,
+        rail: rail,
+        select: select,
+        tracks: tracks,
+      ),
+    );
+  }
+
   Future<void> _showChapters() async {
     if (_chapters.isEmpty) return;
-    final current = _currentChapter;
-    final selected = await showModalBottomSheet<_Chapter>(
+    final choice = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (context) => _navigationSheet(
-        heading: Text('Chapters', style: _sheetTitle),
-        count: _chapters.length,
-        current: current,
-        itemBuilder: (context, index) {
-          final chapter = _chapters[index];
-          final hasTiming = _chapterCues[index] != null;
-          return ListTile(
-            selected: current == index,
-            selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
-            leading: Text('${index + 1}'),
-            title: Text(chapter.title),
-            subtitle: hasTiming
-                ? null
-                : const Text('Text only · no aligned audio'),
-            onTap: () => Navigator.pop(context, chapter),
-          );
-        },
-      ),
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 610),
+      builder: (context) {
+        final bottom = MediaQuery.viewInsetsOf(context).bottom;
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottom),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: math.min(650, MediaQuery.sizeOf(context).height * .75),
+              child: _contents(
+                rail: false,
+                select: (n) => Navigator.pop(context, n),
+                tracks: _hasAudio ? () => Navigator.pop(context, -1) : null,
+              ),
+            ),
+          ),
+        );
+      },
     );
-    if (selected == null || !mounted) return;
-    final chapterIndex = _chapters.indexOf(selected);
-    final firstCue = _chapterCues[chapterIndex];
-    if (firstCue == null) {
-      _pauseFollow();
-      _scrollToBlock(selected.block, jump: true);
+    if (choice == null || !mounted) return;
+    if (choice < 0) {
+      await _showTracks();
     } else {
-      final cue = firstCue;
-      setState(() => _follow = true);
-      await _runAudio(() async {
-        if (cue.track != _track || !_ready) {
-          await _saveProgress();
-          await _loadTrack(cue.track, positionMs: cue.startMs, play: _playing);
-        } else {
-          await _seekWithinTrack(cue.startMs);
-          _followCue(jump: true);
-        }
-      });
+      await _goChapter(choice);
     }
   }
 
@@ -1165,11 +1576,13 @@ class _ReaderScreenState extends State<ReaderScreen>
   @override
   void dispose() {
     _disposed = true;
+    widget.passages?.removeListener(_passagesChanged);
     _acceptEvents = false;
     WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_handleReaderKey);
     widget.appearance.removeListener(_appearanceChanged);
     _saveTimer?.cancel();
+    _clearSleep();
     _controlsTimer?.cancel();
     _fullscreenHintTimer?.cancel();
     _toolbarFocus.dispose();
@@ -1197,10 +1610,60 @@ class _ReaderScreenState extends State<ReaderScreen>
     super.dispose();
   }
 
+  bool _showBooks = false;
+  bool _hideDesk = false;
+  bool get _hasDesk =>
+      widget.switchBook != null && !_fullscreen && useReadingDesk(context);
+
+  Widget _desk(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final width = (MediaQuery.sizeOf(context).width * .29).clamp(222.0, 312.0);
+    return Material(
+      color: colors.surfaceContainerLow,
+      child: SizedBox(
+        width: width,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 16, 12, 6),
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Chapters')),
+                    ButtonSegment(value: true, label: Text('Books')),
+                  ],
+                  selected: {_showBooks},
+                  onSelectionChanged: (s) =>
+                      setState(() => _showBooks = s.first),
+                ),
+              ),
+              Expanded(
+                child: _showBooks
+                    ? DeskRail(
+                        books: widget.shelf,
+                        selected:
+                            widget.selectedItem ?? ShelfItem(local: _book),
+                        onSelect: (book) {
+                          if (!_closing) unawaited(_close(switchTo: book));
+                        },
+                      )
+                    : _contents(rail: true, select: _goChapter),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final showDesk =
-        widget.switchBook != null && !_fullscreen && useReadingDesk(context);
+    final showDesk = _hasDesk && !_hideDesk;
     return PopScope<void>(
       canPop: _allowPop && !_fullscreen && !_fullscreenChanging,
       onPopInvokedWithResult: (didPop, _) {
@@ -1208,14 +1671,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       },
       child: Row(
         children: [
-          if (showDesk)
-            DeskRail(
-              books: widget.shelf,
-              selected: widget.selectedItem ?? ShelfItem(local: _book),
-              onSelect: (book) {
-                if (!_closing) unawaited(_close(switchTo: book));
-              },
-            ),
+          if (showDesk) _desk(context),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) => MediaQuery(
@@ -1384,6 +1840,23 @@ class _ReaderScreenState extends State<ReaderScreen>
           ),
         ),
         actions: [
+          if (widget.passages != null &&
+              MediaQuery.sizeOf(context).width >= 360)
+            IconButton(
+              tooltip: 'Saved passages',
+              onPressed: () => _withControls(_showPassages),
+              icon: const Icon(Icons.bookmark_border_rounded),
+            ),
+          if (_hasDesk)
+            IconButton(
+              tooltip: _hideDesk ? 'Show sidebar' : 'Hide sidebar',
+              icon: Icon(
+                _hideDesk
+                    ? Icons.view_sidebar_outlined
+                    : Icons.menu_open_rounded,
+              ),
+              onPressed: () => setState(() => _hideDesk = !_hideDesk),
+            ),
           if (widget.syncStatus case final status?)
             ValueListenableBuilder<SyncState>(
               valueListenable: status,
@@ -1395,7 +1868,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                   ),
                   SyncState.offline => (
                     Icons.cloud_off_outlined,
-                    'Saved locally. Reopen online to sync.',
+                    'Saved on this device. Sync will retry.',
                   ),
                   SyncState.conflict => (
                     Icons.sync_problem_outlined,
@@ -1411,6 +1884,18 @@ class _ReaderScreenState extends State<ReaderScreen>
                           .showSnackBar(SnackBar(content: Text(message))),
                 );
               },
+            ),
+          if (MediaQuery.sizeOf(context).width >= 455)
+            IconButton(
+              tooltip: _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
+              onPressed: _fullscreenChanging || _closing
+                  ? null
+                  : () => _setFullscreen(!_fullscreen),
+              icon: Icon(
+                _fullscreen
+                    ? Icons.fullscreen_exit_rounded
+                    : Icons.fullscreen_rounded,
+              ),
             ),
           IconButton(
             tooltip: 'Appearance',
@@ -1434,6 +1919,10 @@ class _ReaderScreenState extends State<ReaderScreen>
               _releaseControls();
               if (value == 'fullscreen') {
                 unawaited(_setFullscreen(!_fullscreen));
+              } else if (value == 'passages') {
+                unawaited(_withControls(_showPassages));
+              } else if (value == 'timer') {
+                unawaited(_withControls(_showSleep));
               } else if (value == 'chapters') {
                 unawaited(_withControls(_showChapters));
               } else if (value == 'previousSentence' ||
@@ -1459,11 +1948,24 @@ class _ReaderScreenState extends State<ReaderScreen>
                   _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
                 ),
               ),
+              if (widget.passages != null)
+                PopupMenuItem(
+                  value: 'passages',
+                  child: _menuEntry(Icons.bookmarks_outlined, 'Saved passages'),
+                ),
               PopupMenuItem(
                 value: 'chapters',
                 enabled: _chapters.isNotEmpty,
                 child: _menuEntry(Icons.toc_rounded, 'Chapters'),
               ),
+              if (_hasAudio)
+                PopupMenuItem(
+                  value: 'timer',
+                  child: _menuEntry(
+                    Icons.bedtime_outlined,
+                    _timerSet ? 'Sleep · $_timerLabel' : 'Sleep timer',
+                  ),
+                ),
               PopupMenuItem(
                 value: 'tracks',
                 enabled: _hasAudio && !_loading,
@@ -1641,6 +2143,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                             notification.direction != ScrollDirection.idle) ||
                         (notification is ScrollStartNotification &&
                             notification.dragDetails != null)) {
+                      if (_browsingChapter != null) {
+                        setState(() => _browsingChapter = null);
+                      }
                       _pauseFollow();
                     }
                     return false;
@@ -1759,6 +2264,14 @@ class _ReaderScreenState extends State<ReaderScreen>
       offset += run.text.length;
     }
     Widget text = ReadingMarker(
+      saved: [
+        for (final mark
+            in widget.passages?.highlights(block.id) ?? const <Passage>[])
+          TextRange(start: mark.start, end: mark.end),
+      ],
+      savedColor: theme.brightness == Brightness.dark
+          ? const Color(0x555cbfbb)
+          : const Color(0x4724ab9b),
       key: block.id == _cue?.blockId ? _activeTextKey : null,
       color: range == null
           ? Colors.transparent
@@ -1857,13 +2370,12 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   Widget _buildControls(BuildContext context) {
     final enabled = _hasAudio && !_loading && !_closing;
-    final duration = _timelineDurationMs;
-    final position = _timelinePositionMs;
-    final displayed = _dragMs ?? position;
-    final seekEnabled = enabled && duration != null && duration > 0;
-    final skipEnabled =
-        enabled &&
-        (_preferences.timelineMode == TimelineMode.file || seekEnabled);
+    final range = _dragRange ?? _range;
+    final displayed =
+        _dragMs ??
+        (range.mode == TimelineMode.file
+            ? _positionMs
+            : (_absolute ?? 0) - range.origin);
     final colors = Theme.of(context).colorScheme;
     final short = MediaQuery.sizeOf(context).height < 480;
     return Material(
@@ -1871,47 +2383,51 @@ class _ReaderScreenState extends State<ReaderScreen>
       shape: Border(top: BorderSide(color: colors.outlineVariant, width: .7)),
       child: SafeArea(
         top: false,
-        minimum: EdgeInsets.fromLTRB(16, 0, 16, short ? 0 : 10),
+        minimum: EdgeInsets.fromLTRB(10, short ? 0 : 6, 10, short ? 0 : 10),
         child: Center(
           heightFactor: 1,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 740),
+            constraints: const BoxConstraints(maxWidth: 770),
             child: LayoutBuilder(
-              builder: (context, constraints) {
-                final horizontal =
-                    short && constraints.maxWidth >= 580 && _hasAudio;
+              builder: (context, c) {
+                final horizontal = short && c.maxWidth >= 640 && _hasAudio;
+                final compact = c.maxWidth < 364;
                 final transport = _transport(
                   enabled,
-                  skipEnabled,
-                  short,
-                  showTracks: !horizontal && constraints.maxWidth >= 500,
+                  short || compact,
+                  compact,
                 );
-                final timeline = _timelineBar(duration, displayed, seekEnabled);
+                final chapter = _chapterRow(
+                  showSentences: c.maxWidth >= 470 && !horizontal,
+                  compact: compact,
+                  range: range,
+                  short: short,
+                );
+                final bar = _timelineBar(
+                  range,
+                  displayed,
+                  enabled && range.duration != null,
+                );
                 if (horizontal) {
                   return Row(
                     children: [
                       Expanded(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _chapterRow(
-                              showSentences: constraints.maxWidth >= 660,
-                            ),
-                            timeline,
-                          ],
+                          children: [chapter, bar],
                         ),
                       ),
-                      const SizedBox(width: 20),
-                      SizedBox(width: 284, child: transport),
+                      const SizedBox(width: 12),
+                      SizedBox(width: 354, child: transport),
                     ],
                   );
                 }
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _chapterRow(showSentences: constraints.maxWidth >= 352),
+                    chapter,
                     if (_hasAudio) ...[
-                      timeline,
+                      bar,
                       if (!short) const SizedBox(height: 4),
                       transport,
                     ],
@@ -1925,10 +2441,27 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  Widget _chapterRow({required bool showSentences}) {
-    final colors = Theme.of(context).colorScheme;
+  Widget _chapterRow({
+    required bool showSentences,
+    required bool compact,
+    required _SeekRange range,
+    required bool short,
+  }) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final small = compact || short;
+    final preview = _dragMs == null
+        ? null
+        : range.mode == TimelineMode.file
+        ? TimelinePosition(range.track, _dragMs!)
+        : _timeline.seek(range.origin + _dragMs!);
+    final target = preview == null
+        ? null
+        : _index.forAudio(preview.track, preview.positionMs);
+    final span = _span;
     return Row(
       children: [
+        if (compact && _hasAudio) _speedButton(!_loading && !_closing),
         Expanded(
           child: Tooltip(
             message: 'Chapters',
@@ -1936,35 +2469,73 @@ class _ReaderScreenState extends State<ReaderScreen>
               onTap: _chapters.isEmpty
                   ? null
                   : () => _withControls(_showChapters),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
+                constraints: BoxConstraints(minHeight: short ? 42 : 52),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.format_list_bulleted_rounded,
-                      size: 21,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Flexible(
+                    if (!compact) ...[
+                      const SizedBox(width: 6),
+                      Icon(Icons.toc_rounded, color: colors.primary, size: 23),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
                       child: ValueListenableBuilder(
                         valueListenable: _positions.itemPositions,
-                        builder: (context, _, child) => Text(
-                          _chapters.isEmpty
+                        builder: (context, _, child) {
+                          final current = target ?? _currentChapter;
+                          final title = preview != null && target == null
+                              ? _book.tracks[preview.track].title
+                              : _chapters.isEmpty
                               ? _book.title
-                              : _chapters[_currentChapter].title,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                              : _chapters[current].title;
+                          final showLeft =
+                              span != null &&
+                              _absolute != null &&
+                              preview == null &&
+                              _sounding == current &&
+                              !small;
+                          final left = showLeft
+                              ? '  ·  ${readerTime(span.listeningMsLeft(_absolute!, _speed))} left'
+                              : '';
+                          final status = preview != null
+                              ? 'Seek to ${readerTime(preview.positionMs)} · File ${preview.track + 1}'
+                              : _timerSet
+                              ? 'Sleep · $_timerLabel'
+                              : _chapters.isEmpty
+                              ? 'Reading'
+                              : 'Chapter ${current + 1} of ${_chapters.length}$left';
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                status,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.primary,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: .3,
+                                ),
+                              ),
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'ReaderSerif',
+                                  fontSize: small ? 15 : 17,
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.onSurface,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.expand_more_rounded, size: 17),
+                    const Icon(Icons.expand_more_rounded, size: 18),
                   ],
                 ),
               ),
@@ -1975,51 +2546,81 @@ class _ReaderScreenState extends State<ReaderScreen>
           _sentenceButton(false),
           _sentenceButton(true),
         ],
-        const SizedBox(width: 8),
         if (_book.cues.isNotEmpty)
-          Tooltip(
-            message: !_follow
-                ? 'Resume following'
-                : _cue == null
-                ? 'No aligned text at this position'
-                : 'Pause following',
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                foregroundColor: _follow ? colors.primary : colors.onPrimary,
-                backgroundColor: _follow ? null : colors.primary,
-                textStyle: Theme.of(context).textTheme.labelLarge
-                    ?.copyWith(fontWeight: FontWeight.w600, fontSize: 13),
-              ),
-              onPressed: () {
-                setState(() => _follow = !_follow);
+          Builder(
+            builder: (context) {
+              final label = !_follow
+                  ? 'Resume following'
+                  : _cue == null
+                  ? 'No aligned text at this position'
+                  : 'Pause following';
+              void toggle() {
+                setState(() {
+                  _follow = !_follow;
+                  _browsingChapter = null;
+                });
                 if (_follow) _followCue(jump: true);
-              },
-              icon: Icon(
+              }
+
+              final icon = Icon(
                 _follow ? Icons.graphic_eq_rounded : Icons.my_location_rounded,
-                size: 18,
-              ),
-              label: Text(_follow ? 'Following' : 'Resume'),
-            ),
+                size: 20,
+              );
+              if (small) {
+                return IconButton.filledTonal(
+                  tooltip: label,
+                  onPressed: toggle,
+                  icon: icon,
+                );
+              }
+              return Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Tooltip(
+                  message: label,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      backgroundColor: _follow
+                          ? colors.primaryContainer
+                          : colors.primary,
+                      foregroundColor: _follow
+                          ? colors.onPrimaryContainer
+                          : colors.onPrimary,
+                    ),
+                    onPressed: toggle,
+                    icon: icon,
+                    label: Text(_follow ? 'Following' : 'Resume'),
+                  ),
+                ),
+              );
+            },
           )
         else
-          Text(
-            _hasAudio ? 'No timing' : 'Text only',
-            style: TextStyle(color: colors.onSurfaceVariant),
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Text(
+              _hasAudio ? 'No timing' : 'Text only',
+              style: theme.textTheme.labelMedium,
+            ),
           ),
+        if (compact && _hasAudio) _timerButton(),
       ],
     );
   }
 
-  Widget _timelineBar(int? duration, int? displayed, bool enabled) {
+  Widget _timelineBar(_SeekRange range, int? displayed, bool enabled) {
+    final duration = range.duration;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final remaining = duration == null || displayed == null
         ? null
         : math.max(0, duration - displayed);
-    final book = _preferences.timelineMode == TimelineMode.book;
-    final mode = book ? 'Book' : 'File ${_track + 1}';
+    final mode = switch (range.mode) {
+      TimelineMode.book => 'Book',
+      TimelineMode.file => 'File ${range.track + 1}',
+      TimelineMode.chapter => 'Chapter',
+    };
     final total = duration == null ? 'Unavailable' : _time(duration);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2040,22 +2641,45 @@ class _ReaderScreenState extends State<ReaderScreen>
               thumbColor: colors.primary,
               padding: const EdgeInsets.symmetric(horizontal: 6),
             ),
-            child: Slider(
-              label: displayed == null ? 'Unavailable' : _time(displayed),
-              value: (displayed ?? 0)
-                  .clamp(0, math.max(1, duration ?? 0))
-                  .toDouble(),
-              max: math.max(1, duration ?? 0).toDouble(),
-              onChanged: enabled
-                  ? (value) => setState(() => _dragMs = value.round())
-                  : null,
-              onChangeEnd: enabled
-                  ? (value) {
-                      setState(() => _dragMs = null);
-                      unawaited(_seek(value.round()));
-                    }
-                  : null,
-              semanticFormatterCallback: (value) => _time(value.round()),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Slider(
+                  label: displayed == null ? 'Unavailable' : _time(displayed),
+                  value: (displayed ?? 0)
+                      .clamp(0, math.max(1, duration ?? 0))
+                      .toDouble(),
+                  max: math.max(1, duration ?? 0).toDouble(),
+                  onChanged: enabled
+                      ? (value) => setState(() {
+                          _dragRange ??= range;
+                          _dragMs = value.round();
+                        })
+                      : null,
+                  onChangeEnd: enabled
+                      ? (value) {
+                          final frozen = _dragRange ?? range;
+                          setState(() {
+                            _dragMs = null;
+                            _dragRange = null;
+                          });
+                          unawaited(_seek(value.round(), frozen));
+                        }
+                      : null,
+                  semanticFormatterCallback: (value) => _time(value.round()),
+                ),
+                if (range.mode == TimelineMode.book && duration != null)
+                  IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ChapterMarks(
+                        _spans,
+                        duration,
+                        colors.surface,
+                        Directionality.of(context),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -2087,6 +2711,10 @@ class _ReaderScreenState extends State<ReaderScreen>
                     PopupMenuItem(
                       value: TimelineMode.book,
                       child: Text('Whole book'),
+                    ),
+                    PopupMenuItem(
+                      value: TimelineMode.chapter,
+                      child: Text('Current chapter'),
                     ),
                     PopupMenuItem(
                       value: TimelineMode.file,
@@ -2136,118 +2764,93 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  Widget _transport(
-    bool enabled,
-    bool skipEnabled,
-    bool short, {
-    required bool showTracks,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    final diameter = short ? 52.0 : 62.0;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        PopupMenuButton<double>(
-          tooltip: 'Playback speed',
-          initialValue: _speed,
-          enabled: enabled,
-          onOpened: _holdControls,
-          onCanceled: _releaseControls,
-          onSelected: (speed) {
-            _releaseControls();
-            unawaited(_changeSpeed(speed));
-          },
-          itemBuilder: (context) => [
-            for (final speed in const [
-              0.5,
-              0.75,
-              1.0,
-              1.25,
-              1.5,
-              1.75,
-              2.0,
-              2.5,
-              3.0,
-            ])
-              PopupMenuItem(
-                value: speed,
-                child: Text('${_speedLabel(speed)}×'),
-              ),
-          ],
-          child: SizedBox.square(
-            dimension: 48,
-            child: Center(
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  shape: StadiumBorder(
-                    side: BorderSide(color: colors.outlineVariant),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      '${_speedLabel(_speed)}×',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+  Widget _speedButton(bool enabled) => TextButton(
+    style: TextButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+    ),
+    onPressed: enabled ? () => _withControls(_showSpeed) : null,
+    child: Tooltip(
+      message: 'Playback speed',
+      child: SizedBox(
+        width: 44,
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${_speedLabel(_speed)}×',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
             ),
           ),
         ),
-        if (showTracks)
-          IconButton(
-            tooltip: 'Previous track',
-            onPressed: enabled && _track > 0
-                ? () => _changeTrack(_track - 1)
-                : null,
-            icon: const Icon(Icons.skip_previous_rounded),
-          ),
-        _skipButton(false, skipEnabled),
-        SizedBox.square(
-          dimension: diameter,
-          child: IconButton.filled(
-            tooltip: _playing ? 'Pause' : 'Play',
-            onPressed: enabled ? _togglePlayback : null,
-            iconSize: short ? 32 : 37,
-            icon: _loading
-                ? const SizedBox.square(
-                    dimension: 26,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(_playing ? Icons.pause : Icons.play_arrow),
-          ),
-        ),
-        _skipButton(true, skipEnabled),
-        if (showTracks)
-          IconButton(
-            tooltip: 'Next track',
-            onPressed: enabled && _track + 1 < _book.tracks.length
-                ? () => _changeTrack(_track + 1)
-                : null,
-            icon: const Icon(Icons.skip_next_rounded),
-          ),
-        IconButton(
-          tooltip: _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
-          onPressed: _fullscreenChanging || _closing
+      ),
+    ),
+  );
+
+  Widget _timerButton() => IconButton(
+    tooltip: _timerSet ? 'Sleep timer · $_timerLabel' : 'Sleep timer',
+    onPressed: () => _withControls(_showSleep),
+    icon: Badge(
+      isLabelVisible: _timerSet,
+      backgroundColor: Theme.of(context).colorScheme.primary,
+      child: Icon(
+        _timerSet ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+        size: 22,
+      ),
+    ),
+  );
+
+  Widget _chapterButton(bool forward) {
+    return ValueListenableBuilder(
+      valueListenable: _positions.itemPositions,
+      builder: (context, _, child) {
+        final dest = _currentChapter + (forward ? 1 : -1);
+        return IconButton(
+          tooltip: forward ? 'Next chapter' : 'Previous chapter',
+          onPressed:
+              _loading || _closing || dest < 0 || dest >= _chapters.length
               ? null
-              : () => _setFullscreen(!_fullscreen),
+              : () => _goChapter(dest),
           icon: Icon(
-            _fullscreen
-                ? Icons.fullscreen_exit_rounded
-                : Icons.fullscreen_rounded,
-            size: 28,
+            forward ? Icons.skip_next_rounded : Icons.skip_previous_rounded,
+            size: 27,
           ),
+        );
+      },
+    );
+  }
+
+  Widget _transport(bool enabled, bool short, bool compact) {
+    final diameter = short ? 50.0 : 60.0;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 550),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            if (!compact) _speedButton(enabled),
+            _chapterButton(false),
+            _skipButton(false, enabled),
+            SizedBox.square(
+              dimension: diameter,
+              child: IconButton.filled(
+                tooltip: _playing ? 'Pause' : 'Play',
+                onPressed: enabled ? _togglePlayback : null,
+                iconSize: short ? 30 : 36,
+                icon: _loading
+                    ? const SizedBox.square(
+                        dimension: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(_playing ? Icons.pause : Icons.play_arrow),
+              ),
+            ),
+            _skipButton(true, enabled),
+            _chapterButton(true),
+            if (!compact) _timerButton(),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -2282,11 +2885,44 @@ class _ReaderScreenState extends State<ReaderScreen>
   static String _speedLabel(double speed) =>
       speed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
-  static String _time(int milliseconds) {
-    final seconds = math.max(0, milliseconds) ~/ 1000;
-    final minutes = seconds ~/ 60;
-    final remainder = (seconds % 60).toString().padLeft(2, '0');
-    if (minutes < 60) return '$minutes:$remainder';
-    return '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}:$remainder';
+  static String _time(int milliseconds) => readerTime(milliseconds);
+}
+
+class _ChapterMarks extends CustomPainter {
+  const _ChapterMarks(this.spans, this.duration, this.color, this.direction);
+  final List<ChapterSpan?> spans;
+  final int duration;
+  final Color color;
+  final TextDirection direction;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (duration <= 0 || size.width <= 12) return;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2;
+    double? last;
+    for (final span in spans) {
+      if (span == null) continue;
+      final x = 6 + (size.width - 12) * span.start / duration;
+      if (x < 12 ||
+          x > size.width - 12 ||
+          (last != null && (x - last).abs() < 6)) {
+        continue;
+      }
+      final dx = direction == TextDirection.ltr ? x : size.width - x;
+      canvas.drawLine(
+        Offset(dx, size.height / 2 - 2),
+        Offset(dx, size.height / 2 + 2),
+        paint,
+      );
+      last = x;
+    }
   }
+
+  @override
+  bool shouldRepaint(_ChapterMarks old) =>
+      old.spans != spans ||
+      old.color != color ||
+      old.duration != duration ||
+      old.direction != direction;
 }

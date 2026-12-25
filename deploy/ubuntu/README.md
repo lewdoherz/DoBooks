@@ -20,8 +20,8 @@ Budget for originals in /srv, private snapshots and expanded assets in /var, plu
 Upload just the Ubuntu tarball by SFTP to your home directory. Compare its SHA-256 against the local checksum list. From a regular login with sudo access, in a fresh directory, run the following commands. The installer creates the service account and sets the logged-in user as upload owner. It starts or restarts only DoBooks. Re-running it replaces the service files.
 
 ```bash
-sha256sum DoBooks-0.10.0-ubuntu-x64.tar.gz
-tar xzf DoBooks-0.10.0-ubuntu-x64.tar.gz
+sha256sum DoBooks-0.12.0-ubuntu-x64.tar.gz
+tar xzf DoBooks-0.12.0-ubuntu-x64.tar.gz
 cd dobooks
 sudo ./install.sh "$(id -un)"
 sudo systemctl status dobooks --no-pager
@@ -93,6 +93,8 @@ Copy the entire line into **Online library → Library invite** and tap **Connec
 
 The unit enables `--sync-progress`. Readers exchange track and position on book open and save. Changes made offline are checked against the server when the book reconnects. If two readers changed position independently, choose which place to keep on reopening. Back up /var/lib/dobooks securely to preserve positions and registrations. Replacing a book package creates a separate server position for the new revision. The original .abook files stay read-only.
 
+On 0.12 and later, the same flag also shares bookmarks, highlights and notes with all devices paired to this library. Update both the server and the installed `backup.py` to include `passages-<revision>.json` in encrypted snapshots. Keep the existing configuration and registration directories. An older client can keep using progress sync.
+
 ## Encrypted nightly backups
 
 Install `age` on Ubuntu. On a trusted recovery machine, create a dedicated key with `age-keygen -o recovery.key` or use a protected existing recovery key. Keep the secret on the recovery machine and store a second copy securely elsewhere. Transfer only the public recipient file to the server. Each line should contain a public age recipient or an SSH public key.
@@ -103,7 +105,7 @@ sudo systemctl list-timers dobooks-backup.timer
 sudo journalctl -u dobooks-backup.service -n 10 --no-pager
 ```
 
-The installer makes the first encrypted snapshot and enables the timer at 20:35 UTC every day. A missed run is caught up at boot. The service keeps 14 completed snapshots under `/var/backups/dobooks`, including the source packages, uploaded books, server identity, registrations and reading positions. Incomplete uploads, pairing requests, logs and regenerated caches are excluded. Unchanged books use hard links to checked encrypted objects when recipients are unchanged. Each snapshot directory is complete. Rotation is performed only after the next snapshot is written. Check unit failures and disk capacity regularly.
+The installer makes the first encrypted snapshot and enables the timer at 20:35 UTC every day. A missed run is caught up at boot. The service keeps 14 completed snapshots under `/var/backups/dobooks`, including the source packages, uploaded books, server identity, registrations, reading positions and saved passages. Incomplete uploads, pairing requests, logs and regenerated caches are excluded. Unchanged books use hard links to checked encrypted objects when recipients are unchanged. Each snapshot directory is complete. Rotation is performed only after the next snapshot is written. Check unit failures and disk capacity regularly.
 
 These snapshots reside on the same VPS. Copy a complete dated directory to a separate trusted machine to protect against disk or server loss. Preserve the directory name. Its contents include encrypted books and encrypted metadata with checksums. Never upload a decryption key to the server.
 

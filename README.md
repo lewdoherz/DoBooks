@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.11.0 preview** brings local books and a paired online library together. Search by title or author, resume across devices and download an offline copy from the same shelf. See the [0.11.0 notes](RELEASE_0.11.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.12.0 preview** adds a searchable chapter list, chapter timing, a sleep timer and synced bookmarks, highlights and notes. Local and online books share one shelf. See the [0.12.0 notes](RELEASE_0.12.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.11.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.12.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -20,13 +20,13 @@ Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision, measu
 4. Press **Import and read**. The package contains the ebook text, illustrations, encoded audio and timing. Source files are left intact. Copy the package to another computer or Android device for playback.
 5. **Android:** transfer the `.abook`, press **Open reading book**, and select it with the document picker. Android imports and plays prepared books only; it contains no Python, transcription worker, speech models, translation, or secondary subtitle controls.
 
-Playback includes play/pause, seeking, speed, track selection, ebook chapter navigation, automatic track advancement, and per-device resume positions. **Word**, **Phrase**, and **Sentence** choose the visual highlight range. Phrase/sentence ranges expand around a genuinely timed word; they are not separately measured speech boundaries.
+Playback includes play/pause, seeking, speed, track selection, chapter navigation, automatic track advancement and resume across paired devices. **Word**, **Phrase** and **Sentence** set the spoken highlight range. Phrase and sentence boundaries expand around a timed word.
 
-Following keeps the active word visible, including inside paragraphs longer than the screen. Manual scrolling pauses following without changing the audio position. Tap **Resume** to return to the narration. Unaligned intervals clear the highlight. **Alignment details** reports matched recognized words and preparation warnings.
+Following keeps the active word visible, including inside paragraphs longer than the screen. Manual scrolling pauses following without changing the audio position. Tap **Resume following** to return to the narration. Unaligned intervals clear the highlight. **Alignment details** reports matched recognized words and preparation warnings.
 
-Tap the chapter name above the scrubber to jump between chapters. Tap the book title at the top to open the audio track list, including previous and next track controls. On wider screens, the player also shows these buttons alongside the 15-second skips.
+Tap the chapter name above the slider to search by title or number. Larger screens have a collapsible sidebar for chapters and books. A timed chapter jumps to its first matched word. Opening an untimed chapter lets you read without moving the audio. Tap the book title for audio files. The player includes previous and next chapter, 15-second skips, playback from 0.5× to 3× and a sleep timer for 5–60 minutes or the end of a timed chapter. On Windows use Space to play or pause, Left and Right to skip and Ctrl plus either arrow to change chapters.
 
-Select a word or passage (long press on Android, select and right-click on Windows) and choose **Listen from here**. The first timed word in the selected portion of the starting paragraph starts playback and restores following. An untimed selection leaves playback where it was. **Previous sentence** and **Next sentence** work across files and preserve play/pause state. The back button restarts the current sentence after 1.5 seconds. Both commands are in **More reader options** and appear beside the chapter name when space allows. Existing packages work without reprocessing.
+Select text by long press on Android or select and right-click on Windows. **Listen from here** starts at the first matched word in the selection. **Highlight** saves the selection. **Add note** attaches a note. Open **Saved passages** with the bookmark button or **More reader options** to save the current audio position, jump back, edit a note or remove an entry. A 0.12 server with progress sync enabled shares saved passages between devices paired to that library. Older servers keep them on this device. **Previous sentence** and **Next sentence** remain available in **More reader options**.
 
 On Android, Media3 keeps playback running when you leave the app or turn off the screen. Use system media controls to pause and resume. Closing the reader or dismissing the app from Recents ends the session. Reopening a book restores progress in a paused state.
 
@@ -50,17 +50,17 @@ The [Fast implementation notes](worker/fast/README.md) describe build tools, ups
 
 Tap **Aa** in the library or reader. The **Page** tab controls the theme, typography and audio timeline. The **Highlight** tab previews the highlight range, style and color. Changes apply immediately and are saved on this device.
 
-- **System**, **Light**, or **Dark** theme.
+- **Classic**, **Sepia** or **Ocean** palette with **System**, **Light** or **Dark** theme.
 - System font, PT Serif, PT Sans, or IBM Plex Mono, with a **14–40** font-size range and compact, regular or relaxed line spacing. New installations start with PT Serif and a honey-colored word highlight. Existing saved fonts and colors are preserved.
 - **Reading width:** **Standard** keeps the existing centered column and margins, **Wide** expands the column, and **Full width** uses the available window width with small edge padding. This applies in both windowed and fullscreen reading; narrow screens retain their existing padding.
 - **Highlight style:** Background, Underline, Text color, or No color. Color styles offer presets or a custom `#RRGGBB` color, with contrast adjustment where necessary. Dark mode shades the chosen background color to keep the spoken words white. Switching back to light mode restores the original highlight color.
 - **Bold spoken text:** an independent switch that combines with any color style. Choose No color for bold alone, or disable bold while retaining the chosen color. Ebook italics, underlining and heavier weights are preserved. Existing bold-only settings automatically become No color with bold enabled.
 - Word, phrase, or sentence highlight range.
-- Whole-book or current-file timeline.
+- Whole-book, current-chapter or current-file timeline.
 
-**Whole book** is the default clock. Under the slider, elapsed time appears on the left, the timeline and total duration in the center, and time remaining on the right. Tap the center label to switch to **Current file**. Whole-book seeking and ±15-second jumps cross file boundaries while retaining play/pause state and playback speed. After the last file finishes, the clock stays at the end until you replay or seek.
+**Whole book** is the default timeline. Tap the center label below the slider to change it. The marks on the book timeline show timed chapters. Drag to preview the target and release to seek. Whole-book seeking crosses file boundaries and preserves speed and play/pause state.
 
-These are audiobook positions and recorded durations, not accumulated listening statistics or speed-adjusted estimates. If any track duration is unknown, the whole-book total is explicitly unavailable rather than an incorrect partial sum.
+The slider shows recorded time. The chapter header estimates listening time left at the current speed. If the book duration or chapter boundaries are unavailable, the slider can use file time.
 
 ## Fullscreen reading
 
@@ -103,9 +103,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.11.0/DoBooks-0.11.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.12.0/DoBooks-0.12.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.11.0/DoBooks-Preview-0.11.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.12.0/DoBooks-Preview-0.12.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
