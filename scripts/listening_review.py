@@ -65,6 +65,20 @@ def build(package, sheet, seed):
         rows = list(reader)
         fields = reader.fieldnames
     require(0 < len(rows) <= 150, 'Choose 1 to 150 review rows for one book')
+    require(fields and len(fields) == len(set(fields)) and 'model_start_ms' not in fields,
+            'Use a blank human sheet without model labels')
+    seen = set()
+    for row in rows:
+        coord = (int(row['track']), row['block_id'], int(row['start_utf16']), int(row['end_utf16']))
+        require(coord not in seen and None not in row, 'Duplicate or malformed review row')
+        seen.add(coord)
+        if 'group' not in fields:
+            # Older Hybrid sheets used an exact two-second hint. Coarsen it
+            # before choosing windows or including the row in a browser page.
+            hint = int(row['seek_ms'])
+            require(0 <= coord[0] < len(durations) and 0 <= hint < durations[coord[0]],
+                    'Invalid seek position')
+            row['seek_ms'] = str(min((hint+500)//1000, (durations[coord[0]]-1)//1000)*1000)
     require(all(r['source_sha256'] == source and r['human_start_ms'] == '' for r in rows),
             'Use a blank review sheet for this edition')
     randomizer = random.Random(seed)

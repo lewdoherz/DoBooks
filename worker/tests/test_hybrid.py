@@ -111,6 +111,79 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(result['median_signed_ms'], 20)
         self.assertEqual(absent, 0)
 
+    def test_review_counts_and_variant_exclusion(self):
+        added = {(0, 'r', n, n+1): dict(startMs=100+n) for n in range(5)}
+        rows = [dict(source_sha256='s', track='0', block_id='r', start_utf16=str(n),
+                     end_utf16=str(n+1), model_start_ms=value)
+                for n, value in enumerate(['80', 'absent', 'variant', '', '124'])]
+        tracks = [dict(durationMs=200)]
+
+        def review(labels):
+            return benchmark.review_scores(labels, 's', added, tracks, 'model_start_ms')
+
+        result = review(rows)
+        self.assertEqual(result['timing']['count'], 2)
+        self.assertEqual(result['timing']['median_abs_ms'], 20)
+        self.assertEqual(result['timing']['median_signed_ms'], 0)
+        self.assertEqual([result[k] for k in ('rows', 'absent', 'variants', 'uncertain')],
+                         [5, 1, 1, 1])
+        for invalid in [rows + [rows[3]], [dict(rows[3], track='2')],
+                        [dict(rows[3], human_start_ms='12')], [dict(rows[3], model_start_ms='-1')],
+                        [dict(rows[1], model_start_ms='maybe')]]:
+            with self.assertRaises(ValueError):
+                review(invalid)
+
+    def test_review_sheet_refuses_duplicate_columns_or_empty_files(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'sheet.csv'
+            for text in ('', 'human_start_ms\n', 'human_start_ms,human_start_ms\n1,2\n'):
+                path.write_text(text, encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    benchmark.score_sheet(path, 's', {}, [], 'human_start_ms')
+
+    def test_review_lead_in_hides_subsecond_predictions(self):
+        self.assertEqual(benchmark.review_seek(5), 0)
+        self.assertEqual(benchmark.review_seek(5102), benchmark.review_seek(5362))
+        for onset in range(0, 32000, 7):
+            seek = benchmark.review_seek(onset)
+            self.assertEqual(seek % 1000, 0)
+            self.assertLessEqual(seek, onset)
+            self.assertLessEqual(onset-seek, 2500)
+
+    def test_blind_session_coarsens_legacy_hints_and_rejects_mixed_rows(self):
+        import csv
+        import zipfile
+        import listening_review
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root/'source.abook'
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr('book.json', json.dumps(dict(
+                    schemaVersion=1, tracks=[dict(path='a', durationMs=10000)], cues=[],
+                    blocks=[dict(id='p', runs=[dict(text='one two')])])))
+                archive.writestr('a', b'fixture')
+            fingerprint = listening_review.read(package)[0]
+            sheet = root/'review.csv'
+            row = dict(source_sha256=fingerprint, track='0', block_id='p', start_utf16='0',
+                       end_utf16='3', seek_ms='4321', human_start_ms='')
+
+            def build(*rows):
+                with sheet.open('w', newline='', encoding='utf8') as out:
+                    writer = csv.DictWriter(out, fieldnames=list(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(rows)
+                with patch.object(listening_review, 'excerpt', return_value='clip'):
+                    return listening_review.build(package, sheet, 101)
+
+            data = build(row)
+            self.assertEqual(data['items'][0]['row'][data['fields'].index('seek_ms')], '4000')
+            self.assertEqual(build(dict(row, seek_ms='4000')), data)
+            with self.assertRaises(ValueError):
+                build(row, row)
+            with self.assertRaises(ValueError):
+                build(dict(row, model_start_ms='6440'))
+
     def run_preparation(self, failure=None):
         blocks, ref, fast = fixture()
         ebook = Ebook('Test', '', blocks, {}, [])

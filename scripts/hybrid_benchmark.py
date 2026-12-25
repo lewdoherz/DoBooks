@@ -83,24 +83,53 @@ def read_book(path):
         return json.loads(f.read('book.json'))
 
 
-def score(labels, fingerprint, added, tracks, field='human_start_ms'):
-    labeled, missed, seen = [], 0, set()
+def review_scores(labels, fingerprint, added, tracks, field='human_start_ms'):
+    """Validate every row, including blanks. A different wording has no exact onset."""
+    require(field in ('human_start_ms', 'model_start_ms'), 'Unknown reviewer type')
+    other = 'model_start_ms' if field == 'human_start_ms' else 'human_start_ms'
+    labeled, seen = [], set()
+    absent = variants = uncertain = 0
     for row in labels:
-        require(row['source_sha256'] == fingerprint, 'Different source')
-        require(isinstance(row.get(field), str), f'Missing {field}')
-        value = row[field].strip()
-        if not value:
-            continue
+        require(row.get('source_sha256') == fingerprint, 'Different source')
+        require(isinstance(row.get(field), str) and other not in row and None not in row,
+                f'Expected only {field} for labels')
         k = (int(row['track']), row['block_id'], int(row['start_utf16']), int(row['end_utf16']))
         require(k in added and k not in seen, 'Unknown or duplicate label')
         seen.add(k)
-        if value.lower() == 'absent':
-            missed += 1
+        value = row[field].strip().lower()
+        if not value:
+            uncertain += 1
+        elif value == 'absent':
+            absent += 1
+        elif value == 'variant':
+            variants += 1
         else:
             t = int(value)
             require(0 <= t < tracks[k[0]]['durationMs'], 'Label outside track')
             labeled.append(added[k]['startMs']-t)
-    return metrics(labeled), missed
+    return dict(rows=len(seen), timing=metrics(labeled), absent=absent, variants=variants,
+                uncertain=uncertain)
+
+
+def score(labels, fingerprint, added, tracks, field='human_start_ms'):
+    result = review_scores(labels, fingerprint, added, tracks, field)
+    return result['timing'], result['absent']
+
+
+def score_sheet(path, fingerprint, added, tracks, field):
+    with path.open(encoding='utf-8-sig', newline='') as source:
+        reader = csv.DictReader(source)
+        headers = reader.fieldnames or []
+        require(len(headers) == len(set(headers)), 'Duplicate CSV column')
+        result = review_scores(reader, fingerprint, added, tracks, field)
+        require(result['rows'] > 0, 'Empty label sheet')
+        return result
+
+
+def review_seek(onset):
+    # The original fixed 2 s lead-in exposed the exact prediction in the CSV.
+    # Give a rough location even if the reviewer inspects the exported rows.
+    return max(0, ((onset+500)//1000-2)*1000)
 
 
 def render(report):
@@ -120,9 +149,9 @@ def render(report):
     model_review = ''
     if 'model_reference' in report:
         model = report['model_reference']
-        model_review = f"""<h2>Independent model listening review</h2>
-<p>{model['count']} onset labels · {report['model_not_spoken']} marked absent ·
-{report['model_uncertain']} uncertain. Median absolute error {fmt(model['median_abs_ms'])} ms ·
+        model_review = f"""<h2>Model-assisted listening review</h2>
+<p>{model['count']} timed out of {report['model_rows']} rows · {report['model_not_spoken']} absent or substituted ·
+{report['model_variants']} variants · {report['model_uncertain']} uncertain or unmarked. Median absolute error {fmt(model['median_abs_ms'])} ms ·
 95th percentile {fmt(model['p95_abs_ms'])} ms.</p>
 <p>Only words with a discernible onset enter these timing scores. Substituted or omitted
 words are reported separately. This review needs human confirmation.</p>"""
@@ -150,9 +179,10 @@ Agreement with Precision alone cannot establish accuracy.</p>
 <th>Recovered words</th><th>Median (ms)</th><th>95th (ms)</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></section>
 {model_review}<h2>Human listening review</h2>
-<p>{human['count']:,} human onset labels · {report['labeled_not_spoken']:,} marked absent.
+<p>{human['count']:,} timed out of {report['human_rows']:,} rows · {report['labeled_not_spoken']:,} absent or substituted ·
+{report['human_variants']:,} variants · {report['human_uncertain']:,} uncertain or unmarked.
 Median absolute error {fmt(human['median_abs_ms'])} ms · 95th percentile {fmt(human['p95_abs_ms'])} ms.</p>
-<p>Enter track-relative onset times or <code>absent</code> in the last column of
+<p>Enter track-relative onset times, <code>absent</code> or <code>variant</code> in the last column of
 <code>review.csv</code>. Leave uncertain words blank. Run again with <code>--labels</code>
 and a new output directory to score them.</p>
 <small>Seed {report['seed']} · SHA-256 <code>{report['source_sha256']}</code></small></main></html>"""
@@ -179,26 +209,30 @@ def main():
         original = book['cues']
         extra, tests = analyze(book['blocks'], original, other['cues'], args.gaps, args.seed)
         added = {key(c):c for c in extra}
-        human, missed = metrics([]), 0
-        if args.labels:
-            with args.labels.open(encoding='utf-8-sig', newline='') as source:
-                human, missed = score(csv.DictReader(source), fingerprint, added, book['tracks'])
-        result = dict(schema=1, source_sha256=fingerprint, seed=args.seed,
+        result = dict(schema=2, source_sha256=fingerprint, seed=args.seed,
                       precision_count=len(original), added=len(extra),
-                      hybrid_count=len(original)+len(extra), hidden_precision_tests=tests,
-                      human_reference=human, labeled_not_spoken=missed)
-        if args.model_labels:
-            with args.model_labels.open(encoding='utf-8-sig', newline='') as source:
-                rows = list(csv.DictReader(source))
-            model, absent = score(rows, fingerprint, added, book['tracks'], 'model_start_ms')
-            result.update(model_reference=model, model_not_spoken=absent,
-                          model_uncertain=len(rows)-model['count']-absent)
+                      hybrid_count=len(original)+len(extra), hidden_precision_tests=tests)
+        for kind, path in [('human', args.labels), ('model', args.model_labels)]:
+            if kind == 'model' and path is None:
+                continue
+            field = kind + '_start_ms'
+            reviewed = (score_sheet(path, fingerprint, added, book['tracks'], field)
+                        if path else review_scores([], fingerprint, added, book['tracks'], field))
+            result[kind+'_reference'] = reviewed['timing']
+            result[kind+'_rows'] = reviewed['rows']
+            result[kind+'_variants'] = reviewed['variants']
+            result[kind+'_uncertain'] = reviewed['uncertain']
+            result['labeled_not_spoken' if kind == 'human' else 'model_not_spoken'] = reviewed['absent']
+            if path:
+                print(f"{kind.title()} review: {reviewed['timing']['count']} timed of {reviewed['rows']}, "
+                      f"{reviewed['absent']} absent, {reviewed['variants']} variants, "
+                      f"{reviewed['uncertain']} uncertain or unmarked")
         args.out.mkdir(parents=True, exist_ok=True)
         with (args.out/'review.csv').open('x', encoding='utf-8', newline='') as dest:
             writer = csv.writer(dest)
             writer.writerow(['source_sha256','track','block_id','start_utf16','end_utf16','seek_ms','human_start_ms'])
             for cue in random.Random(args.seed).sample(extra, min(60, len(extra))):
-                writer.writerow([fingerprint,*key(cue),max(0, cue['startMs']-2000),''])
+                writer.writerow([fingerprint,*key(cue),review_seek(cue['startMs']),''])
         (args.out/'report.json').write_text(json.dumps(result, indent=2)+'\n',encoding='utf-8')
         (args.out/'report.html').write_text(render(result), encoding='utf-8')
         print('Original cues retained:',len(original),'additional estimates:',len(extra))

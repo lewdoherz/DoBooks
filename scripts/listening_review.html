@@ -46,12 +46,12 @@ input{width:100%;accent-color:#0c5f54;margin:13px 0}
 </div>
 <div class="row"><button id="earlier">−10 ms</button><button id="later">+10 ms</button><span id="saved" role="status" class="time"></span></div>
 <div class="actions row">
-<button id="save" class="primary">Mark onset</button><button id="absent">Word absent</button><button id="skip">Unsure</button><button id="clear">Clear</button>
+<button id="save" class="primary">Mark onset</button><button id="absent">Word absent</button><button id="variant">Word variant</button><button id="skip">Unsure</button><button id="clear">Clear</button>
 </div>
 </article>
 <div class="row"><button id="prev">Previous</button><button id="next">Next</button>
 <span class="tag time" id="storage"></span></div>
-<footer>Use “Word absent” for a clear omission or substitution. Leave unclear words unscored. Clip times are relative to the excerpt. Export converts them to track times. Save your CSV before closing. This page contains private audio and text. Keep it offline.</footer>
+<footer><span id="wordHelp">Use “Word absent” for a clear omission or substitution. Choose “Word variant” for a related form, such as “toward” read as “towards”. </span>Use “Unsure” when the word or onset is unclear. Clip times are relative to the excerpt. Export converts them to track times. Save your CSV before closing. This page contains private audio and text. Keep it offline.</footer>
 </main>
 <script>
 const session=/*SESSION*/null;
@@ -97,7 +97,7 @@ function show(){
   });
   $('time').max=Math.max(1,Math.floor(samples.length/16)-1);
   positioned=typeof answer==='number';$('time').value=positioned?answer:0;
-  $('saved').textContent=positioned?'Marked at '+answer+' ms':answer==='absent'?'Word absent':answer==='skip'?'Unsure':'';
+  $('saved').textContent=positioned?'Marked at '+answer+' ms':answer==='absent'?'Word absent':answer==='variant'?'Word variant':answer==='skip'?'Unsure':'';
   draw();
 }
 function mark(answer){
@@ -115,14 +115,15 @@ $('time').oninput=()=>point(+$('time').value);
 $('wave').onclick=e=>{const r=$('wave').getBoundingClientRect();point(Math.round((e.clientX-r.left)*$('time').max/r.width));};
 $('earlier').onclick=()=>point(+$('time').value-10);$('later').onclick=()=>point(+$('time').value+10);
 $('save').onclick=()=>mark(+$('time').value);
-$('absent').hidden=session.fields.includes('group');
+for (const id of ['absent','variant','wordHelp']) $(id).hidden=session.fields.includes('group');
+$('variant').onclick=()=>mark('variant');
 $('absent').onclick=()=>mark('absent');$('skip').onclick=()=>mark('skip');$('clear').onclick=()=>mark();
 $('prev').onclick=()=>{index--;show()};$('next').onclick=()=>{index++;show()};
 $('export').onclick=()=>{
   const col=session.fields.indexOf('human_start_ms');
   const rows=list.map((item,i)=>{
     const row=item.row.slice(),a=answers[i];
-    row[col]=typeof a==='number'?item.start+a:a==='absent'?'absent':'';
+    row[col]=typeof a==='number'?item.start+a:['absent','variant'].includes(a)?a:'';
     return row;
   });
   const csv=[session.fields,...rows].map(row=>row.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(',')).join('\r\n');
