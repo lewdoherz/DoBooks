@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+enum ReaderMode { read, combined, listen }
+
+enum PageLayout { scroll, pages, spread }
+
 enum ReadingPalette { classic, sepia, ocean, midnight, monochrome, oled }
 
 enum ReaderFont { system, serif, sans, mono }
@@ -37,6 +41,12 @@ enum TimelineMode { book, chapter, file }
 @immutable
 class ReaderPreferences {
   final ThemeMode themeMode;
+  final ReaderMode readerMode;
+  final PageLayout readLayout, combinedLayout;
+  final int margin, paragraphGap;
+  final bool justify;
+  PageLayout layoutFor(ReaderMode mode) =>
+      mode == ReaderMode.read ? readLayout : combinedLayout;
   final ReadingPalette palette;
   final ReaderFont font;
   final double fontSize;
@@ -51,6 +61,12 @@ class ReaderPreferences {
 
   const ReaderPreferences({
     this.themeMode = ThemeMode.system,
+    this.readerMode = ReaderMode.combined,
+    this.readLayout = PageLayout.pages,
+    this.combinedLayout = PageLayout.scroll,
+    this.margin = 20,
+    this.paragraphGap = 14,
+    this.justify = false,
     this.palette = ReadingPalette.classic,
     this.font = ReaderFont.serif,
     this.fontSize = 19,
@@ -70,6 +86,12 @@ class ReaderPreferences {
 
   ReaderPreferences copyWith({
     ThemeMode? themeMode,
+    ReaderMode? readerMode,
+    PageLayout? readLayout,
+    PageLayout? combinedLayout,
+    int? margin,
+    int? paragraphGap,
+    bool? justify,
     ReadingPalette? palette,
     ReaderFont? font,
     double? fontSize,
@@ -87,6 +109,12 @@ class ReaderPreferences {
     TimelineMode? timelineMode,
   }) => ReaderPreferences(
     themeMode: themeMode ?? this.themeMode,
+    readerMode: readerMode ?? this.readerMode,
+    readLayout: readLayout ?? this.readLayout,
+    combinedLayout: combinedLayout ?? this.combinedLayout,
+    margin: (margin ?? this.margin).clamp(8, 48),
+    paragraphGap: (paragraphGap ?? this.paragraphGap).clamp(0, 32),
+    justify: justify ?? this.justify,
     palette: palette ?? this.palette,
     font: font ?? this.font,
     fontSize: _safeFontSize(fontSize ?? this.fontSize),
@@ -108,6 +136,26 @@ class ReaderPreferences {
     if (json['schemaVersion'] != 1) return const ReaderPreferences();
     final legacyBold = json['highlightStyle'] == 'bold';
     return ReaderPreferences(
+      readerMode: _enumValue(
+        ReaderMode.values,
+        json['readerMode'],
+        ReaderMode.combined,
+      ),
+      readLayout: _enumValue(
+        PageLayout.values,
+        json['readLayout'],
+        PageLayout.pages,
+      ),
+      combinedLayout: _enumValue(
+        PageLayout.values,
+        json['combinedLayout'],
+        PageLayout.scroll,
+      ),
+      margin: json['margin'] is int ? (json['margin'] as int).clamp(8, 48) : 20,
+      paragraphGap: json['paragraphGap'] is int
+          ? (json['paragraphGap'] as int).clamp(0, 32)
+          : 14,
+      justify: json['justify'] == true,
       themeMode: _enumValue(
         ThemeMode.values,
         json['themeMode'],
@@ -162,6 +210,12 @@ class ReaderPreferences {
   Map<String, dynamic> toJson() => {
     'schemaVersion': 1,
     'themeMode': themeMode.name,
+    'readerMode': readerMode.name,
+    'readLayout': readLayout.name,
+    'combinedLayout': combinedLayout.name,
+    'margin': margin,
+    'paragraphGap': paragraphGap,
+    'justify': justify,
     'palette': palette.name,
     'font': font.name,
     'fontSize': _safeFontSize(fontSize),

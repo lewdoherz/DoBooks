@@ -1,7 +1,7 @@
 name: audiosubs_library_server
 description: Pure Dart build graph for the standalone DoBooks library server.
 publish_to: 'none'
-version: 0.20.0
+version: 0.21.0
 
 environment:
   sdk: ^3.13.2

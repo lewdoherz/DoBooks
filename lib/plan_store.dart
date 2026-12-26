@@ -41,7 +41,8 @@ class PlanRecord {
     final old = base.value;
     bool clash(Object? a, Object? b, Object? c) => a != b && a != c && b != c;
     String reading(ReadingPlan p) => jsonEncode([p.status.name, p.completions]);
-    if (clash(old.rank, value.rank, online.rank) ||
+    if (clash(old.textPlace, value.textPlace, online.textPlace) ||
+        clash(old.rank, value.rank, online.rank) ||
         clash(old.rating, value.rating, online.rating) ||
         clash(reading(old), reading(value), reading(online))) {
       return null;
@@ -54,6 +55,9 @@ class PlanRecord {
       return null;
     }
     return selected
+        .atText(
+          old.textPlace == value.textPlace ? online.textPlace : value.textPlace,
+        )
         .place(rank)
         .rate(old.rating == value.rating ? online.rating : value.rating);
   }
@@ -79,7 +83,8 @@ class PlanStore {
     final raw = jsonDecode(await file.readAsString());
     if (raw is! Map<String, dynamic>) throw invalid;
     final binding = raw['binding'];
-    if (binding != null && (binding is! String || !_pattern.hasMatch(binding))) {
+    if (binding != null &&
+        (binding is! String || !_pattern.hasMatch(binding))) {
       throw invalid;
     }
     return PlanRecord(
@@ -140,6 +145,20 @@ class PlanStore {
     final http = RemoteTransport.client();
     try {
       var current = local;
+      // A 0.19 server can sync the queue but cannot acknowledge ebook locations.
+      // Project only its supported fields and retain our local location for upgrade.
+      final legacy = !entry.textPlaces;
+      if (legacy && local.value.textPlace != null) {
+        if (local.base.value.textPlace != null || local.conflict != null) {
+          return local;
+        }
+        current = local.edit(local.value.atText(null));
+        if (!probe &&
+            !current.pending &&
+            entry.planVersion == local.base.version) {
+          return local;
+        }
+      }
       for (var attempt = 0; attempt < 2; attempt++) {
         final writing = current.pending && current.conflict == null;
         final raw = await RemoteTransport.json(
@@ -179,6 +198,9 @@ class PlanStore {
         }
         current = PlanRecord(value: merged, base: online, binding: binding);
         if (!current.pending) break;
+      }
+      if (legacy && local.value.textPlace != null) {
+        current = current.edit(current.value.atText(local.value.textPlace));
       }
       if (active()) {
         await write(key, current);

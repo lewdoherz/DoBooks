@@ -178,3 +178,9 @@ With the 0.18 server and `--sync-progress`, paired clients can see the device ca
 ### Up Next and reading status
 
 Upgrade the DoBooks server and the backup helper together for 0.19.0. Keep the existing private state directory, pairing records and `--sync-progress` option. The new server writes queue positions, statuses, ratings and finish dates to `plan-<revision>.json` beside the existing progress records. The updated backup helper includes and restores these files. Snapshots created before this feature remain usable. Verify a fresh backup and restore it to an empty directory before relying on the new backup. Existing devices can stay paired and the proxy needs no changes.
+
+## Sync independent ebook positions
+
+Install the 0.21.0 DoBooks server to share text locations. Keep the same library, configuration directory, credentials and `--sync-progress` flag. Existing pairings and reverse proxy settings remain valid. Before upgrading, verify a current backup with a restore into a separate empty directory. Replace the service binary using the upgrade instructions above and restart only the DoBooks service.
+
+Check that the paired library catalog advertises `textPlaces: 1`. Open a test book in Read, turn a page, then reopen the same edition on a second client. It should show the same passage while its audio position stays unchanged. The 0.19 and later backup helpers already include the plan files that hold these locations. Keep the backup helper from the current release when upgrading older installations.

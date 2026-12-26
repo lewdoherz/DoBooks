@@ -195,6 +195,36 @@ class _BookPageState extends State<BookPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 20),
+        if (book.plan.textPlace case final place?) ...[
+          Row(
+            children: [
+              Icon(Icons.menu_book_outlined, size: 18, color: colors.tertiary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(place.label, style: theme.textTheme.labelLarge),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          LinearProgressIndicator(
+            value: place.percent / 100,
+            color: colors.tertiary,
+            minHeight: 5,
+            borderRadius: BorderRadius.circular(4),
+            backgroundColor: colors.tertiary.withValues(alpha: .12),
+          ),
+          const SizedBox(height: 13),
+          if (ratio != null || book.started) ...[
+            Row(
+              children: [
+                Icon(Icons.headphones_rounded, size: 18, color: colors.primary),
+                const SizedBox(width: 8),
+                Text('Listening', style: theme.textTheme.labelLarge),
+              ],
+            ),
+            const SizedBox(height: 7),
+          ],
+        ],
         if (ratio != null) ...[
           LinearProgressIndicator(
             value: ratio,

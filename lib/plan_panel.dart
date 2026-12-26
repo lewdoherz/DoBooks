@@ -23,6 +23,8 @@ Future<void> showReadingStatus(
   if (conflict != null) {
     String summary(ReadingPlan plan) => [
       plan.status.label,
+      if (plan.textPlace case final place?)
+        '${place.label} · paragraph ${place.block + 1}, character ${place.offset + 1}',
       if (plan.rank != null) 'In Up Next',
       if (plan.rating > 0) '${plan.rating} stars',
     ].join(' · ');

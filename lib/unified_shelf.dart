@@ -69,7 +69,7 @@ class ShelfItem {
       ? plan.status
       : atEnd
       ? ReadingStatus.finished
-      : started
+      : started || plan.textPlace != null
       ? ReadingStatus.reading
       : ReadingStatus.automatic;
   String get readingLabel =>
@@ -307,6 +307,35 @@ class UnifiedShelf {
     await _plans.write(key, record);
     item.planRecord = record;
   }
+
+  Future<void> saveTextPlace(
+    ShelfItem book,
+    TextPlace place,
+    TextPlace? previous,
+  ) => _mutate(() async {
+    final item = live(book);
+    if (item == null) throw const FormatException('Refresh the library first.');
+    final record = item.planRecord;
+    if (record.value.textPlace == place) return;
+    final edited = record.value.atText(place);
+    // A background refresh may have received a different place mid-session.
+    // Preserve both choices until the user resolves them from the shelf.
+    if (record.conflict == null &&
+        record.value.textPlace != previous &&
+        record.base.value.textPlace != previous) {
+      await _store(
+        item,
+        PlanRecord(
+          value: edited,
+          base: record.base,
+          binding: record.binding,
+          conflict: record.base,
+        ),
+      );
+    } else {
+      await _store(item, record.edit(edited));
+    }
+  });
 
   Future<void> changePlan(
     ShelfItem book,

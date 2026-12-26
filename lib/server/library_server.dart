@@ -427,6 +427,7 @@ class LibraryServer {
               {
                 ...book.toJson(),
                 if (options.syncProgress) 'syncManifest': book.manifestDigest,
+                if (options.syncProgress) 'textPlaces': 1,
                 if (options.syncProgress) 'passages': 1,
                 if (options.syncProgress)
                   'detailsVersion': await _detailVersion(book.revision),
@@ -525,6 +526,13 @@ class LibraryServer {
           final raw = await _smallBody(bodyReader, limit: 32768);
           bodyComplete = true;
           update = VersionedPlan.parse(jsonDecode(utf8.decode(raw)));
+          final pos = update.value.textPlace;
+          if (pos != null &&
+              (pos.block >= book.blockLengths.length ||
+                  pos.chapter > pos.block ||
+                  pos.offset > book.blockLengths[pos.block])) {
+            throw const FormatException('Reading place outside book.');
+          }
         } else if (request.method != 'GET') {
           await _method(response, 'GET, POST');
           return;
@@ -539,13 +547,17 @@ class LibraryServer {
           }
           final change = update;
           if (change == null) return existing.toJson();
-          if (change.value.same(existing.value)) {
+          // Pre-0.21 clients omit the ebook place on ratings and queue edits.
+          final value = change.value.textPlace == null
+              ? change.value.atText(existing.value.textPlace)
+              : change.value;
+          if (value.same(existing.value)) {
             return {...existing.toJson(), 'accepted': true};
           }
           if (change.version != existing.version) {
             return {...existing.toJson(), 'accepted': false};
           }
-          final next = VersionedPlan(existing.version + 1, change.value);
+          final next = VersionedPlan(existing.version + 1, value);
           final encoded = jsonEncode(next);
           if (utf8.encode(encoded).length > 32768) {
             throw const _BodyTooLarge();

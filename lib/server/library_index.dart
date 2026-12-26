@@ -64,6 +64,7 @@ class IndexedBook {
   final String? coverPath;
   final String manifestDigest;
   final List<int> durations;
+  final Uint32List blockLengths;
   final int packageBytes, expandedBytes, manifestBytes;
   final File source, package, manifest;
   final Directory cache;
@@ -86,6 +87,7 @@ class IndexedBook {
     this.assets,
     this.manifestDigest,
     this.durations,
+    this.blockLengths,
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -478,6 +480,7 @@ class LibraryIndex {
         Map.unmodifiable(assetBytes),
         digest.toString(),
         List.unmodifiable(book.tracks.map((t) => t.durationMs)),
+        Uint32List.fromList(book.blocks.map((b) => b.text.length).toList()),
       );
     } finally {
       input?.closeSync();

@@ -9,6 +9,7 @@ import 'package:audiosubs_reader/book_details.dart';
 import 'package:audiosubs_reader/library.dart';
 import 'package:audiosubs_reader/listening.dart';
 import 'package:audiosubs_reader/remote_library.dart';
+import 'package:audiosubs_reader/remote_media.dart';
 import 'package:audiosubs_reader/server/library_server.dart';
 import 'package:audiosubs_reader/unified_shelf.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,6 +87,69 @@ void main() {
       expect(tab.queue.map((i) => i.id), ['three', 'one', 'two']);
       expect(tab.queue.first.plan.status, ReadingStatus.want);
       expect(item(tab, 'one').progress.positionMs, 0);
+      const place = TextPlace(0, 6, percent: 50);
+      final pcBook = item(pc, 'one');
+      expect(pcBook.source!.entry.textPlaces, isTrue);
+      await pc.saveTextPlace(pcBook, place, null);
+      await refresh(pc, r1);
+      await refresh(tab, r2);
+      final reading = item(tab, 'one');
+      expect(reading.plan.textPlace, place);
+      expect(reading.progress.positionMs, 0);
+      final client = RemoteTransport.client();
+      addTearDown(() => client.close(force: true));
+      final remoteSource = reading.source!;
+      final route = [
+        'v1',
+        'books',
+        reading.id,
+        remoteSource.entry.revision,
+        'plan',
+      ];
+      final oldClient = await RemoteTransport.json(
+        client,
+        remoteSource.server,
+        route,
+        body: VersionedPlan(
+          reading.planRecord.base.version,
+          reading.plan.atText(null).rate(2),
+        ).toJson(),
+        maximumBytes: 32768,
+      );
+      expect(VersionedPlan.parse(oldClient).value.textPlace, place);
+      expect(oldClient['accepted'], true);
+      await expectLater(
+        RemoteTransport.json(
+          client,
+          remoteSource.server,
+          route,
+          body: VersionedPlan(
+            oldClient['version'],
+            reading.plan.atText(const TextPlace(99, 0)),
+          ).toJson(),
+          maximumBytes: 32768,
+        ),
+        throwsA(isA<RemoteLibraryException>()),
+      );
+      await refresh(pc, r1);
+      await refresh(tab, r2);
+      // Two independent readers choose different places offline. Neither
+      // position can silently displace the other or move the audiobook.
+      const onTablet = TextPlace(0, 2, percent: 16);
+      const onDesktop = TextPlace(0, 4, percent: 33);
+      await tab.saveTextPlace(item(tab, 'one'), onTablet, place);
+      await pc.saveTextPlace(item(pc, 'one'), onDesktop, place);
+      await refresh(pc, r1);
+      await refresh(tab, r2);
+      final competing = item(tab, 'one');
+      expect(competing.plan.textPlace, onTablet);
+      expect(competing.planRecord.conflict?.value.textPlace, onDesktop);
+      await tab.changePlan(competing, (p) => p, keepHere: false);
+      await tab.saveTextPlace(competing, place, onDesktop);
+      await refresh(tab, r2);
+      await refresh(pc, r1);
+      expect(item(pc, 'one').plan.textPlace, place);
+      expect(item(pc, 'one').progress.positionMs, 0);
       final src = item(tab, 'one').source!;
       await r2.downloadBook(src.server, src.entry);
       await refresh(tab, r2);
@@ -122,6 +186,7 @@ void main() {
       expect(item(pc, 'one').finished, isTrue);
       expect(item(pc, 'one').queued, isFalse);
       expect(item(pc, 'one').plan.rating, 5);
+      expect(item(pc, 'one').plan.textPlace, place);
       expect(item(pc, 'one').plan.completions, hasLength(1));
       expect(item(pc, 'one').progress.positionMs, 0);
       final backup = await ReadingBackup.capture(
@@ -143,6 +208,10 @@ void main() {
       addTearDown(look.dispose);
       await copy.restore(restored, [], look);
       final recaptured = await ReadingBackup.capture(restored, [], look.value);
+      expect(
+        recaptured.plans.values.singleWhere((p) => p.rating == 5).textPlace,
+        place,
+      );
       expect(
         recaptured.plans.values.singleWhere((p) => p.rating == 5).completions,
         hasLength(1),

@@ -183,3 +183,11 @@ An open, paused foreground reader checks for a newer position every 15 seconds, 
 With `--sync-progress`, the authenticated catalog advertises `planVersion` for each available edition. Paired clients read and update `/v1/books/{id}/{revision}/plan` with GET and POST. Queue rank, status, star rating and up to 1,000 finish dates share a version separate from the audio position. A repeated identical write succeeds. A stale version with different content returns the current record and `accepted: false`. The server stores these records under `plan-<revision>.json` in its private directory.
 
 Local edits survive a restart. Clients combine compatible offline edits and ask the reader to choose when changes disagree. While a book is playing the shelf can refresh the queue without moving playback. Clients connected to a server without this feature keep local edits until support is available. Queue order follows matching editions on the same server. Autoplay and automatic download preferences stay on each device.
+
+## Ebook positions in 0.21
+
+A library running 0.21.0 with `--sync-progress` advertises `textPlaces: 1` on each authenticated catalog entry. Clients send the optional `textPlace` in the edition's existing reading plan. Its zero-based block number and UTF-16 offset identify the text. The chapter index and whole percentage are hints for the shelf. The server checks the location against the indexed edition. This record contains no passage text. No change to the audiobook position endpoint is required.
+
+The reader loads the latest available plan when opening a matching book. It saves text changes locally, batches writes to the server and retries pending edits on sync. Reopen a book on another device to load a newer place. Reading on another device does not turn the current page underneath you. Edits to unrelated fields such as a rating can merge. If both devices changed the text position, open **Review changes** on the shelf and choose the version to keep.
+
+An older client can still edit the queue or rating on a 0.21 server. Omitting the text position keeps the stored one. A 0.21 client retains text positions locally when connected to a server without this capability.

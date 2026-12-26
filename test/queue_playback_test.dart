@@ -75,7 +75,7 @@ void main() {
       await tap(find.byTooltip('Add to Up Next').last);
       await tap(find.byTooltip('Back'));
       expect(find.text('Manage'), findsOneWidget);
-      await tap(find.text('Resume'));
+      await tap(find.text('Read & Listen'));
       await tap(find.byTooltip('Play'));
       await tap(find.byTooltip('Back'));
       expect(find.byTooltip('Pause'), findsOneWidget);

@@ -738,6 +738,19 @@ class _LibraryScreenState extends State<LibraryScreen>
     await _readItem(match ?? ShelfItem(local: book), opened: book);
   }
 
+  Future<void> _openMode(ShelfItem item, ReaderMode mode) async {
+    if (!_canRead || _mini) return;
+    final write = widget.appearance.update(
+      widget.appearance.value.copyWith(readerMode: mode),
+    );
+    unawaited(
+      write.catchError((Object _) {
+        if (mounted) _message('Could not save the preferred reading mode.');
+      }),
+    );
+    await _readItem(item);
+  }
+
   Future<void> _readItem(ShelfItem item, {ReaderBook? opened}) async {
     final active = _session;
     if (active != null && active.collapsed) {
@@ -842,6 +855,20 @@ class _LibraryScreenState extends State<LibraryScreen>
       return;
     }
     unawaited(passages?.sync());
+    final planItem = _shelf.live(item) ?? item;
+    if (planItem.canSync && planItem.source!.entry.textPlaces) {
+      try {
+        await _shelf.exchangePlan(planItem, probe: true);
+      } catch (_) {
+        // A downloaded book remains readable when the server is unavailable.
+      }
+    }
+    if (!mounted) {
+      await passages?.close();
+      return;
+    }
+    var savedText = planItem.plan.textPlace;
+    Timer? textPush;
     Timer? retry;
     if (sync != null) {
       _syncListening();
@@ -860,6 +887,16 @@ class _LibraryScreenState extends State<LibraryScreen>
         key: ObjectKey(session),
         session: session,
         handoff: sync,
+        initialTextPlace: savedText,
+        onTextPlace: (place) async {
+          await _shelf.saveTextPlace(item, place, savedText);
+          savedText = place;
+          textPush?.cancel();
+          textPush = Timer(
+            const Duration(milliseconds: 700),
+            () => unawaited(_pushPlans()),
+          );
+        },
         book: book,
         progress: progress,
         appearance: widget.appearance,
@@ -916,6 +953,8 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
     } finally {
       retry?.cancel();
+      textPush?.cancel();
+      if (textPush != null) unawaited(_pushPlans());
       await passages?.close();
     }
     await sync?.flush();
@@ -2250,6 +2289,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   padding: EdgeInsets.all(rail ? 16 : 22),
                                   child: ContinueBook(
                                     active: _active(current),
+                                    onMode: !_canRead || _mini
+                                        ? null
+                                        : (mode) => _openMode(current, mode),
                                     onPlan: manageBook(current),
                                     onQueue: enqueue(current),
                                     afterBook: rail ? null : strip,
@@ -2273,7 +2315,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     ),
                                     onOpen: !_canRead
                                         ? null
-                                        : () => _readItem(current),
+                                        : () => _mini
+                                              ? _readItem(current)
+                                              : _openMode(
+                                                  current,
+                                                  ReaderMode.combined,
+                                                ),
                                   ),
                                 ),
                               ),
@@ -2287,6 +2334,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
                               active: _active(current),
+                              onMode: !_canRead || _mini
+                                  ? null
+                                  : (mode) => _openMode(current, mode),
                               onPlan: manageBook(current),
                               onQueue: enqueue(current),
                               afterBook: strip,
@@ -2307,7 +2357,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                               ),
                               onOpen: !_canRead
                                   ? null
-                                  : () => _readItem(current),
+                                  : () => _mini
+                                        ? _readItem(current)
+                                        : _openMode(
+                                            current,
+                                            ReaderMode.combined,
+                                          ),
                             ),
                           ),
                         ),

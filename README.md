@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.20.0 Preview** adds device-specific offline rules, series, author and narrator pages, smart collections and more shelf layouts and palettes. See the [0.20.0 notes](RELEASE_0.20.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.21.0 Preview** remembers where you read separately from where you listen. Choose Read, Read & Listen or Listen on the featured book. See the [0.21.0 notes](RELEASE_0.21.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.20.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.21.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -56,11 +56,27 @@ Use the grid and list icons on the phone shelf. At supported widths the magnifyi
 4. Press **Import and read**. The package contains the ebook text, illustrations, encoded audio and timing. Source files are left intact. Copy the package to another computer or Android device for playback.
 5. **Android:** transfer the `.abook`, press **Open reading book**, and select it with the document picker. Android imports and plays prepared books only; it contains no Python, transcription worker, speech models, translation, or secondary subtitle controls.
 
+## Reading modes and pages
+
+Choose a mode from the featured book on **Bookshelf** or **Reading desk**. Inside a book, use **Reading mode** beside the title to change mode and layout. Your preference is saved on this device.
+
+- **Read** pauses narration. Turn pages, scroll, search the text or pick a chapter without seeking the audio. When there is no saved text position, reading starts at the aligned word if one is available, otherwise at the beginning. Subsequent visits return to the saved text. Use **Listen from here** to start at the next available timing in the chapter.
+- **Read & Listen** follows the spoken words. Turning a page by hand or dragging the text pauses following. **Resume following** returns to the narration. Browsing here leaves the separate Read position alone. Open **Reading mode → Read** and choose **Read from narration** at an aligned word, or **Read from this page** while browsing, to set a new reading position.
+- **Listen** opens the cover and audio controls. The down arrow returns to the synchronized text. Existing playback, handoff and sleep settings still apply.
+
+Choose **Scroll**, **Pages** or **Two pages** separately for Read and Read & Listen. The last option shows a spread when the reading area is at least 720 logical pixels wide. Hide the sidebar for more room. Adjust margins, paragraph spacing and justification in **Reading mode**, and font, line spacing and palette in **Aa**.
+
+Swipe horizontally, tap an outer edge, or use the page buttons. On Windows, use Page Up, Page Down or the arrow keys. Space turns a page in paginated Read mode. Shift + Space goes back. Page numbers count from the start of the current chapter and adapt to type size and screen width. DoBooks saves a paragraph and character offset so that another device can display the correct passage even if page numbers differ. The remaining reading time is an estimate based on 1,200 text characters per minute.
+
+The book and headphones icons distinguish text and audio progress on the shelf. Text progress is the saved location in the book, independent of finish dates or listening statistics. A [0.21.0 server with progress sync](REMOTE_LIBRARY.md#ebook-positions-in-021) shares it across paired devices. Without that server it stays local. A portable reading backup includes the saved text position.
+
+### Audio navigation
+
 Playback includes play/pause, seeking, speed, track selection, chapter navigation, automatic track advancement and resume across paired devices. **Word**, **Phrase** and **Sentence** set the spoken highlight range. Phrase and sentence boundaries expand around a timed word.
 
 Following keeps the active word visible, including inside paragraphs longer than the screen. Manual scrolling pauses following without changing the audio position. Tap **Resume following** to return to the narration. Unaligned intervals clear the highlight. **Alignment details** reports matched recognized words and preparation warnings.
 
-Tap the chapter name above the slider to search by title or number. Larger screens have a collapsible sidebar for chapters and books. A timed chapter jumps to its first matched word. Opening an untimed chapter lets you read without moving the audio. Tap the book title for audio files. The player includes previous and next chapter, 15-second skips and playback from 0.5× to 3×. On Windows use Space to play or pause, Left and Right to skip and Ctrl plus either arrow to change chapters.
+Tap the chapter name above the slider to search by title or number. Larger screens have a collapsible sidebar for chapters and books. A timed chapter jumps to its first matched word. Opening an untimed chapter lets you read without moving the audio. Tap the book title for audio files. The player includes previous and next chapter, 15-second skips and playback from 0.5× to 3×. In the scrolling player on Windows use Space to play or pause and Left and Right to skip. Ctrl plus either arrow changes chapters.
 
 Select text by long press on Android or select and right-click on Windows. **Listen from here** starts at the first matched word in the selection. **Highlight** saves the selection. **Add note** attaches a note. Open **Saved passages** with the bookmark button or **More reader options** to save the current audio position, jump back, edit a note or remove an entry. A 0.12 server with progress sync enabled shares saved passages between devices paired to that library. Older servers keep them on this device. **Previous sentence** and **Next sentence** remain available in **More reader options**.
 
@@ -116,7 +132,7 @@ Under **Offline library → Storage**, set **Books ahead** to one, two or three.
 
 **Installed book limit** includes imported books when deciding whether another download fits. The app checks free space separately for downloading and unpacking. Reducing the limit keeps existing books. Storage lists installed books by size. Verified downloads can be removed individually when unpinned, closed and synchronized.
 
-**Remove finished downloads** defaults to Never. Choose a delay from one to 30 days to release verified copies after a successful shelf sync. DoBooks checks each download against its installation receipt. It excludes original imports, older downloads without a receipt, altered folders, pinned and queued titles, active playback and editions with unresolved reading changes. The online copy and personal reading data stay in place. No server upgrade is needed from 0.19.0.
+**Remove finished downloads** defaults to Never. Choose a delay from one to 30 days to release verified copies after a successful shelf sync. DoBooks checks each download against its installation receipt. It excludes original imports, older downloads without a receipt, altered folders, pinned and queued titles, active playback and editions with unresolved reading changes. The online copy and personal reading data stay in place. The offline rules work with the 0.19.0 server.
 
 ### Find and revisit a passage
 
@@ -201,9 +217,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.20.0/DoBooks-0.20.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.21.0/DoBooks-0.21.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.20.0/DoBooks-Preview-0.20.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.21.0/DoBooks-Preview-0.21.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'appearance.dart';
 import 'reading_sync.dart';
 import 'timeline.dart';
 import 'unified_shelf.dart';
@@ -90,7 +91,7 @@ class _BookProgress extends StatelessWidget {
     final description = book.started
         ? (fraction == null
               ? 'Track ${saved.track + 1} · $elapsed'
-              : book.finished
+              : book.atEnd
               ? 'Finished'
               : '${(fraction * 100).floor()}%  ·  $elapsed  ·  ${track ?? "Track ${saved.track + 1}"}')
         : total == null
@@ -99,7 +100,25 @@ class _BookProgress extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (book.started && fraction != null) ...[
+        if (book.plan.textPlace case final place?) ...[
+          _PositionLine(
+            icon: Icons.menu_book_outlined,
+            label: place.label,
+            value: place.percent / 100,
+            color: theme.colorScheme.tertiary,
+          ),
+          if (description != null) const SizedBox(height: 8),
+        ],
+        if (book.plan.textPlace != null && description != null)
+          _PositionLine(
+            icon: Icons.headphones_rounded,
+            label: description,
+            value: fraction,
+            color: theme.colorScheme.primary,
+          ),
+        if (book.plan.textPlace == null &&
+            book.started &&
+            fraction != null) ...[
           LinearProgressIndicator(
             value: fraction,
             minHeight: 4,
@@ -108,7 +127,7 @@ class _BookProgress extends StatelessWidget {
           ),
           const SizedBox(height: 6),
         ],
-        if (description != null)
+        if (book.plan.textPlace == null && description != null)
           Text(
             description,
             maxLines: 1,
@@ -120,6 +139,49 @@ class _BookProgress extends StatelessWidget {
       ],
     );
   }
+}
+
+class _PositionLine extends StatelessWidget {
+  const _PositionLine({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+  final IconData icon;
+  final String label;
+  final double? value;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Icon(icon, size: 17, color: color),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (value != null) ...[
+              const SizedBox(height: 4),
+              LinearProgressIndicator(
+                value: value,
+                minHeight: 3,
+                color: color,
+                backgroundColor: color.withValues(alpha: .13),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 class _Actions extends StatelessWidget {
@@ -629,6 +691,18 @@ class DeskRail extends StatelessWidget {
                                     ),
                                   const SizedBox(height: 4),
                                   _Availability(book),
+                                  if (book.plan.textPlace
+                                      case final place?) ...[
+                                    const SizedBox(height: 7),
+                                    _PositionLine(
+                                      icon: Icons.menu_book_outlined,
+                                      label: '${place.percent}% read',
+                                      value: place.percent / 100,
+                                      color: active
+                                          ? colors.onPrimaryContainer
+                                          : colors.tertiary,
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -647,6 +721,21 @@ class DeskRail extends StatelessWidget {
   }
 }
 
+String _excerpt(String text, int offset) {
+  if (offset <= 0 || offset >= text.length) return text;
+  final boundary = RegExp(r'\s')
+      .allMatches(text.substring(0, offset))
+      .lastOrNull;
+  final start = boundary == null || offset - boundary.end > 48
+      ? offset
+      : boundary.end;
+  final safe =
+      text.codeUnitAt(start) >= 0xdc00 && text.codeUnitAt(start) <= 0xdfff
+      ? start - 1
+      : start;
+  return '… ${text.substring(safe).trimLeft()}';
+}
+
 class ContinueBook extends StatelessWidget {
   const ContinueBook({
     super.key,
@@ -663,6 +752,7 @@ class ContinueBook extends StatelessWidget {
     this.onPlan,
     this.onQueue,
     this.afterBook,
+    this.onMode,
   });
   final ShelfItem book;
   final VoidCallback? onOpen,
@@ -674,6 +764,7 @@ class ContinueBook extends StatelessWidget {
   final ValueChanged<String> onCollection;
   final bool wide, active;
   final Widget? afterBook;
+  final ValueChanged<ReaderMode>? onMode;
   final VoidCallback? onPlan, onQueue;
 
   @override
@@ -689,14 +780,19 @@ class ContinueBook extends StatelessWidget {
               )
               .firstOrNull
         : null;
+    final place = book.plan.textPlace;
+    final reading = place == null
+        ? null
+        : local?.blocks.elementAtOrNull(place.block);
     final paragraph = wide
-        ? local?.blocks
-              .where(
-                (b) => near == null
-                    ? b.text.trim().isNotEmpty
-                    : b.id == near.blockId,
-              )
-              .firstOrNull
+        ? reading ??
+              local?.blocks
+                  .where(
+                    (b) => near == null
+                        ? b.text.trim().isNotEmpty
+                        : b.id == near.blockId,
+                  )
+                  .firstOrNull
         : null;
     final compact = MediaQuery.sizeOf(context).width < 360;
     final label = book.planRecord.conflict != null
@@ -937,6 +1033,9 @@ class ContinueBook extends StatelessWidget {
                           label: Text(
                             active
                                 ? 'Open reader'
+                                : onMode != null &&
+                                      (local == null || local.tracks.isNotEmpty)
+                                ? 'Read & Listen'
                                 : book.started
                                 ? 'Resume'
                                 : book.local == null
@@ -944,6 +1043,29 @@ class ContinueBook extends StatelessWidget {
                                 : 'Read',
                           ),
                         ),
+                        if (onMode != null &&
+                            !active &&
+                            (local == null || local.tracks.isNotEmpty)) ...[
+                          OutlinedButton.icon(
+                            onPressed: () => onMode!(ReaderMode.read),
+                            icon: const Icon(
+                              Icons.menu_book_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              place == null ? 'Read only' : 'Resume reading',
+                            ),
+                          ),
+                          if (local == null || local.tracks.isNotEmpty)
+                            OutlinedButton.icon(
+                              onPressed: () => onMode!(ReaderMode.listen),
+                              icon: const Icon(
+                                Icons.headphones_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Listen'),
+                            ),
+                        ],
                         OutlinedButton.icon(
                           onPressed: onDetails,
                           icon: const Icon(
@@ -987,7 +1109,12 @@ class ContinueBook extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            paragraph.text,
+            reading != null &&
+                    place != null &&
+                    place.offset < paragraph.text.length &&
+                    place.offset > 0
+                ? _excerpt(paragraph.text, place.offset)
+                : paragraph.text,
             maxLines: 7,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(

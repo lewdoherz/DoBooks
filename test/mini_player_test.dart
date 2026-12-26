@@ -92,7 +92,7 @@ void main() {
     }
 
     await tick(36);
-    await tap(find.text('Resume'));
+    await tap(find.text('Read & Listen'));
     expect(find.byType(ReaderScreen), findsOneWidget);
     expect(nativePosition, 8500);
     final first = events;
