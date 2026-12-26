@@ -699,6 +699,10 @@ class LibraryServer {
       'version': (current['version'] as int) + 1,
       'track': update['track'],
       'positionMs': update['positionMs'],
+      // Use a device category instead of a personal computer or account name.
+      if (const ['PC', 'Tablet', 'Phone'].contains(update['device']))
+        'device': update['device'],
+      'savedAt': DateTime.now().millisecondsSinceEpoch,
     };
     await privateAtomicWrite(file, jsonEncode(next));
     return {...next, 'accepted': true};

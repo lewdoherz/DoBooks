@@ -32,6 +32,8 @@ class ShelfItem {
   final RemoteLibrary? remote;
   ReadingProgress progress;
   SyncState? status;
+  String? lastDevice;
+  int savedAt = 0;
   List<int>? durations;
   late final Future<File?> artwork = source == null || local != null
       ? Future.value()
@@ -338,6 +340,8 @@ class UnifiedShelf {
         item.detailsError = old.detailsError;
         item.progress = old.progress;
         item.status = old.status;
+        item.lastDevice = old.lastDevice;
+        item.savedAt = old.savedAt;
         item.durations ??= old.durations;
       } else {
         if (haveDetails) {
@@ -440,6 +444,8 @@ class UnifiedShelf {
         await sync.flush();
         if (!current()) return;
         item.status = sync.status.value;
+        item.lastDevice = sync.lastDevice;
+        item.savedAt = sync.savedAt;
         if (item.status == SyncState.offline) failed = true;
         item.progress = progress;
         item.durations = sync.durations;
@@ -459,8 +465,9 @@ class UnifiedShelf {
         }
       }
       if (current() && moved.isNotEmpty) {
-        if (moved.length == 1) {
-          recent = moved.single.key;
+        if (moved.length == 1 || moved.any((b) => b.savedAt > 0)) {
+          moved.sort((a, b) => b.savedAt.compareTo(a.savedAt));
+          recent = moved.first.key;
         } else {
           recent ??= items
               .where((i) => i.started && !i.finished)

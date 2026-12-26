@@ -254,10 +254,18 @@ class ReaderBook {
 class ReadingProgress {
   final int track, positionMs;
   final double speed;
-  const ReadingProgress({this.track = 0, this.positionMs = 0, this.speed = 1});
+  // Local only. A newly adopted position from another device is always exact.
+  final int? pausedAtMs;
+  const ReadingProgress({
+    this.pausedAtMs,
+    this.track = 0,
+    this.positionMs = 0,
+    this.speed = 1,
+  });
   factory ReadingProgress.fromJson(Map<String, dynamic> json) {
     final speed = json['speed'];
     return ReadingProgress(
+      pausedAtMs: json['pausedAtMs'] is int ? json['pausedAtMs'] as int : null,
       track: _integer(json['track']),
       positionMs: _integer(json['positionMs']),
       speed: speed is num && speed.isFinite && speed >= 0.5 && speed <= 3
@@ -267,6 +275,7 @@ class ReadingProgress {
   }
   Map<String, dynamic> toJson() => {
     'track': track,
+    if (pausedAtMs != null) 'pausedAtMs': pausedAtMs,
     'positionMs': positionMs,
     'speed': speed,
   };

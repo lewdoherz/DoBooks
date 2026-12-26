@@ -26,7 +26,9 @@ class BookPage extends StatefulWidget {
     required this.save,
     required this.edit,
     this.api,
+    this.miniPlayer,
   });
+  final Widget? miniPlayer;
   final ShelfItem book;
   final List<ShelfItem> books;
   final LookupSetting setting;
@@ -452,6 +454,7 @@ class _BookPageState extends State<BookPage> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
+        bottomNavigationBar: widget.miniPlayer,
         appBar: AppBar(
           title: const Text('Book details'),
           actions: [

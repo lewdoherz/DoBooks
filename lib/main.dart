@@ -25,6 +25,7 @@ import 'offline_library.dart';
 import 'shelf_activity.dart';
 import 'preparation.dart';
 import 'reader.dart';
+import 'playback_session.dart';
 import 'reading_sync.dart';
 import 'passage_store.dart';
 import 'remote_screen.dart';
@@ -127,7 +128,30 @@ class _LibraryScreenState extends State<LibraryScreen>
   File get _preference =>
       File('${widget.library.root.parent.path}/upload-after-preparation.json');
   bool get _transfer => _remote?.download != null || _remote?.upload != null;
-  bool get _locked => _busy || _opening || _transfer || _managing;
+  PlaybackSession? _session;
+  Widget? _activeReader;
+  bool get _mini => _session?.collapsed == true;
+  bool _active(ShelfItem item) {
+    final book = _session?.item;
+    return _mini &&
+        book != null &&
+        book.id == item.id &&
+        book.source?.server.id == item.source?.server.id &&
+        book.source?.entry.revision == item.source?.entry.revision;
+  }
+
+  bool get _locked =>
+      _busy || (_opening && !_mini) || _transfer || _batch || _managing;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    PositionSync.deviceClass = !Platform.isAndroid
+        ? 'PC'
+        : MediaQuery.sizeOf(context).shortestSide >= 600
+        ? 'Tablet'
+        : 'Phone';
+  }
 
   @override
   void initState() {
@@ -142,6 +166,8 @@ class _LibraryScreenState extends State<LibraryScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _downloads?.dispose();
+    _session?.finish();
     _listening.onGoalChanged = null;
     _search.dispose();
     unawaited(_shelf.suspend());
@@ -221,6 +247,11 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Future<void> _sync() async {
     if (!mounted || !_foreground || _locked) return;
+    if (_opening) {
+      _session?.checkPosition?.call();
+      _syncListening();
+      return;
+    }
     final remote = _remote;
     if (remote == null) return;
     if (_shelf.refreshing) return;
@@ -235,8 +266,63 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  Widget? _playerForPage(BuildContext page) => !_mini
+      ? null
+      : MiniPlayer(
+          _session!,
+          onOpen: () {
+            Navigator.pop(page);
+            _session?.expand();
+          },
+        );
+
+  OfflineQueue? _downloads;
+  bool get _batch => _downloads?.running == true;
+  bool get _canRead =>
+      !_busy && !_managing && (!_opening || _mini) && _remote?.upload == null;
+  bool get _canManageQueue => !_locked || (_batch && !_managing && !_busy);
+
+  OfflineQueue _queue(RemoteLibrary remote) {
+    final previous = _downloads;
+    if (previous != null && previous.running) return previous;
+    final queue = OfflineQueue(
+      remote,
+      _shelf.items,
+      onFinished: () => unawaited(_afterBatch()),
+    );
+    if (previous != null) {
+      for (final prior in previous.selected) {
+        final same = _shelf.items.where(
+          (b) =>
+              b.id == prior.id &&
+              b.source?.server.id == prior.source?.server.id &&
+              b.source?.entry.revision == prior.source?.entry.revision,
+        );
+        queue.toggle(same, true);
+      }
+      previous.dispose();
+    }
+    queue.addListener(_changed);
+    return _downloads = queue;
+  }
+
+  Future<void> _afterBatch() async {
+    if (!mounted || _managing) return;
+    final queue = _downloads!;
+    setState(() => _busy = true);
+    await _refresh();
+    if (!mounted) return;
+    _message(
+      queue.error ??
+          (queue.selected.isEmpty
+              ? 'Available offline on this device.'
+              : 'Downloads stopped. Saved books remain available.'),
+    );
+    unawaited(_sync());
+  }
+
   Future<void> _offlineLibrary() async {
-    if (_locked) return;
+    if (!_canManageQueue) return;
     setState(() => _managing = true);
     try {
       await _connect();
@@ -247,18 +333,21 @@ class _LibraryScreenState extends State<LibraryScreen>
         _message('Could not open the offline library.');
         return;
       }
+      final queue = _queue(remote);
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => OfflineLibraryPage(
-            books: _shelf.items,
+          builder: (page) => OfflineLibraryPage(
+            sharedQueue: queue,
+            miniPlayer: _playerForPage(page),
+            books: queue.books,
             remote: remote,
             collection: _collection,
             series: _series,
           ),
         ),
       );
-      if (mounted) await _refresh();
+      if (mounted && !queue.running) await _refresh();
     } finally {
       _managing = false;
       _changed();
@@ -300,22 +389,17 @@ class _LibraryScreenState extends State<LibraryScreen>
       return;
     }
     setState(() => _busy = true);
-    try {
-      await _shelf.suspend();
-      if (!mounted) return;
-      await remote.downloadBook(source.server, source.entry);
-      if (!mounted) return;
-      await _refresh();
-      if (mounted) setState(() => _selected = 'local:${item.id}');
-      _message('Available offline on this device.');
-    } on RemoteLibraryException catch (e) {
-      _message(e.message);
-    } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-        unawaited(_sync());
-      }
+    await _shelf.suspend();
+    if (!mounted) return;
+    final queue = _queue(remote);
+    queue.toggle(queue.selected.toList(), false);
+    queue.toggle([item], true);
+    setState(() => _busy = false);
+    if (queue.selected.isEmpty) {
+      _message('Check the edition and library before downloading.');
+      return;
     }
+    await queue.run();
   }
 
   Future<void> _setUploadTarget(String id) async {
@@ -490,6 +574,21 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _readItem(ShelfItem item, {ReaderBook? opened}) async {
+    final active = _session;
+    if (active != null && active.collapsed) {
+      final old = active.item;
+      if (identical(old, item) ||
+          (old.id == item.id &&
+              old.source?.server.id == item.source?.server.id &&
+              old.source?.entry.revision == item.source?.entry.revision &&
+              !item.ambiguous &&
+              !item.differentEdition)) {
+        active.expand();
+      } else {
+        active.close?.call(switchTo: item);
+      }
+      return;
+    }
     if (_opening) return;
     setState(() => _opening = true);
     try {
@@ -543,6 +642,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         : await sync.resolve(local, _choosePlace);
     if (!mounted) return;
     item.progress = progress;
+    item.lastDevice = sync?.lastDevice;
+    item.savedAt = sync?.savedAt ?? 0;
     item.durations = book.tracks.map((t) => t.durationMs).toList();
     PassageStore? passages;
     try {
@@ -563,33 +664,66 @@ class _LibraryScreenState extends State<LibraryScreen>
       retry = Timer.periodic(const Duration(seconds: 30), (_) {
         _syncListening();
         unawaited(passages?.sync());
-        if (sync.status.value == SyncState.offline) {
+        if (sync.status.value == SyncState.offline &&
+            sync.hasLocalChanges(item.progress)) {
           sync.schedule(item.progress);
         }
       });
     }
     try {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => ReaderScreen(
-            book: book,
-            progress: progress,
-            appearance: widget.appearance,
-            syncStatus: sync?.status,
-            passages: passages,
-            shelf: _shelf.items,
-            selectedItem: item,
-            listening: _listening,
-            switchBook: switchBook,
-            onProgress: (value) async {
-              await widget.library.saveProgress(book, value);
-              item.progress = value;
-              sync?.schedule(value);
-            },
-          ),
-        ),
+      ReaderScreen screen(PlaybackSession? session) => ReaderScreen(
+        key: ObjectKey(session),
+        session: session,
+        handoff: sync,
+        book: book,
+        progress: progress,
+        appearance: widget.appearance,
+        syncStatus: sync?.status,
+        passages: passages,
+        shelf: _shelf.items,
+        selectedItem: item,
+        listening: _listening,
+        switchBook: switchBook,
+        onProgress: (value) async {
+          await widget.library.saveProgress(book, value);
+          item.progress = value;
+          // A completed download replaces an online row with its local edition.
+          final current = _shelf.items
+              .where(
+                (i) =>
+                    i.id == item.id &&
+                    i.source?.server.id == item.source?.server.id &&
+                    i.source?.entry.revision == item.source?.entry.revision,
+              )
+              .firstOrNull;
+          current?.progress = value;
+          sync?.schedule(value);
+          if (_mini) _changed();
+        },
       );
+      if (book.tracks.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
+        final session = PlaybackSession(item, _changed);
+        setState(() {
+          _session = session;
+          _activeReader = screen(session);
+          _shelf.recent = item.key;
+          _selected = item.key;
+        });
+        await session.closed;
+        if (mounted) {
+          setState(() {
+            _activeReader = null;
+            _session = null;
+          });
+          await WidgetsBinding.instance.endOfFrame;
+        }
+        session.dispose();
+      } else {
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => screen(null)),
+        );
+      }
     } finally {
       retry?.cancel();
       await passages?.close();
@@ -597,6 +731,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     await sync?.flush();
     if (!mounted) return;
     item.status = sync?.status.value;
+    item.lastDevice = sync?.lastDevice;
+    item.savedAt = sync?.savedAt ?? 0;
     if (item.status == SyncState.conflict) {
       _message('Both places are saved. Choose one when you reopen this book.');
     } else if (item.status == SyncState.offline) {
@@ -692,16 +828,22 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _remoteLibraries() async {
+    if (_mini) {
+      _message('Close the mini-player before changing library connections.');
+      return;
+    }
     if (_locked) return;
     _managing = true;
     try {
       await _connect();
       await _shelf.suspend();
       if (!mounted) return;
-      await Navigator.push<void>(
+      final chosen = await Navigator.push<SyncSource>(
         context,
         MaterialPageRoute(
-          builder: (_) => RemoteLibrariesScreen(
+          builder: (page) => RemoteLibrariesScreen(
+            selectBook: (server, entry) =>
+                Navigator.pop<SyncSource>(page, (server: server, entry: entry)),
             library: widget.library,
             appearance: widget.appearance,
             onRead: _read,
@@ -711,6 +853,24 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
       );
       if (mounted) await _refresh();
+      if (mounted && chosen != null) {
+        _managing = false;
+        final match = _shelf.items
+            .where(
+              (i) =>
+                  i.id == chosen.entry.id &&
+                  i.source?.server.id == chosen.server.id &&
+                  i.source?.entry.revision == chosen.entry.revision,
+            )
+            .firstOrNull;
+        if (match != null) {
+          await _readItem(match);
+        } else {
+          _message(
+            'This edition has changed. Refresh the library and try again.',
+          );
+        }
+      }
     } finally {
       _managing = false;
       _changed();
@@ -779,7 +939,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         final target = await Navigator.push<DetailTarget>(
           context,
           MaterialPageRoute(
-            builder: (_) => BookPage(
+            builder: (page) => BookPage(
+              miniPlayer: _playerForPage(page),
               book: current,
               books: _shelf.items,
               setting: LookupSetting(widget.library.root),
@@ -1055,7 +1216,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           onHistory: _locked
               ? null
               : () => showListening(context, _listening, _shelf.items),
-          onOffline: _locked ? null : _offlineLibrary,
+          onOffline: !_canManageQueue ? null : _offlineLibrary,
         ),
         const SizedBox(height: 12),
         Row(
@@ -1183,8 +1344,12 @@ class _LibraryScreenState extends State<LibraryScreen>
     final download = _remote?.download, upload = _remote?.upload;
     final received = download?.receivedBytes ?? upload?.sent ?? 0;
     final total = download?.totalBytes ?? upload?.total ?? 0;
-    final cancel = download != null ? _remote!.cancelDownload : upload?.cancel;
-    final label = download == null
+    final cancel = _batch
+        ? _downloads!.stop
+        : download != null
+        ? _remote!.cancelDownload
+        : upload?.cancel;
+    final phase = download == null
         ? upload?.phase ?? 'Opening book…'
         : switch (download.phase) {
             'checking' => 'Checking download',
@@ -1192,6 +1357,13 @@ class _LibraryScreenState extends State<LibraryScreen>
             'verifying' => 'Verifying download',
             _ => 'Downloading',
           };
+    final label = _batch
+        ? '${_downloads!.retrying
+              ? "Retrying"
+              : download == null
+              ? "Preparing"
+              : phase} ${_downloads!.finished + 1} of ${_downloads!.total} · ${_downloads!.active!.title}'
+        : phase;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18),
       child: Column(
@@ -1222,6 +1394,27 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   @override
   Widget build(BuildContext context) {
+    final reading = _activeReader != null && !_mini;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: reading,
+          child: ExcludeFocus(
+            excluding: reading,
+            child: HeroMode(enabled: !reading, child: _buildShelf(context)),
+          ),
+        ),
+        if (_activeReader != null)
+          Offstage(
+            offstage: _mini,
+            child: ExcludeFocus(excluding: _mini, child: _activeReader!),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildShelf(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final empty = _shelf.items.isEmpty && !_busy;
@@ -1274,6 +1467,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         action('Prepare on this PC', Icons.auto_awesome, _prepare),
     ];
     return Scaffold(
+      bottomNavigationBar: _mini ? MiniPlayer(_session!) : null,
       appBar: AppBar(
         title: Row(
           children: [
@@ -1355,7 +1549,7 @@ class _LibraryScreenState extends State<LibraryScreen>
               if (_shelf.items.isNotEmpty)
                 PopupMenuItem(
                   value: 'offline',
-                  enabled: !_locked,
+                  enabled: _canManageQueue,
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1393,7 +1587,7 @@ class _LibraryScreenState extends State<LibraryScreen>
               ),
               PopupMenuItem(
                 value: 'restore',
-                enabled: !_locked,
+                enabled: !_locked && !_mini,
                 child: const Text('Restore reading data'),
               ),
               if (Platform.isWindows)
@@ -1425,7 +1619,9 @@ class _LibraryScreenState extends State<LibraryScreen>
               builder: (context, constraints) {
                 return CustomScrollView(
                   slivers: [
-                    if (_transfer || _opening)
+                    if (_transfer ||
+                        _batch ||
+                        (_opening && _activeReader == null))
                       SliverToBoxAdapter(child: _transferPanel())
                     else if (_busy)
                       const SliverToBoxAdapter(
@@ -1528,6 +1724,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 child: SingleChildScrollView(
                                   padding: const EdgeInsets.all(24),
                                   child: ContinueBook(
+                                    active: _active(current),
                                     wide: true,
                                     book: current,
                                     onDownload: download(current),
@@ -1545,7 +1742,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     onSeries: () => _showGroup(
                                       series: current.details.series,
                                     ),
-                                    onOpen: _locked
+                                    onOpen: !_canRead
                                         ? null
                                         : () => _readItem(current),
                                   ),
@@ -1559,6 +1756,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
+                              active: _active(current),
                               book: current,
                               onDownload: download(current),
                               onDetails: _locked
@@ -1572,7 +1770,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   _showGroup(collection: name),
                               onSeries: () =>
                                   _showGroup(series: current.details.series),
-                              onOpen: _locked ? null : () => _readItem(current),
+                              onOpen: !_canRead
+                                  ? null
+                                  : () => _readItem(current),
                             ),
                           ),
                         ),
@@ -1605,7 +1805,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   onFavorite: _locked
                                       ? null
                                       : () => _edit(book, star: true),
-                                  onTap: _locked ? null : () => _readItem(book),
+                                  onTap: !_canRead
+                                      ? null
+                                      : () => _readItem(book),
                                 ),
                               );
                             },

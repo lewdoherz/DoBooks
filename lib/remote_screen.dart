@@ -24,6 +24,7 @@ class RemoteLibrariesScreen extends StatefulWidget {
     required this.library,
     required this.appearance,
     required this.onRead,
+    this.selectBook,
     this.openSavedLibrary = false,
     this.connection,
   });
@@ -33,6 +34,7 @@ class RemoteLibrariesScreen extends StatefulWidget {
   final BookLibrary library;
   final AppearanceController appearance;
   final Future<void> Function(ReaderBook) onRead;
+  final void Function(RemoteServerConfig, RemoteBookEntry)? selectBook;
 
   @override
   State<RemoteLibrariesScreen> createState() => _RemoteLibrariesScreenState();
@@ -310,6 +312,10 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
 
   Future<void> _read(RemoteServerConfig server, RemoteBookEntry entry) =>
       _run(() async {
+        if (widget.selectBook != null) {
+          widget.selectBook!(server, entry);
+          return;
+        }
         final book = await _remote!.openBook(server, entry);
         try {
           if (mounted) await widget.onRead(book);

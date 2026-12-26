@@ -631,6 +631,7 @@ class ContinueBook extends StatelessWidget {
     required this.onCollection,
     required this.onSeries,
     this.wide = false,
+    this.active = false,
   });
   final ShelfItem book;
   final VoidCallback? onOpen,
@@ -640,7 +641,7 @@ class ContinueBook extends StatelessWidget {
       onFavorite,
       onSeries;
   final ValueChanged<String> onCollection;
-  final bool wide;
+  final bool wide, active;
 
   @override
   Widget build(BuildContext context) {
@@ -665,7 +666,9 @@ class ContinueBook extends StatelessWidget {
               .firstOrNull
         : null;
     final compact = MediaQuery.sizeOf(context).width < 360;
-    final label = book.finished
+    final label = active
+        ? 'NOW LISTENING'
+        : book.finished
         ? 'FINISHED'
         : book.started
         ? 'CONTINUE READING'
@@ -773,6 +776,35 @@ class ContinueBook extends StatelessWidget {
                               _Availability(book),
                               const SizedBox(height: 8),
                               _BookProgress(book),
+                              if (!active &&
+                                  book.lastDevice != null &&
+                                  book.status == SyncState.synced) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      switch (book.lastDevice) {
+                                        'PC' => Icons.computer_rounded,
+                                        'Tablet' =>
+                                          Icons.tablet_android_rounded,
+                                        _ => Icons.phone_android_rounded,
+                                      },
+                                      size: 15,
+                                      color: colors.primary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'Last saved on ${book.lastDevice}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(color: colors.primary),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -820,9 +852,15 @@ class ContinueBook extends StatelessWidget {
                       children: [
                         FilledButton.icon(
                           onPressed: onOpen,
-                          icon: const Icon(Icons.play_arrow_rounded),
+                          icon: Icon(
+                            active
+                                ? Icons.open_in_full_rounded
+                                : Icons.play_arrow_rounded,
+                          ),
                           label: Text(
-                            book.started
+                            active
+                                ? 'Open reader'
+                                : book.started
                                 ? 'Resume'
                                 : book.local == null
                                 ? 'Stream'

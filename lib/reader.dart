@@ -22,6 +22,8 @@ import 'chapter_directory.dart';
 import 'bookshelf.dart';
 import 'unified_shelf.dart';
 import 'reading_sync.dart';
+import 'playback_session.dart';
+import 'smart_resume.dart';
 import 'reader_display.dart';
 import 'reader_audio.dart';
 import 'listening.dart';
@@ -82,6 +84,8 @@ class ReaderScreen extends StatefulWidget {
     required this.book,
     required this.progress,
     required this.onProgress,
+    this.session,
+    this.handoff,
     this.syncStatus,
     this.passages,
     this.switchBook,
@@ -94,6 +98,8 @@ class ReaderScreen extends StatefulWidget {
   final ReaderBook book;
   final ReadingProgress progress;
   final Future<void> Function(ReadingProgress) onProgress;
+  final PlaybackSession? session;
+  final PositionSync? handoff;
   final ValueNotifier<SyncState>? syncStatus;
   final PassageStore? passages;
   final List<ShelfItem> shelf;
@@ -156,6 +162,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _onSeek() {
+    if (_acceptEvents) _pausedAtMs = null;
     _meter.reset();
     // System scrub events may arrive while paused. Save after the position
     // stream has applied the new timestamp.
@@ -192,7 +199,82 @@ class _ReaderScreenState extends State<ReaderScreen>
   _SeekRange? _dragRange;
   Future<void> _audioQueue = Future<void>.value();
   Future<void> _saveQueue = Future<void>.value();
-  Timer? _saveTimer;
+  Timer? _saveTimer, _handoffTimer;
+  int? _pausedAtMs;
+  int _lastCheck = 0;
+  bool get _mini => widget.session?.collapsed == true;
+  PlayerSnapshot get _snapshot {
+    final current = _sounding;
+    return (
+      chapter: _error != null
+          ? 'Open reader to check audio'
+          : current == null
+          ? _book.tracks[_track].title
+          : _chapters[current].title,
+      position: _absolute ?? _positionMs,
+      duration: _timeline.totalMs ?? _durationMs,
+      playing: _playing,
+      available: !_loading && !_closing && _ready,
+    );
+  }
+
+  bool get _idle =>
+      mounted &&
+      !_disposed &&
+      !_closing &&
+      !_playing &&
+      !_hidden &&
+      _ready &&
+      !_loading &&
+      !_remoteTransportFailed &&
+      _origin == null &&
+      _repeat == null &&
+      _dragMs == null &&
+      _lastSaved != null;
+  void _checkHandoff() {
+    if (widget.handoff != null &&
+        _idle &&
+        _clockSource.elapsedMilliseconds - _lastCheck >= 1000) {
+      unawaited(_runAudio(_receiveHandoff));
+    }
+  }
+
+  Future<void> _receiveHandoff() async {
+    final sync = widget.handoff;
+    if (sync == null || !_idle) return;
+    await _saveQueue;
+    if (!_idle) return;
+    final local = _lastSaved!;
+    bool idle() =>
+        _idle &&
+        _track == local.track &&
+        _positionMs == local.positionMs &&
+        identical(_lastSaved, local);
+    _lastCheck = _clockSource.elapsedMilliseconds;
+    final next = await sync.handoff(local, idle);
+    if (next == null || !mounted || _disposed) return;
+    _previous = _here;
+    if (_sleepTarget != null) _clearSleep();
+    widget.selectedItem?.lastDevice = sync.lastDevice;
+    widget.selectedItem?.savedAt = sync.savedAt;
+    if (next.track == _track) {
+      await _seekWithinTrack(next.positionMs);
+    } else {
+      await _loadTrack(next.track, positionMs: next.positionMs);
+    }
+    if (!mounted || _closing) return;
+    setState(() => _follow = true);
+    _followCue(jump: true);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 3),
+        content: Text(
+          'Picked up from ${sync.lastDevice ?? "your library"} · ${miniTime(_absolute ?? _positionMs)}',
+        ),
+      ),
+    );
+  }
+
   Timer? _controlsTimer;
   Timer? _fullscreenHintTimer;
   final FocusNode _toolbarFocus = FocusNode(debugLabel: 'Reader toolbar');
@@ -336,6 +418,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   bool _handleReaderKey(KeyEvent event) {
     if (_disposed ||
+        _mini ||
         event is! KeyDownEvent ||
         !(ModalRoute.of(context)?.isCurrent ?? false)) {
       return false;
@@ -487,6 +570,14 @@ class _ReaderScreenState extends State<ReaderScreen>
       setState(() => _focusMode = false);
       return;
     }
+    if (widget.session != null && !_mini && !_closing) {
+      FocusScope.of(context).unfocus();
+      unawaited(_saveProgress());
+      _scrollRequest++;
+      widget.session!.showShelf(_snapshot);
+      setState(() {});
+      return;
+    }
     await _close();
   }
 
@@ -553,6 +644,27 @@ class _ReaderScreenState extends State<ReaderScreen>
     HardwareKeyboard.instance.addHandler(_handleReaderKey);
     _preferences = widget.appearance.value;
     widget.appearance.addListener(_appearanceChanged);
+    final session = widget.session;
+    if (session != null) {
+      session.checkPosition = _checkHandoff;
+      session.toggle = () => unawaited(_togglePlayback());
+      session.skip = (delta) => unawaited(_skip(delta, system: true));
+      session.close = ({switchTo}) => unawaited(_close(switchTo: switchTo));
+      session.restore = () {
+        if (!mounted) return;
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _followCue(jump: true);
+        });
+        _checkHandoff();
+      };
+    }
+    if (widget.handoff != null && _hasAudio) {
+      _handoffTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => _checkHandoff(),
+      );
+    }
     _rebuildTimeline();
     _track = _hasAudio
         ? widget.progress.track.clamp(0, _book.tracks.length - 1)
@@ -632,8 +744,30 @@ class _ReaderScreenState extends State<ReaderScreen>
         if (wasPlaying != _playing) {
           _meter.reset();
           if (!_playing) {
+            if (state == PlayerState.paused &&
+                _origin == null &&
+                _repeat == null) {
+              _pausedAtMs = DateTime.now().millisecondsSinceEpoch;
+            }
             unawaited(_saveProgress());
           } else {
+            // A native media controller can start playback directly.
+            final target = _resumeTarget();
+            final track = _track;
+            _pausedAtMs = null;
+            if (target != _positionMs) {
+              unawaited(
+                _runAudio(() async {
+                  if (_playing &&
+                      _track == track &&
+                      !_closing &&
+                      _origin == null &&
+                      _repeat == null) {
+                    await _seekWithinTrack(target);
+                  }
+                }),
+              );
+            }
             _record(_positionMs);
           }
         }
@@ -667,6 +801,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                 _playing = false;
                 // Native decoders may report zero after their completion event.
                 // Keep the finished clock until an explicit seek or replay.
+                _pausedAtMs = null;
                 _trackComplete = true;
               });
               unawaited(_player.publish(false));
@@ -688,7 +823,11 @@ class _ReaderScreenState extends State<ReaderScreen>
       unawaited(
         _runAudio(() async {
           await _player.initialize();
-          await _loadTrack(_track, positionMs: _positionMs);
+          await _loadTrack(
+            _track,
+            positionMs: _positionMs,
+            pausedAtMs: widget.progress.pausedAtMs,
+          );
         }),
       );
     }
@@ -701,6 +840,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
     unawaited(_player.setBackground(_hidden).catchError((Object _) {}));
     if (state == AppLifecycleState.resumed) {
+      _checkHandoff();
       if (_sleepBy case final deadline?) {
         if (!deadline.isAfter(DateTime.now())) _expire(deadline);
       }
@@ -743,9 +883,11 @@ class _ReaderScreenState extends State<ReaderScreen>
   Future<void> _loadTrack(
     int index, {
     int positionMs = 0,
+    int? pausedAtMs,
     bool play = false,
   }) async {
     if (!_hasAudio || !mounted) return;
+    _pausedAtMs = pausedAtMs;
     if (_origin == null && _reachedBoundary(index, positionMs)) _clearSleep();
     _remoteTransportFailed = false;
     _meter.reset();
@@ -834,6 +976,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     unawaited(widget.listening?.flush());
     final place = _savedPlace;
     final progress = ReadingProgress(
+      pausedAtMs: _pausedAtMs,
       track: place.track,
       positionMs: place.positionMs,
       speed: _speed,
@@ -843,6 +986,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       if (last != null &&
           last.track == progress.track &&
           last.positionMs == progress.positionMs &&
+          last.pausedAtMs == progress.pausedAtMs &&
           last.speed == progress.speed) {
         return;
       }
@@ -897,6 +1041,28 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  int _resumeTarget() {
+    final paused = _pausedAtMs;
+    if (paused == null ||
+        !_preferences.smartResume ||
+        _origin != null ||
+        _repeat != null ||
+        _trackComplete) {
+      return _positionMs;
+    }
+    final cue = _navigation.step(_track, _positionMs, forward: false);
+    final target = resumePosition(
+      positionMs: _positionMs,
+      pause: Duration(
+        milliseconds: DateTime.now().millisecondsSinceEpoch - paused,
+      ),
+      sentenceMs: cue?.track == _track ? cue?.startMs : null,
+      chapterStartMs:
+          (_span?.start ?? 0) - ((_absolute ?? _positionMs) - _positionMs),
+    );
+    return target;
+  }
+
   Future<void> _togglePlayback() => _runAudio(() async {
     if (!_ready || _loadedTrack != _track) {
       await _loadTrack(_track, positionMs: _positionMs, play: true);
@@ -904,18 +1070,30 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
     if (_playing) {
       await _player.pause();
+      if (_origin == null && _repeat == null) {
+        _pausedAtMs = DateTime.now().millisecondsSinceEpoch;
+      }
       if (mounted) setState(() => _playing = false);
       await _saveProgress();
     } else {
+      if (_clockSource.elapsedMilliseconds - _lastCheck >= 3000) {
+        await _receiveHandoff();
+      }
+      if (!mounted || _closing) return;
       if (_trackComplete || (_durationMs > 0 && _positionMs >= _durationMs)) {
         await _seekWithinTrack(0);
+      } else {
+        final target = _resumeTarget();
+        if (target != _positionMs) await _seekWithinTrack(target);
       }
+      _pausedAtMs = null;
       await _player.resume();
       if (mounted) setState(() => _playing = true);
     }
   });
 
   Future<void> _seekWithinTrack(int positionMs) async {
+    _pausedAtMs = null;
     _meter.reset();
     final target = _durationMs > 0
         ? positionMs.clamp(0, _durationMs)
@@ -1764,6 +1942,9 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
     setState(() => _closing = true);
     await _runAudio(() async {
+      if (_playing && _origin == null && _repeat == null) {
+        _pausedAtMs = DateTime.now().millisecondsSinceEpoch;
+      }
       if (_ready) await _player.pause();
       if (mounted) setState(() => _playing = false);
     });
@@ -1787,6 +1968,10 @@ class _ReaderScreenState extends State<ReaderScreen>
       return;
     }
     if (switchTo != null) widget.switchBook?.call(switchTo);
+    if (widget.session != null) {
+      widget.session!.finish();
+      return;
+    }
     setState(() => _allowPop = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Navigator.of(context).pop();
@@ -1800,7 +1985,9 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _followCue({bool jump = false, BookHit? hit, int retries = 3}) {
-    if (!mounted || (hit == null && (!_follow || _cue == null))) return;
+    if (!mounted || _mini || (hit == null && (!_follow || _cue == null))) {
+      return;
+    }
     final cue = _cue;
     final block = hit?.first ?? _blockIndices[cue!.blockId];
     if (block == null) return;
@@ -2119,6 +2306,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     HardwareKeyboard.instance.removeHandler(_handleReaderKey);
     widget.appearance.removeListener(_appearanceChanged);
     _saveTimer?.cancel();
+    _handoffTimer?.cancel();
     _player.onSystemSeek = null;
     _player.onSystemPlay = null;
     _clearSleep();
@@ -2491,11 +2679,19 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_mini) {
+      final snapshot = _snapshot;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _mini && !_closing) {
+          widget.session!.state.value = snapshot;
+        }
+      });
+    }
     final showDesk = _hasDesk && !_hideDesk;
     return PopScope<void>(
-      canPop: _allowPop && !_fullscreen && !_fullscreenChanging,
+      canPop: _mini || (_allowPop && !_fullscreen && !_fullscreenChanging),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_back());
+        if (!didPop && !_mini) unawaited(_back());
       },
       child: Stack(
         fit: StackFit.expand,
@@ -2641,7 +2837,11 @@ class _ReaderScreenState extends State<ReaderScreen>
         leading: IconButton(
           tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           onPressed: _back,
-          icon: const Icon(Icons.arrow_back_rounded),
+          icon: Icon(
+            widget.session == null
+                ? Icons.arrow_back_rounded
+                : Icons.keyboard_arrow_down_rounded,
+          ),
         ),
         titleSpacing: 0,
         shape: Border(
@@ -2784,7 +2984,17 @@ class _ReaderScreenState extends State<ReaderScreen>
             onCanceled: _releaseControls,
             onSelected: (value) {
               _releaseControls();
-              if (value == 'listen') {
+              if (value == 'close') {
+                unawaited(_close());
+              } else if (value == 'smart') {
+                unawaited(
+                  _updatePreferences(
+                    _preferences.copyWith(
+                      smartResume: !_preferences.smartResume,
+                    ),
+                  ),
+                );
+              } else if (value == 'listen') {
                 _listen(true);
               } else if (value == 'statistics') {
                 unawaited(_withControls(_showListening));
@@ -2817,6 +3027,21 @@ class _ReaderScreenState extends State<ReaderScreen>
               }
             },
             itemBuilder: (context) => [
+              if (widget.session != null)
+                PopupMenuItem(
+                  value: 'close',
+                  child: _menuEntry(Icons.close_rounded, 'Close book'),
+                ),
+              if (_hasAudio)
+                CheckedPopupMenuItem(
+                  value: 'smart',
+                  checked: _preferences.smartResume,
+                  child: const Tooltip(
+                    message:
+                        'After a 30-second pause, replay up to 10 seconds.',
+                    child: Text('Smart resume'),
+                  ),
+                ),
               PopupMenuItem(
                 value: 'find',
                 child: _menuEntry(Icons.search_rounded, 'Find in book'),

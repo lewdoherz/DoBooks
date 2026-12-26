@@ -1,6 +1,6 @@
 # DoBooks
 
-**DoBooks 0.17.0 Preview** shares listening statistics and daily goals across paired devices. Bookshelf and Reading desk now show today's progress and let you download books by collection, series or library. See the [0.17.0 notes](RELEASE_0.17.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.18.0 Preview** keeps a mini-player on Bookshelf and Reading desk, picks up newer positions from paired devices while paused, and offers sentence-aware smart resume. See the [0.18.0 notes](RELEASE_0.18.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
@@ -66,6 +66,14 @@ Open **More reader options → Now listening** or tap the headphones on larger s
 
 Open **Listening statistics** from **Library tools**, **More reader options** or the chart in **Now listening**. See today, the past seven days, your streak, all-time totals and time by book. Replaying a passage counts again. A minute of playback at double speed counts as one minute. Pauses, buffering and skipped audio add no time.
 
+### Mini-player and device handoff
+
+Press **Back** from the reader to keep the book open while browsing. Leave full screen, focus mode or a temporary search preview first. The bar shows the active chapter and playback clock. Tap its cover or title to return, or use **×** to save and close. You can also use **More reader options → Close book**. Switching books closes the previous session. Close the player before changing server connections or restoring a backup.
+
+Pause on your PC, tablet or phone and wait for the position to sync. Open the same edition on a paired device, or leave it open and paused. The foreground reader checks every 15 seconds and when you return. It also checks before Play if the last check was more than three seconds ago. The newest server version wins even after a rewind. A new position arrives paused and keeps your local speed. Playing, previewing, looping and unsaved edits prevent automatic jumps. If both positions changed independently, reopen the book to choose.
+
+**Smart resume** is on by default. After 30 seconds away, Play repeats a nearby sentence starting up to 10 seconds back or replays up to five seconds of context within the current chapter and recording. Manual seeks and handoffs clear the local pause time. Toggle it in **More reader options**.
+
 ### Daily goals and listening history
 
 Tap **Today** or **Daily goal** on Bookshelf or Reading desk. In **Listening statistics**, use the plus or pencil button to choose a preset, enter a custom target of 1–1440 minutes or turn it off. The ring shows today's progress. The seven-day view counts days that met the current target. Your streak counts consecutive days with listening activity, including a streak through yesterday if you have yet to listen today.
@@ -76,7 +84,7 @@ Offline changes stay on this device until the library reconnects. Open the shelf
 
 ### Download an offline library
 
-Open **Offline library** on the shelf or in **Library tools**. Pick individual books or choose a collection or series and **Select all**. To download the whole library, select all under **All books**. Selections carry over between groups. Review the total size and press **Download**. Keep the page open while downloading.
+Open **Offline library** on the shelf or in **Library tools**. Pick individual books or choose a collection or series and **Select all**. To download the whole library, select all under **All books**. Selections carry over between groups. Review the total size and press **Download**. Choose **Keep downloading on shelf** to browse or read. Downloads continue while DoBooks is running. A network failure gets one automatic retry.
 
 The queue checks space, verifies each package and installs the book before moving on. Installed books and ambiguous editions are skipped. **Stop downloads** leaves completed books in place. If interrupted, retry the remaining selection. After reopening, select the group again to pick up the missing books. Go to **Filter and sort → On device** to read without a connection. The audio, ebook and illustrations are saved together.
 
@@ -88,7 +96,7 @@ Tap a result to preview the text and pause at its first timed word, or use the r
 
 In a timed preview, the repeat button loops between matched cues. You can also select text and choose **Repeat selection**. Use **Saved passages** to filter by type or search chapter names, notes and highlighted text. Highlights have four colors. Open the passage menu to change a color. Use **More reader options → Focus mode** for minimal playback controls and search.
 
-On Android, Media3 keeps playback running when you leave the app or turn off the screen. Use system media controls to pause and resume. Closing the reader or dismissing the app from Recents ends the session. Reopening a book restores progress in a paused state.
+On Android, Media3 keeps playback running when you leave the app or turn off the screen. Use system media controls to pause and resume. Closing the book with **×** or dismissing the app from Recents ends the session. Reopening a book restores progress in a paused state.
 
 ### Hybrid preparation
 
@@ -163,9 +171,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.17.0/DoBooks-0.17.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.18.0/DoBooks-0.18.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.17.0/DoBooks-Preview-0.17.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.18.0/DoBooks-Preview-0.18.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

@@ -171,3 +171,9 @@ The final TV APK completed real D-pad-only URL/keypad pairing, artwork browsing,
 A 0.17 server with `--sync-progress` advertises `listening: 1` in the authenticated catalog. A paired client sends `POST /v1/listening` with a random installation ID, matched catalog IDs and revisions, and cumulative milliseconds per local day. It never sends recordings, passage text or session start times through this endpoint. The server retains the greatest reported count per installation, revision and date. Each response contains totals from the other installations. Clients cache those totals separately so a retry cannot count a peer's time twice.
 
 The optional goal is in minutes per day. Zero disables it. Goal edits include the last observed version. A stale editor gets the current value back. All paired devices on this personal server can see combined time for shared books and change the goal. Each client keeps using its existing reading position and local playback speed.
+
+## Device handoff in 0.18
+
+The versioned progress endpoint accepts an optional device category (`PC`, `Tablet` or `Phone`). A successful position update records the server time as `savedAt` in milliseconds since the Unix epoch. Only the category is sent to identify the type of device. The timestamp helps order shelf entries. Decisions about a position use the server version and the last acknowledged position, so a rewind or a device with an inaccurate clock cannot be mistaken for older progress.
+
+An open, paused foreground reader checks for a newer position every 15 seconds, on return and before restarting after a gap. It preserves local speed. Active playback, temporary previews, loops, pending writes and divergent local positions prevent automatic movement. If the two devices changed positions independently, the next open keeps the existing choice of positions. No new pairing, library migration or public endpoint is needed.

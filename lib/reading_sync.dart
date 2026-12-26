@@ -75,6 +75,18 @@ class PositionSync {
   final SyncSource source;
   late final File _receipt;
   final status = ValueNotifier(SyncState.checking);
+  static String deviceClass = Platform.isWindows ? 'PC' : 'Phone';
+  String? lastDevice;
+  int savedAt = 0;
+
+  void _origin(Map<String, dynamic> data) {
+    lastDevice = const ['PC', 'Tablet', 'Phone'].contains(data['device'])
+        ? data['device'] as String
+        : null;
+    final stamp = data['savedAt'];
+    savedAt = stamp is int && stamp > 0 && stamp < 8640000000000000 ? stamp : 0;
+  }
+
   int _version = 0;
   ReadingProgress _base = const ReadingProgress();
   ReadingProgress? _queued;
@@ -132,6 +144,7 @@ class PositionSync {
             ? null
             : {
                 'version': _version,
+                'device': deviceClass,
                 'track': value.track,
                 'positionMs': value.positionMs,
               },
@@ -148,6 +161,8 @@ class PositionSync {
       await temporary.writeAsString(
         jsonEncode({
           'version': version,
+          'device': lastDevice,
+          'savedAt': savedAt,
           if (_durations != null) 'durations': _durations,
           'track': position.track,
           'positionMs': position.positionMs,
@@ -179,6 +194,7 @@ class PositionSync {
           _durations = (saved['durations'] as List).cast<int>();
         }
         _base = _decode(saved, local.speed);
+        _origin(saved);
         _version = saved['version'] as int;
       } else if (choose != null && _durations != null) {
         await _remember(0, _base);
@@ -186,6 +202,7 @@ class PositionSync {
       final data = await _exchange();
       if (isCurrent != null && !isCurrent()) return local;
       final online = _decode(data, local.speed);
+      _origin(data);
       final version = data['version'] as int;
       final changedHere =
           !_same(local, _base) || (version == 0 && !_same(local, online));
@@ -217,12 +234,49 @@ class PositionSync {
         await _remember(version, online);
       }
       status.value = SyncState.synced;
-      return online;
+      return _same(local, online) ? local : online;
     } on Object {
       status.value = SyncState.offline;
       return local;
     }
   }
+
+  /// Only move a paused, unmodified session. Never advance its optimistic
+  /// version under a concurrent local seek, save, or active playback.
+  Future<ReadingProgress?> handoff(
+    ReadingProgress local,
+    bool Function() idle,
+  ) async {
+    final expected = _version;
+    bool clean() =>
+        idle() &&
+        !_blocked &&
+        _sending == null &&
+        _queued == null &&
+        _version == expected &&
+        _same(local, _base);
+    if (!clean()) return null;
+    try {
+      final update = await _exchange(null, const Duration(seconds: 2));
+      if (!clean()) return null;
+      final next = _decode(update, local.speed);
+      final version = update['version'] as int;
+      if (version < expected) return null;
+      if (version == expected) {
+        if (_same(local, next)) status.value = SyncState.synced;
+        return null;
+      }
+      _origin(update);
+      await _remember(version, next);
+      status.value = SyncState.synced;
+      return _same(local, next) ? null : next;
+    } catch (_) {
+      if (clean()) status.value = SyncState.offline;
+      return null;
+    }
+  }
+
+  bool hasLocalChanges(ReadingProgress value) => !_same(value, _base);
 
   /// Call only after the local save succeeds. The position and last receipt
   /// survive restarts, so failed sends can be reconciled on the next open.
@@ -255,6 +309,7 @@ class PositionSync {
             Duration(seconds: retry ? 8 : 3),
           );
           final committed = _decode(data, local.speed);
+          _origin(data);
           if (unchanged) {
             final version = data['version'] as int;
             if (!_same(committed, local) || version < _version) {

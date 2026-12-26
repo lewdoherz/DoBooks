@@ -46,6 +46,7 @@ class ReaderPreferences {
   final bool boldHighlight;
   final int highlightArgb;
   final HighlightRangeMode highlightRange;
+  final bool smartResume;
   final TimelineMode timelineMode;
 
   const ReaderPreferences({
@@ -59,6 +60,7 @@ class ReaderPreferences {
     this.boldHighlight = false,
     this.highlightArgb = 0xffffda87,
     this.highlightRange = HighlightRangeMode.word,
+    this.smartResume = true,
     this.timelineMode = TimelineMode.book,
   });
 
@@ -73,6 +75,7 @@ class ReaderPreferences {
     bool? boldHighlight,
     int? highlightArgb,
     HighlightRangeMode? highlightRange,
+    bool? smartResume,
     TimelineMode? timelineMode,
   }) => ReaderPreferences(
     themeMode: themeMode ?? this.themeMode,
@@ -85,6 +88,7 @@ class ReaderPreferences {
     boldHighlight: boldHighlight ?? this.boldHighlight,
     highlightArgb: _opaque(highlightArgb ?? this.highlightArgb),
     highlightRange: highlightRange ?? this.highlightRange,
+    smartResume: smartResume ?? this.smartResume,
     timelineMode: timelineMode ?? this.timelineMode,
   );
 
@@ -130,6 +134,7 @@ class ReaderPreferences {
         json['highlightRange'],
         HighlightRangeMode.word,
       ),
+      smartResume: json['smartResume'] != false,
       timelineMode: _enumValue(
         TimelineMode.values,
         json['timelineMode'],
@@ -150,6 +155,7 @@ class ReaderPreferences {
     'boldHighlight': boldHighlight,
     'highlightArgb': _opaque(highlightArgb),
     'highlightRange': highlightRange.name,
+    'smartResume': smartResume,
     'timelineMode': timelineMode.name,
   };
 

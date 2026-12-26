@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:audiosubs_reader/book.dart';
@@ -127,6 +128,46 @@ void main() {
       expect(queue.running, isFalse);
     },
   );
+
+  test('batch retries a transient network failure once and keeps the completed book', () async {
+    final root = await Directory.systemTemp.createTemp('offline-reconnect-');
+    addTearDown(() => root.delete(recursive: true));
+    final (server, remote, shelf) = await example(root);
+    addTearDown(remote.close);
+    final port = server.port;
+    await server.stop();
+    var notified = 0;
+    final queue = OfflineQueue(
+      remote,
+      shelf.items,
+      onFinished: () => notified++,
+    );
+    addTearDown(queue.dispose);
+    queue.toggle([shelf.items.first], true);
+    final retry = Completer<void>();
+    queue.addListener(() {
+      if (queue.retrying && !retry.isCompleted) retry.complete();
+    });
+    final download = queue.run();
+    await Future.any([retry.future, download])
+        .timeout(const Duration(seconds: 15));
+    expect(queue.retrying, isTrue, reason: queue.error);
+    final restarted = await LibraryServer.start(
+      LibraryServerOptions(
+        libraryDirectory: Directory('${root.path}/source'),
+        configurationDirectory: Directory('${root.path}/config'),
+        port: port,
+        syncProgress: true,
+      ),
+    );
+    addTearDown(restarted.stop);
+    await download;
+    expect(notified, 1);
+    expect(queue.error, isNull);
+    expect(queue.finished, 1);
+    expect(queue.retrying, isFalse);
+    expect((await remote.library.books()).single.id, shelf.items.first.id);
+  });
 
   testWidgets(
     'offline picker selects a collection or a series and shows totals at phone width',

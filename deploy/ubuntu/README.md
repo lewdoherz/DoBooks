@@ -170,3 +170,7 @@ sudo -u dobooks /opt/dobooks/dobooks-server --library /srv/dobooks/books --confi
 
 * To undo the gateway change, restore the saved Caddyfile in ~/gateway-stack if no one has since edited it, or remove just the DoBooks block. Repeat validation and the gateway-only recreation. Remove the new DNS record if no longer needed. Run `sudo systemctl disable --now dobooks` to stop and disable the library. Keep /srv/dobooks/books and /var/lib/dobooks intact.
 * To update, retain the previous archive, back up books and private state securely while stopped, and run the new installer with the same upload owner. Check local and public endpoints again. Reinstall the previous archive if rollback is needed and its state format is compatible.
+
+### Device handoff
+
+With the 0.18 server and `--sync-progress`, paired clients can see the device category and server save time for the most recent position of a shared edition. Upgrade the DoBooks binary in place and keep the private state directory. No changes to the proxy, credentials or backup format are needed. Test a restore before replacing the running binary. When testing several deployments close together, check the backup unit's start limit before requesting extra manual snapshots.

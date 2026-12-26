@@ -106,7 +106,12 @@ void main() {
       expect((await save(second, 1, 121)).json['accepted'], true);
       await server.stop();
       server = await start(true);
-      expect((await get()).json, {'version': 2, 'track': 0, 'positionMs': 121});
+      expect((await get()).json, {
+        'version': 2,
+        'track': 0,
+        'positionMs': 121,
+        'savedAt': greaterThan(0),
+      });
       await server.stop();
       server = await start(false);
       expect((await entry()).containsKey('syncManifest'), false);

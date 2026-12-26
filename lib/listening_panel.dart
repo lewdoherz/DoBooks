@@ -4,6 +4,7 @@ import 'bookshelf.dart';
 import 'listening.dart';
 import 'listening_goal.dart';
 import 'unified_shelf.dart';
+import 'timeline.dart';
 
 Future<void> showListening(
   BuildContext context,
@@ -44,6 +45,16 @@ class ListeningPage extends StatelessWidget {
     final days = List.generate(7, (i) => calendarDay(now, 6 - i));
     final minutes = days.map((day) => log.day(day)).toList();
     final week = minutes.fold<int>(0, (a, b) => a + b);
+    final previous = List.generate(
+      7,
+      (i) => log.day(calendarDay(now, 13 - i)),
+    ).fold<int>(0, (sum, day) => sum + day);
+    final difference = week - previous;
+    final book = current;
+    final left = book == null
+        ? null
+        : BookTimeline(book.durations ?? [])
+              .remainingMs(book.progress.track, book.progress.positionMs);
     final peak = minutes.fold<int>(1, (a, b) => a > b ? a : b);
     final totals = log.totals();
     final lifetime = totals.values.fold<int>(0, (a, b) => a + b);
@@ -192,6 +203,13 @@ class ListeningPage extends StatelessWidget {
                                 fontSize: 34,
                               ),
                             ),
+                            if (previous > 0)
+                              Text(
+                                difference.abs() < 1000
+                                    ? 'About the same as the previous 7 days'
+                                    : '${listeningDuration(difference.abs())} ${difference > 0 ? "more" : "less"} than the previous 7 days',
+                                style: theme.textTheme.bodySmall,
+                              ),
                             const SizedBox(height: 16),
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.end,
@@ -224,6 +242,13 @@ class ListeningPage extends StatelessWidget {
                           '${current!.title} · ${listeningDuration(totals[listeningKey(current!.id)] ?? 0)}',
                           style: theme.textTheme.bodyLarge,
                         ),
+                        if (left != null && left > 0)
+                          Text(
+                            'About ${listeningDuration((left / current!.progress.speed).round())} left at ${current!.progress.speed}×',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
                         const SizedBox(height: 16),
                       ],
                       Text('On your shelf', style: theme.textTheme.titleLarge),

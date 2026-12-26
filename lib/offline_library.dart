@@ -7,7 +7,9 @@ import 'unified_shelf.dart';
 /// Downloads are installs, one at a time. Never remove earlier installs if
 /// the device runs out of space or the next book is interrupted.
 class OfflineQueue extends ChangeNotifier {
-  OfflineQueue(this.remote, this.books);
+  OfflineQueue(this.remote, this.books, {this.onFinished});
+  final VoidCallback? onFinished;
+  bool retrying = false;
   final RemoteLibrary remote;
   final List<ShelfItem> books;
   final completed = <ShelfItem>{};
@@ -64,7 +66,19 @@ class OfflineQueue extends ChangeNotifier {
 
         remote.addListener(cancelPending);
         try {
-          await remote.downloadBook(src.server, src.entry);
+          try {
+            await remote.downloadBook(src.server, src.entry);
+          } on RemoteLibraryException catch (e) {
+            if (e.code != 'network' || _cancelled || _disposed) rethrow;
+            retrying = true;
+            _changed();
+            await Future<void>.delayed(const Duration(seconds: 2));
+            if (_cancelled || _disposed) break;
+            retrying = false;
+            _changed();
+            if (_cancelled || _disposed) break;
+            await remote.downloadBook(src.server, src.entry);
+          }
         } finally {
           remote.removeListener(cancelPending);
         }
@@ -78,7 +92,9 @@ class OfflineQueue extends ChangeNotifier {
       error = 'Download stopped. Check the connection and available storage.';
     } finally {
       active = null;
+      retrying = false;
       _changed();
+      if (!_disposed) onFinished?.call();
     }
   }
 
@@ -112,18 +128,23 @@ class OfflineLibraryPage extends StatefulWidget {
     super.key,
     required this.remote,
     required this.books,
+    this.sharedQueue,
+    this.miniPlayer,
     this.collection,
     this.series,
   });
   final RemoteLibrary remote;
   final List<ShelfItem> books;
   final String? collection, series;
+  final OfflineQueue? sharedQueue;
+  final Widget? miniPlayer;
   @override
   State<OfflineLibraryPage> createState() => _OfflineState();
 }
 
 class _OfflineState extends State<OfflineLibraryPage> {
-  late final queue = OfflineQueue(widget.remote, widget.books);
+  late final queue =
+      widget.sharedQueue ?? OfflineQueue(widget.remote, widget.books);
   static const all = (label: 'All books', kind: '');
   late _Group group = widget.collection != null
       ? (label: widget.collection!, kind: 'Collection')
@@ -141,7 +162,7 @@ class _OfflineState extends State<OfflineLibraryPage> {
 
   @override
   void dispose() {
-    queue.dispose();
+    if (widget.sharedQueue == null) queue.dispose();
     super.dispose();
   }
 
@@ -171,15 +192,17 @@ class _OfflineState extends State<OfflineLibraryPage> {
     final fraction = transfer == null || transfer.totalBytes == 0
         ? 0.0
         : transfer.receivedBytes / transfer.totalBytes;
-    final status = switch (transfer?.phase) {
-      'checking' => 'Checking space',
-      'verifying' => 'Verifying',
-      'importing' => 'Installing',
-      _ => 'Downloading',
-    };
+    final status = queue.retrying
+        ? 'Retrying'
+        : switch (transfer?.phase) {
+            'checking' => 'Checking space',
+            'verifying' => 'Verifying',
+            'importing' => 'Installing',
+            _ => 'Downloading',
+          };
     final done = queue.total > 0 && queue.finished == queue.total;
     return PopScope(
-      canPop: !running,
+      canPop: !running || widget.sharedQueue != null,
       onPopInvokedWithResult: (popped, _) {
         if (!popped && running) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -192,6 +215,7 @@ class _OfflineState extends State<OfflineLibraryPage> {
         }
       },
       child: Scaffold(
+        bottomNavigationBar: widget.miniPlayer,
         appBar: AppBar(title: const Text('Offline library')),
         body: SafeArea(
           child: Center(
@@ -356,7 +380,9 @@ class _OfflineState extends State<OfflineLibraryPage> {
                             ),
                             subtitle: Text(
                               ready
-                                  ? 'Available offline'
+                                  ? b.source == null
+                                        ? 'Available offline'
+                                        : 'Available offline · ${_size(b.source!.entry.expandedBytes)}'
                                   : allowed
                                   ? '${_size(b.source!.entry.packageBytes)} · ${b.author}'
                                   : 'Check for a different edition or duplicate',
@@ -400,6 +426,12 @@ class _OfflineState extends State<OfflineLibraryPage> {
                             value: (queue.finished + fraction) / queue.total,
                           ),
                           const SizedBox(height: 8),
+                          if (widget.sharedQueue != null)
+                            TextButton.icon(
+                              onPressed: () => Navigator.pop(context),
+                              icon: const Icon(Icons.library_books_rounded),
+                              label: const Text('Keep downloading on shelf'),
+                            ),
                           OutlinedButton(
                             onPressed: queue.stop,
                             child: const Text('Stop downloads'),
