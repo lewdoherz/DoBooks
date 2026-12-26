@@ -995,12 +995,9 @@ class _NotebookPageState extends State<NotebookPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context), c = t.colorScheme;
-    final wide = MediaQuery.sizeOf(context).width >= 850;
-    final player = widget.player?.call(context);
-    final visible = results.length.clamp(0, _limit);
+  // Keep shortcuts active when the search field loses focus on a tab
+  // change. A new scope keeps the mobile keyboard closed in Notebook.
+  Widget _shortcuts({required Widget child}) {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
@@ -1008,6 +1005,17 @@ class _NotebookPageState extends State<NotebookPage> {
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _select(2),
       },
+      child: FocusScope(autofocus: true, child: child),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context), c = t.colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 850;
+    final player = widget.player?.call(context);
+    final visible = results.length.clamp(0, _limit);
+    return _shortcuts(
       child: Scaffold(
         appBar: AppBar(
           title: Text(
