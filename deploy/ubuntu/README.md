@@ -184,3 +184,9 @@ Upgrade the DoBooks server and the backup helper together for 0.19.0. Keep the e
 Install the 0.21.0 DoBooks server to share text locations. Keep the same library, configuration directory, credentials and `--sync-progress` flag. Existing pairings and reverse proxy settings remain valid. Before upgrading, verify a current backup with a restore into a separate empty directory. Replace the service binary using the upgrade instructions above and restart only the DoBooks service.
 
 Check that the paired library catalog advertises `textPlaces: 1`. Open a test book in Read, turn a page, then reopen the same edition on a second client. It should show the same passage while its audio position stays unchanged. The 0.19 and later backup helpers already include the plan files that hold these locations. Keep the backup helper from the current release when upgrading older installations.
+
+## Reading activity in 0.22
+
+Install the 0.22.0 server with the existing state directory and `--sync-progress` setting. The paired catalog then advertises `activity: 1`. No new ports or credentials are needed. The same backup job covers activity and ebook locations in the existing listening and plan files. Verify a fresh backup and an isolated restore before replacing the executable. Restart only DoBooks.
+
+To check an upgrade, open a sample edition on two paired devices. Change its reading position on one device and wait for the prompt on the other. Choose Continue and verify that the audiobook position stayed unchanged. Check the combined and reading totals after reconnecting. A repeat refresh should leave the accumulated time unchanged while the reader is closed.

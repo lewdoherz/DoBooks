@@ -301,6 +301,16 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                     },
                     (value) => _change(preferences.copyWith(themeMode: value)),
                   ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Cover colours on the shelf'),
+                    subtitle: const Text(
+                      'Tint the featured book using its artwork',
+                    ),
+                    value: preferences.coverTints,
+                    onChanged: (value) =>
+                        _change(preferences.copyWith(coverTints: value)),
+                  ),
                   Text('Palette', style: theme.textTheme.titleSmall),
                   const SizedBox(height: 8),
                   Wrap(

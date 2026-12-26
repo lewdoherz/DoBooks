@@ -54,7 +54,13 @@ void main() {
         await tester.pumpAndSettle();
         final desk = width >= 740;
         expect(find.text(desk ? 'Reading desk' : 'Bookshelf'), findsOneWidget);
-        expect(find.text('Read & Listen'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ContinueBook),
+            matching: find.text('Read & Listen'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Listen'), findsOneWidget);
         expect(find.byType(DeskRail), desk ? findsOneWidget : findsNothing);
         expect(tester.takeException(), isNull);
@@ -71,7 +77,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Cliff'), findsNothing);
-        expect(find.text('Read & Listen'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ContinueBook),
+            matching: find.text('Read & Listen'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Listen'), findsOneWidget);
         final chip = tester.widget<InputChip>(find.byType(InputChip));
         chip.onDeleted!();

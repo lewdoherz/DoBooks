@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.21.0 Preview** remembers where you read separately from where you listen. Choose Read, Read & Listen or Listen on the featured book. See the [0.21.0 notes](RELEASE_0.21.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.22.0 Preview** adds synced reading activity, goals, ebook handoff and a redesigned Continue section. See the [0.22.0 notes](RELEASE_0.22.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.21.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.22.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -58,7 +58,7 @@ Use the grid and list icons on the phone shelf. At supported widths the magnifyi
 
 ## Reading modes and pages
 
-Choose a mode from the featured book on **Bookshelf** or **Reading desk**. Inside a book, use **Reading mode** beside the title to change mode and layout. Your preference is saved on this device.
+Choose a mode from the featured book on **Bookshelf** or **Reading desk**. Inside a book, use **Reading mode** beside the title to change mode and layout. DoBooks remembers the last mode you used for each book on this device. Select the featured book or use its main button to resume that mode. The adjacent icons switch modes.
 
 - **Read** pauses narration. Turn pages, scroll, search the text or pick a chapter without seeking the audio. When there is no saved text position, reading starts at the aligned word if one is available, otherwise at the beginning. Subsequent visits return to the saved text. Use **Listen from here** to start at the next available timing in the chapter.
 - **Read & Listen** follows the spoken words. Turning a page by hand or dragging the text pauses following. **Resume following** returns to the narration. Browsing here leaves the separate Read position alone. Open **Reading mode → Read** and choose **Read from narration** at an aligned word, or **Read from this page** while browsing, to set a new reading position.
@@ -66,7 +66,7 @@ Choose a mode from the featured book on **Bookshelf** or **Reading desk**. Insid
 
 Choose **Scroll**, **Pages** or **Two pages** separately for Read and Read & Listen. The last option shows a spread when the reading area is at least 720 logical pixels wide. Hide the sidebar for more room. Adjust margins, paragraph spacing and justification in **Reading mode**, and font, line spacing and palette in **Aa**.
 
-Swipe horizontally, tap an outer edge, or use the page buttons. On Windows, use Page Up, Page Down or the arrow keys. Space turns a page in paginated Read mode. Shift + Space goes back. Page numbers count from the start of the current chapter and adapt to type size and screen width. DoBooks saves a paragraph and character offset so that another device can display the correct passage even if page numbers differ. The remaining reading time is an estimate based on 1,200 text characters per minute.
+Swipe horizontally, tap an outer edge, or use the page buttons. On Windows, use Page Up, Page Down or the arrow keys. Space turns a page in paginated Read mode. Shift + Space goes back. Page numbers count from the start of the current chapter and adapt to type size and screen width. DoBooks saves a paragraph and character offset so that another device can display the correct passage even if page numbers differ. The remaining reading time starts at 1,200 text characters per minute and adapts to your measured reading pace.
 
 The book and headphones icons distinguish text and audio progress on the shelf. Text progress is the saved location in the book, independent of finish dates or listening statistics. A [0.21.0 server with progress sync](REMOTE_LIBRARY.md#ebook-positions-in-021) shares it across paired devices. Without that server it stays local. A portable reading backup includes the saved text position.
 
@@ -110,9 +110,27 @@ Pause on your PC, tablet or phone and wait for the position to sync. Open the sa
 
 **Smart resume** is on by default. After 30 seconds away, Play repeats a nearby sentence starting up to 10 seconds back or replays up to five seconds of context within the current chapter and recording. Manual seeks and handoffs clear the local pause time. Toggle it in **More reader options**.
 
+## Reading activity and handoff
+
+Tap the goal or activity ring on the shelf, or open **Library tools → Activity**. Choose **Combined**, **Reading** or **Listening**. Use the plus or pencil button to set the daily minutes for that view, and tap a square on the activity calendar to inspect a date. The dashboard shows the past seven days, the current month and year, streaks, completion dates and all-time totals by book.
+
+- **Reading** counts time with the ebook visible in Read mode and time spent following the recording in the foreground. Leaving the app or opening another view pauses quiet reading. After two minutes without interaction the timer waits for another tap, scroll or page turn. This is an estimate of active time.
+- **Listening** keeps the existing playback clock, including time spent listening in the background.
+- **Combined** adds quiet reading to listening. A minute following the recording counts once here and also counts toward both individual goals. Concurrent sessions on separate devices each contribute time.
+
+Open **Reading session** in the bottom bar of Read mode. The chapter and book estimates learn from ordinary forward page turns that take 5–120 seconds at a plausible pace. After at least 60 words and 30 seconds of samples, DoBooks uses the measured words per minute for this book or your library average. Words are estimated from space-separated text. Scroll mode uses your learned pace but does not train it. A daily reading goal also gives an estimated finish date at that pace. Enable **End-of-session summary** in Activity for a recap after at least a minute in Read mode.
+
+Use **Finish book** in the session panel or the checkmark at the end of the last page. Add an optional rating and save the completion date. If another book is ready in Up Next or the series, you can open it immediately. Both saved positions stay intact.
+
+While Read is open on a paired device, DoBooks checks for a new ebook location every 15 seconds and on return to the foreground. **Continue** takes the new place. **Keep this place** keeps and syncs the current page. The prompt does not seek the recording. Independently changed positions still use **Review changes** on the shelf.
+
+**Recently active** shows up to eight other unfinished books you recently opened on this device. The right panel on wide Reading desks combines weekly activity with Up Next. Use the panel button in the shelf header to hide or show it. **Aa → Page → Cover colours on the shelf** optionally tints the featured book using its artwork.
+
+A [0.22.0 library server](REMOTE_LIBRARY.md#reading-activity-in-022) shares reading totals, reading pace samples, goals and ebook handoff labels for matching books. Older servers keep the features they already support. Recent books, preferred modes and session summary settings stay on the device. Portable reading-data exports exclude the activity journal.
+
 ### Daily goals and listening history
 
-Tap **Today** or **Daily goal** on Bookshelf or Reading desk. In **Listening statistics**, use the plus or pencil button to choose a preset, enter a custom target of 1–1440 minutes or turn it off. The ring shows today's progress. The seven-day view counts days that met the current target. Your streak counts consecutive days with listening activity, including a streak through yesterday if you have yet to listen today.
+Tap the headphones in **Activity** or choose **Library tools → Listening statistics**. In **Listening statistics**, use the plus or pencil button to choose a preset, enter a custom target of 1–1440 minutes or turn it off. The ring shows today's progress. The seven-day view counts days that met the current target. Your streak counts consecutive days with listening activity, including a streak through yesterday if you have yet to listen today.
 
 DoBooks keeps the original 0.16.0 journal. With a 0.17.0 personal server running `--sync-progress`, each paired device automatically shares its daily totals for matched editions and its goal. This includes earlier recorded time for those book IDs. Books unique to this device stay local. If you pair several servers, the first saved library handles the goal. Each device groups listening by its own calendar date. Two devices playing at the same time each contribute listening time.
 
@@ -217,9 +235,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.21.0/DoBooks-0.21.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.22.0/DoBooks-0.22.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.21.0/DoBooks-Preview-0.21.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.22.0/DoBooks-Preview-0.22.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

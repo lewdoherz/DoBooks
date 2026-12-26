@@ -56,7 +56,12 @@ class ReaderPreferences {
   final bool boldHighlight;
   final int highlightArgb;
   final HighlightRangeMode highlightRange;
-  final bool smartResume, autoplayNext, coverGrid, downloadNext, compactCovers;
+  final bool smartResume,
+      autoplayNext,
+      coverGrid,
+      downloadNext,
+      compactCovers,
+      coverTints;
   final TimelineMode timelineMode;
 
   const ReaderPreferences({
@@ -79,6 +84,7 @@ class ReaderPreferences {
     this.autoplayNext = false,
     this.coverGrid = true,
     this.compactCovers = false,
+    this.coverTints = false,
     this.downloadNext = false,
     this.smartResume = true,
     this.timelineMode = TimelineMode.book,
@@ -104,6 +110,7 @@ class ReaderPreferences {
     bool? autoplayNext,
     bool? coverGrid,
     bool? compactCovers,
+    bool? coverTints,
     bool? downloadNext,
     bool? smartResume,
     TimelineMode? timelineMode,
@@ -127,6 +134,7 @@ class ReaderPreferences {
     autoplayNext: autoplayNext ?? this.autoplayNext,
     coverGrid: coverGrid ?? this.coverGrid,
     compactCovers: compactCovers ?? this.compactCovers,
+    coverTints: coverTints ?? this.coverTints,
     downloadNext: downloadNext ?? this.downloadNext,
     smartResume: smartResume ?? this.smartResume,
     timelineMode: timelineMode ?? this.timelineMode,
@@ -197,6 +205,7 @@ class ReaderPreferences {
       autoplayNext: json['autoplayNext'] == true,
       coverGrid: json['coverGrid'] != false,
       compactCovers: json['compactCovers'] == true,
+      coverTints: json['coverTints'] == true,
       downloadNext: json['downloadNext'] == true,
       smartResume: json['smartResume'] != false,
       timelineMode: _enumValue(
@@ -228,6 +237,7 @@ class ReaderPreferences {
     'autoplayNext': autoplayNext,
     'coverGrid': coverGrid,
     'compactCovers': compactCovers,
+    'coverTints': coverTints,
     'downloadNext': downloadNext,
     'smartResume': smartResume,
     'timelineMode': timelineMode.name,

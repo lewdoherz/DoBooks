@@ -166,7 +166,11 @@ class PlanStore {
           source.server,
           ['v1', 'books', entry.id, entry.revision, 'plan'],
           body: writing
-              ? VersionedPlan(current.base.version, current.value).toJson()
+              ? VersionedPlan(
+                  current.base.version,
+                  current.value,
+                  textDevice: PositionSync.deviceClass,
+                ).toJson()
               : null,
           maximumBytes: 32768,
         ).timeout(const Duration(seconds: 6));

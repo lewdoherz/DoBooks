@@ -67,11 +67,22 @@ void main() {
     );
     await pc.load();
     pc.add(listeningKey('private'), 5000, date);
+    expect(r1.canSyncActivity(r1.servers.first), isTrue);
+    pc.addReading(key, 90000, date);
+    pc.addReading(key, 30000, date, along: true);
+    expect(pc.recordPace(key, 160, 60000, date), isTrue);
+    await pc.setTarget(ActivityKind.reading, 25);
+    await pc.setTarget(ActivityKind.combined, 45);
     await pc.setGoal(5);
     await pc.sync(r1, s1.items);
     expect(pc.status, ListeningStatus.synced);
     await tab.sync(r2, s2.items);
     expect(tab.goal, 5);
+    expect(tab.target(ActivityKind.reading), 25);
+    expect(tab.target(ActivityKind.combined), 45);
+    expect(tab.activityDay(date, ActivityKind.reading), 120000);
+    expect(tab.activityDay(date, ActivityKind.combined), 150000);
+    expect(tab.activity().wpm, 160);
     expect(tab.day(date), 60000);
     final src = s2.items.single.source!;
     await r2.downloadBook(src.server, src.entry);
@@ -79,6 +90,8 @@ void main() {
     expect(s2.items.single.canSync, isTrue);
     await server.stop();
     tab.add(key, 180000, date);
+    tab.addReading(key, 30000, date);
+    await tab.setTarget(ActivityKind.combined, 60);
     await tab.setGoal(6);
     await tab.sync(r2, s2.items);
     expect(tab.status, ListeningStatus.cached);
@@ -97,6 +110,16 @@ void main() {
     expect(pc.day(date, key: key), 360000);
     expect(restarted.totals(), {key: 360000});
     expect(pc.goal, 6);
+    expect(pc.target(ActivityKind.combined), 60);
+    expect(restarted.activityDay(date, ActivityKind.combined), 480000);
+    expect(pc.activity(key: key).text.reading, 150000);
+    expect(pc.activity(key: key).forKind(ActivityKind.combined), 480000);
+    await pc.setTarget(ActivityKind.reading, 40);
+    await pc.sync(r1, s1.items);
+    await restarted.setTarget(ActivityKind.reading, 15);
+    await restarted.sync(r2, s2.items);
+    expect(restarted.goalChangedElsewhere(ActivityKind.reading), isTrue);
+    expect(restarted.target(ActivityKind.reading), 40);
     expect(pc.goalDays(date), 1);
     expect(restarted.pendingGoal, isFalse);
     await pc.setGoal(30);
@@ -114,6 +137,19 @@ void main() {
     addTearDown(() => client.close(force: true));
     for (final bad in [
       {'device': 'bad', 'books': {}},
+      {
+        'device': remoteNonce(),
+        'activity': 1,
+        'books': {
+          src.entry.id: {
+            'revision': src.entry.revision,
+            'days': {},
+            'activity': {
+              dayKey(date): [10, 500, 0, 0],
+            },
+          },
+        },
+      },
       {'device': remoteNonce(), 'goal': -1, 'version': 0, 'books': {}},
       {
         'device': remoteNonce(),

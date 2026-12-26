@@ -438,6 +438,7 @@ class LibraryServer {
           'warnings': _index.warnings,
           if (_uploads != null) 'uploads': 1,
           if (options.syncProgress) 'listening': 1,
+          if (options.syncProgress) 'activity': 1,
         });
         return;
       }
@@ -557,7 +558,15 @@ class LibraryServer {
           if (change.version != existing.version) {
             return {...existing.toJson(), 'accepted': false};
           }
-          final next = VersionedPlan(existing.version + 1, value);
+          final moved = value.textPlace != existing.value.textPlace;
+          final next = VersionedPlan(
+            existing.version + 1,
+            value,
+            textDevice: moved ? change.textDevice : existing.textDevice,
+            textSavedAt: moved
+                ? DateTime.now().millisecondsSinceEpoch
+                : existing.textSavedAt,
+          );
           final encoded = jsonEncode(next);
           if (utf8.encode(encoded).length > 32768) {
             throw const _BodyTooLarge();

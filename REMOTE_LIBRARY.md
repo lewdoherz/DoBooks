@@ -188,6 +188,14 @@ Local edits survive a restart. Clients combine compatible offline edits and ask 
 
 A library running 0.21.0 with `--sync-progress` advertises `textPlaces: 1` on each authenticated catalog entry. Clients send the optional `textPlace` in the edition's existing reading plan. Its zero-based block number and UTF-16 offset identify the text. The chapter index and whole percentage are hints for the shelf. The server checks the location against the indexed edition. This record contains no passage text. No change to the audiobook position endpoint is required.
 
-The reader loads the latest available plan when opening a matching book. It saves text changes locally, batches writes to the server and retries pending edits on sync. Reopen a book on another device to load a newer place. Reading on another device does not turn the current page underneath you. Edits to unrelated fields such as a rating can merge. If both devices changed the text position, open **Review changes** on the shelf and choose the version to keep.
+The reader loads the latest available plan when opening a matching book. It saves text changes locally, batches writes to the server and retries pending edits on sync. Opening the book loads its newer place. Starting with 0.22, an active reader can also accept a new place without reopening the book. Edits to unrelated fields such as a rating can merge. If both devices changed the text position, open **Review changes** on the shelf and choose the version to keep.
 
 An older client can still edit the queue or rating on a 0.21 server. Omitting the text position keeps the stored one. A 0.21 client retains text positions locally when connected to a server without this capability.
+
+## Reading activity in 0.22
+
+The authenticated catalog advertises `activity: 1` when progress sync is enabled. A compatible client opts in on the existing `/v1/listening` request. For each matched edition and calendar day it sends four cumulative values in order — quiet reading milliseconds, milliseconds following the narration, sampled words and the corresponding sampled reading milliseconds. The service enforces bounds, rejects overlap greater than playback and merges each device counter by maximum. A reply contains the other devices’ contributions. Clients never re-upload those cached totals.
+
+Reading and combined goals have independent versions. The existing listening goal and history retain their original format. The first saved library handles goal sync. A stale goal edit returns the newer server setting. A client with an older library still records activity locally. The existing encrypted backup includes the extra counters and goals in `listening-v1.json`.
+
+Plan responses now include the server save time and an optional PC, Tablet or Phone label when an ebook position changes. Rating and queue edits preserve the previous label and timestamp. Open readers offer newer positions without seeking the recording. The activity counters carry no book passages, search terms or page-by-page history.

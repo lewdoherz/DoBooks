@@ -3,21 +3,26 @@ import 'package:flutter/services.dart';
 
 import 'listening.dart';
 
-Future<void> editListeningGoal(BuildContext context, ListeningLog log) async {
+Future<void> editListeningGoal(
+  BuildContext context,
+  ListeningLog log, {
+  ActivityKind kind = ActivityKind.listening,
+}) async {
   final minutes = await showModalBottomSheet<int>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: 480),
-    builder: (_) => _GoalEditor(current: log.goal),
+    builder: (_) => _GoalEditor(current: log.target(kind), kind: kind),
   );
   if (minutes == null) return;
-  await log.setGoal(minutes);
+  await log.setTarget(kind, minutes);
 }
 
 class _GoalEditor extends StatefulWidget {
-  const _GoalEditor({required this.current});
+  const _GoalEditor({required this.current, required this.kind});
+  final ActivityKind kind;
   final int current;
   @override
   State<_GoalEditor> createState() => _GoalEditorState();
@@ -50,11 +55,16 @@ class _GoalEditorState extends State<_GoalEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Daily listening goal', style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            const Text(
-              'Choose how many minutes you want to listen each day. Playback speed won’t change the time you earn.',
+            Text(
+              'Daily ${widget.kind.name} goal',
+              style: theme.textTheme.headlineSmall,
             ),
+            const SizedBox(height: 8),
+            Text(switch (widget.kind) {
+              ActivityKind.listening => 'Choose how many minutes you want to listen each day. Playback speed won’t change the time you earn.',
+              ActivityKind.reading => 'Include quiet reading and time following along with the audiobook.',
+              ActivityKind.combined => 'Read, listen or follow along. Each minute of Read & Listen counts once.',
+            }),
             const SizedBox(height: 18),
             Wrap(
               spacing: 8,
@@ -106,12 +116,19 @@ class _GoalEditorState extends State<_GoalEditor> {
 }
 
 class GoalRing extends StatelessWidget {
-  const GoalRing(this.log, {super.key, this.size = 42});
+  const GoalRing(
+    this.log, {
+    super.key,
+    this.size = 42,
+    this.kind = ActivityKind.listening,
+  });
+  final ActivityKind kind;
   final ListeningLog log;
   final double size;
   @override
   Widget build(BuildContext context) {
-    final today = log.day(DateTime.now()), target = log.goal * 60000;
+    final today = log.activityDay(DateTime.now(), kind),
+        target = log.target(kind) * 60000;
     final colors = Theme.of(context).colorScheme;
     final complete = target > 0 && today >= target;
     return SizedBox.square(
@@ -128,7 +145,13 @@ class GoalRing extends StatelessWidget {
             ),
           ),
           Icon(
-            complete ? Icons.check_rounded : Icons.headphones_rounded,
+            complete
+                ? Icons.check_rounded
+                : switch (kind) {
+                    ActivityKind.combined => Icons.timelapse_rounded,
+                    ActivityKind.reading => Icons.menu_book_rounded,
+                    ActivityKind.listening => Icons.headphones_rounded,
+                  },
             size: size * .54,
             color: colors.primary,
           ),

@@ -26,6 +26,8 @@ import 'listening_panel.dart';
 import 'offline_library.dart';
 import 'offline_rules.dart';
 import 'shelf_activity.dart';
+import 'activity_panel.dart';
+import 'recent_books.dart';
 import 'preparation.dart';
 import 'reader.dart';
 import 'playback_session.dart';
@@ -748,10 +750,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (mounted) _message('Could not save the preferred reading mode.');
       }),
     );
-    await _readItem(item);
+    await _readItem(item, mode: mode);
   }
 
-  Future<void> _readItem(ShelfItem item, {ReaderBook? opened}) async {
+  Future<void> _readItem(
+    ShelfItem item, {
+    ReaderBook? opened,
+    ReaderMode? mode,
+  }) async {
     final active = _session;
     if (active != null && active.collapsed) {
       final old = active.item;
@@ -800,7 +806,13 @@ class _LibraryScreenState extends State<LibraryScreen>
             },
             playNext,
             keepMini,
+            playNext
+                ? ReaderMode.combined
+                : mode ??
+                      _listening.recent(current.id)?.mode ??
+                      ReaderMode.combined,
           );
+          mode = null;
         } finally {
           if (provided == null && book.isRemote) {
             await _remote!.releasePlayback(book);
@@ -831,6 +843,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     ValueChanged<ShelfItem> advance,
     bool autoplay,
     bool keepMini,
+    ReaderMode mode,
   ) async {
     final local = await widget.library.progress(book);
     final sync = await ReadingSync.find(widget.library, book);
@@ -888,6 +901,42 @@ class _LibraryScreenState extends State<LibraryScreen>
         session: session,
         handoff: sync,
         initialTextPlace: savedText,
+        initialMode: mode,
+        checkText: !planItem.canSync || !planItem.source!.entry.textPlaces
+            ? null
+            : () async {
+                final current = _shelf.live(item);
+                if (current == null ||
+                    !current.canPlan ||
+                    current.planRecord.conflict != null) {
+                  return null;
+                }
+                await _shelf.exchangePlan(current, probe: true);
+                if (!mounted ||
+                    current.planRecord.pending ||
+                    current.planRecord.conflict != null) {
+                  return null;
+                }
+                return current.planRecord.base;
+              },
+        adoptText: (place) => savedText = place,
+        onReadFinished: !planItem.canPlan
+            ? null
+            : (stars) async {
+                final live = _shelf.live(item);
+                if (live == null || live.planRecord.conflict != null) {
+                  throw const FormatException(
+                    'Review reading changes on the shelf.',
+                  );
+                }
+                await _shelf.changePlan(
+                  live,
+                  (p) => p.rate(stars).mark(ReadingStatus.finished),
+                );
+                _changed();
+                unawaited(_pushPlans());
+                return _shelf.following(live);
+              },
         onTextPlace: (place) async {
           await _shelf.saveTextPlace(item, place, savedText);
           savedText = place;
@@ -955,6 +1004,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       retry?.cancel();
       textPush?.cancel();
       if (textPush != null) unawaited(_pushPlans());
+      _syncListening();
       await passages?.close();
     }
     await sync?.flush();
@@ -1268,6 +1318,15 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   bool _hideRail = false;
+  bool _hideActivity = false;
+  bool get _roomForActivity {
+    final size = MediaQuery.sizeOf(context);
+    return useReadingDesk(context) &&
+        (size.width >= 1090 || _hideRail && size.width >= 830) &&
+        size.height >= 690 &&
+        MediaQuery.textScalerOf(context).scale(14) <= 17;
+  }
+
   String? _collection, _series;
 
   Future<void> _organize(Future<void> Function() action) async {
@@ -1670,6 +1729,20 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ),
                   ),
                 ),
+                if (_roomForActivity)
+                  IconButton(
+                    tooltip: _hideActivity
+                        ? 'Show activity panel'
+                        : 'Hide activity panel',
+                    onPressed: () =>
+                        setState(() => _hideActivity = !_hideActivity),
+                    icon: Icon(
+                      _hideActivity
+                          ? Icons.view_sidebar_outlined
+                          : Icons.view_sidebar_rounded,
+                      textDirection: TextDirection.rtl,
+                    ),
+                  ),
                 if (paired)
                   TextButton.icon(
                     onPressed: _locked || _shelf.refreshing ? null : _sync,
@@ -1700,7 +1773,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           log: _listening,
           onHistory: _locked
               ? null
-              : () => showListening(context, _listening, _shelf.items),
+              : () => showActivity(context, _listening, _shelf.items),
           onOffline: !_canManageQueue ? null : _offlineLibrary,
         ),
         const SizedBox(height: 12),
@@ -1960,11 +2033,23 @@ class _LibraryScreenState extends State<LibraryScreen>
         ? null
         : () => _download(book);
     final width = MediaQuery.sizeOf(context).width;
-    final rail =
-        strip != null &&
-        desk &&
-        (width >= 1040 || _hideRail && width >= 810) &&
-        MediaQuery.textScalerOf(context).scale(14) <= 17;
+    final rail = _roomForActivity && !_hideActivity;
+    final recent = RecentBooks(
+      log: _listening,
+      books: others,
+      open: _canRead ? (book) => _readItem(book) : null,
+    );
+    Widget after(bool side) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_filter == ShelfFilter.all &&
+            _search.text.isEmpty &&
+            _series == null &&
+            _collection == null)
+          recent,
+        if (!side && strip != null) strip,
+      ],
+    );
     final labels =
         width >= (Platform.isWindows ? 910 : 690) &&
         MediaQuery.textScalerOf(context).scale(14) <= 17;
@@ -2047,6 +2132,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _backup(action);
                 case 'offline':
                   unawaited(_offlineLibrary());
+                case 'activity':
+                  unawaited(showActivity(context, _listening, _shelf.items));
                 case 'listening':
                   unawaited(showListening(context, _listening, _shelf.items));
                 case 'host':
@@ -2062,6 +2149,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'activity',
+                enabled: !_locked,
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.insights_rounded),
+                    SizedBox(width: 10),
+                    Flexible(child: Text('Activity')),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'listening',
                 enabled: !_locked,
@@ -2289,12 +2388,16 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   padding: EdgeInsets.all(rail ? 16 : 22),
                                   child: ContinueBook(
                                     active: _active(current),
+                                    preferred: _listening
+                                        .recent(current.id)
+                                        ?.mode,
+                                    tint: widget.appearance.value.coverTints,
                                     onMode: !_canRead || _mini
                                         ? null
                                         : (mode) => _openMode(current, mode),
                                     onPlan: manageBook(current),
                                     onQueue: enqueue(current),
-                                    afterBook: rail ? null : strip,
+                                    afterBook: after(rail),
                                     wide: true,
                                     book: current,
                                     onDownload: download(current),
@@ -2315,16 +2418,29 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     ),
                                     onOpen: !_canRead
                                         ? null
-                                        : () => _mini
-                                              ? _readItem(current)
-                                              : _openMode(
-                                                  current,
-                                                  ReaderMode.combined,
-                                                ),
+                                        : () => _readItem(current),
                                   ),
                                 ),
                               ),
-                              if (rail) QueueRail(strip),
+                              if (rail)
+                                QueueRail(
+                                  strip ??
+                                      QueueStrip(
+                                        books: const [],
+                                        open: null,
+                                        manage: _locked ? null : _upNext,
+                                      ),
+                                  activity: DeskWeek(
+                                    log: _listening,
+                                    open: _locked
+                                        ? null
+                                        : () => showActivity(
+                                            context,
+                                            _listening,
+                                            _shelf.items,
+                                          ),
+                                  ),
+                                ),
                             ],
                           ),
                         )
@@ -2334,12 +2450,14 @@ class _LibraryScreenState extends State<LibraryScreen>
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
                               active: _active(current),
+                              preferred: _listening.recent(current.id)?.mode,
+                              tint: widget.appearance.value.coverTints,
                               onMode: !_canRead || _mini
                                   ? null
                                   : (mode) => _openMode(current, mode),
                               onPlan: manageBook(current),
                               onQueue: enqueue(current),
-                              afterBook: strip,
+                              afterBook: after(false),
                               book: current,
                               onDownload: download(current),
                               onDetails: _locked
@@ -2357,12 +2475,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                               ),
                               onOpen: !_canRead
                                   ? null
-                                  : () => _mini
-                                        ? _readItem(current)
-                                        : _openMode(
-                                            current,
-                                            ReaderMode.combined,
-                                          ),
+                                  : () => _readItem(current),
                             ),
                           ),
                         ),

@@ -12,6 +12,8 @@ extension ListeningSync on ListeningLog {
       await load();
       if (_damaged) return;
       final servers = remote.servers;
+      sharedReading =
+          servers.isNotEmpty && remote.canSyncActivity(servers.first);
       final shared = shelf.where((e) => e.canSync).toList();
       final active = <String, String>{
         for (final b in shared) listeningKey(b.id): _scope(b),
@@ -19,6 +21,7 @@ extension ListeningSync on ListeningLog {
       _others.removeWhere((key, _) {
         if (active[key] == _scopes[key]) return false;
         _scopes.remove(key);
+        _peerReading.remove(key);
         _version++;
         return true;
       });
@@ -87,7 +90,25 @@ extension ListeningSync on ListeningLog {
         local[pair.key]?[day.key] = pair.value;
       }
     }
+    final includeReading = remote.canSyncActivity(server);
+    final attempts = <ActivityKind, int>{
+      for (final kind in activityGoals)
+        if (primary && includeReading && _targets[kind]!.pending)
+          kind: _targets[kind]!.minutes,
+    };
     final body = <String, dynamic>{
+      if (includeReading) ...{
+        'activity': 1,
+        'goals': {
+          for (final change in attempts.entries)
+            change.key.name: {
+              'minutes': change.value,
+              'version': _targets[change.key]!.scope == scope
+                  ? _targets[change.key]!.version
+                  : 0,
+            },
+        },
+      },
       'device': _device,
       if (attempt != null) ...{
         'goal': attempt,
@@ -98,6 +119,9 @@ extension ListeningSync on ListeningLog {
           item.id: {
             'revision': item.source!.entry.revision,
             'days': local[listeningKey(item.id)],
+            if (includeReading)
+              'activity':
+                  _reading[listeningKey(item.id)] ?? <String, ReadingDay>{},
           },
       },
     };
@@ -129,15 +153,54 @@ extension ListeningSync on ListeningLog {
         for (final item in batch)
           item: listeningDays(data[item.id], combined: true),
       };
+      final peer = includeReading ? listeningMap(response['activity']) : null;
+      final reading = {
+        if (peer != null)
+          for (final item in batch)
+            item: readingDays(peer[item.id], combined: true),
+      };
+      if (primary && includeReading) {
+        final targets = listeningMap(response['goals']);
+        for (final k in activityGoals) {
+          final value = listeningMap(targets[k.name]);
+          final next = listeningNumber(value['minutes'], 1440);
+          final v = listeningNumber(value['version']);
+          final localGoal = _targets[k]!;
+          if (localGoal.scope != scope ||
+              localGoal.version != v ||
+              attempts.containsKey(k) ||
+              localGoal.minutes != next) {
+            localGoal.scope = scope;
+            localGoal.version = v;
+            if (!localGoal.pending || localGoal.minutes == attempts[k]) {
+              localGoal.conflict =
+                  attempts.containsKey(k) && next != attempts[k];
+              localGoal.minutes = next;
+              localGoal.pending = false;
+            }
+            _version++;
+          }
+        }
+      }
       for (final entry in others.entries) {
         final key = listeningKey(entry.key.id);
-        if (mapEquals(_others[key] ?? const <String, int>{}, entry.value)) {
+        final text =
+            reading[entry.key] ??
+            _peerReading[key] ??
+            const <String, ReadingDay>{};
+        if (mapEquals(_others[key] ?? const <String, int>{}, entry.value) &&
+            mapEquals(
+              _peerReading[key] ?? const <String, ReadingDay>{},
+              text,
+            )) {
           continue;
         }
-        if (entry.value.isEmpty) {
+        if (entry.value.isEmpty && text.isEmpty) {
+          _peerReading.remove(key);
           _others.remove(key);
           _scopes.remove(key);
         } else {
+          _peerReading[key] = text;
           _others[key] = entry.value;
           _scopes[key] = _scope(entry.key);
         }

@@ -34,6 +34,7 @@ import 'reading_text.dart';
 import 'reading_navigation.dart';
 import 'timeline.dart';
 import 'reading_plan.dart';
+import 'reading_session.dart';
 import 'reader_modes.dart';
 import 'chapter_pages.dart';
 import 'pagination.dart';
@@ -89,6 +90,10 @@ class ReaderScreen extends StatefulWidget {
     required this.progress,
     required this.onProgress,
     this.initialTextPlace,
+    this.initialMode,
+    this.checkText,
+    this.adoptText,
+    this.onReadFinished,
     this.onTextPlace,
     this.autoplay = false,
     this.onStarted,
@@ -109,6 +114,10 @@ class ReaderScreen extends StatefulWidget {
   final ReadingProgress progress;
   final Future<void> Function(ReadingProgress) onProgress;
   final TextPlace? initialTextPlace;
+  final ReaderMode? initialMode;
+  final Future<VersionedPlan?> Function()? checkText;
+  final ValueChanged<TextPlace>? adoptText;
+  final Future<ShelfItem?> Function(int)? onReadFinished;
   final Future<void> Function(TextPlace)? onTextPlace;
   final bool autoplay;
   final VoidCallback? onStarted;
@@ -170,6 +179,178 @@ class _ReaderScreenState extends State<ReaderScreen>
       ? ReaderMode.listen
       : ReaderMode.combined;
 
+  final _reading = ReadingMeter();
+  bool _foreground = true, _checkingText = false, _finishingText = false;
+  int? _pageBegan, _wpm;
+  int _along = 0;
+  bool _pageSample = true;
+  VersionedPlan? _offer;
+  bool get _textVisible =>
+      _foreground &&
+      !_hidden &&
+      !_closing &&
+      !_mini &&
+      !_disposed &&
+      !_listeningMode &&
+      _book.blocks.isNotEmpty &&
+      _origin == null &&
+      _controlHolds == 0 &&
+      !_searchFocus.hasFocus &&
+      ModalRoute.isCurrentOf(context) != false;
+
+  void _readingTick({bool interaction = false, bool pause = false}) {
+    if (!mounted || _disposed) return;
+    final now = _clockSource.elapsedMilliseconds;
+    final visible = !pause && _silent && _textVisible;
+    if (_reading.idle(now)) _pageSample = false;
+    final elapsed = _reading.tick(
+      now,
+      visible: visible,
+      interaction: interaction,
+    );
+    if (elapsed > 0) {
+      widget.listening?.addReading(_listeningKey, elapsed, DateTime.now());
+    }
+    if (!visible) {
+      _pageBegan = null;
+      _pageSample = false;
+    }
+  }
+
+  void _rememberMode() {
+    final log = widget.listening;
+    if (log != null) unawaited(log.remember(_book.id, _mode));
+  }
+
+  void _turnText(TextPlace place) {
+    if (_silent) {
+      _readingTick(interaction: true);
+      final began = _pageBegan;
+      final ms = _reading.session;
+      final log = widget.listening;
+      if (log != null && began != null && _pageSample && ms - began >= 5000) {
+        final words = _locations.wordsBetween(_text, place);
+        if (log.recordPace(_listeningKey, words, ms - began, DateTime.now())) {
+          _wpm = log.activity(key: _listeningKey).wpm ?? log.activity().wpm;
+        }
+      }
+      _pageBegan = ms;
+      _pageSample = true;
+    }
+    _browse(place, save: _origin == null, turn: true);
+  }
+
+  bool get _canReceiveText =>
+      mounted &&
+      !_disposed &&
+      _silent &&
+      _textVisible &&
+      !_scrollByUser &&
+      !_hasSelection &&
+      !_finishingText;
+
+  Future<void> _checkText() async {
+    final probe = widget.checkText;
+    if (probe == null || _checkingText || !_canReceiveText) return;
+    _checkingText = true;
+    final expected = _text;
+    final displayed = _offer;
+    try {
+      await _textQueue;
+      if (!_canReceiveText || expected != _text) return;
+      final plan = await probe();
+      if (!_canReceiveText || expected != _text || displayed != _offer) return;
+      if (plan == null) {
+        if (_offer != null) setState(() => _offer = null);
+        return;
+      }
+      final place = plan.value.textPlace;
+      if (place == null || _locations.at(place.block, place.offset) == _text) {
+        if (_offer != null) setState(() => _offer = null);
+        return;
+      }
+      if (_offer?.version != plan.version) setState(() => _offer = plan);
+    } catch (_) {
+      // A disconnected reader remains on its local page.
+    } finally {
+      _checkingText = false;
+    }
+  }
+
+  void _answerText(bool follow) {
+    final plan = _offer;
+    if (plan == null || !_canReceiveText) return;
+    final incoming = plan.value.textPlace!;
+    widget.adoptText?.call(incoming);
+    _savedText = incoming;
+    setState(() => _offer = null);
+    if (follow) {
+      _match = null;
+      _browse(_locations.at(incoming.block, incoming.offset), save: false);
+    } else {
+      _recordText(_text);
+    }
+  }
+
+  Future<void> _sessionDetails({
+    bool finish = false,
+    bool summary = false,
+  }) async {
+    if (_book.blocks.isEmpty || _finishingText || !mounted) return;
+    _readingTick(pause: true);
+    final log = widget.listening;
+    final rating = await showReadingSession(
+      context,
+      title: _displayTitle,
+      elapsed: _reading.session + _along,
+      remaining: _locations.bookMinutes(_text, _wpm),
+      chapter: _locations.remainingMinutes(_text, wpm: _wpm),
+      wpm: _wpm,
+      rating: _jacket.plan.rating,
+      dailyGoal: log?.target(ActivityKind.reading) ?? 0,
+      finishing: finish,
+      allowFinish:
+          !summary && widget.onReadFinished != null && !_jacket.finished,
+      percent: _text.percent,
+    );
+    if (!mounted || _disposed) return;
+    _readingTick(interaction: true);
+    if (rating == null || widget.onReadFinished == null || _closing) return;
+    _finishingText = true;
+    try {
+      await _textQueue;
+      final next = await widget.onReadFinished!(rating);
+      if (!mounted) return;
+      var open = false;
+      if (next != null) {
+        open =
+            await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Book finished'),
+                content: Text('Up next · ${next.title}'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Back to library'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Open next'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+      }
+      if (mounted) await _close(switchTo: open ? next : null);
+    } catch (error) {
+      if (mounted) _reportError('Finishing book', error);
+    } finally {
+      _finishingText = false;
+    }
+  }
+
   void _recordText(TextPlace target) {
     if (_savedText == target) return;
     _savedText = target;
@@ -183,7 +364,12 @@ class _ReaderScreenState extends State<ReaderScreen>
     });
   }
 
-  void _browse(TextPlace target, {bool save = true}) {
+  void _browse(TextPlace target, {bool save = true, bool turn = false}) {
+    if (!turn) {
+      _readingTick(interaction: true);
+      _pageSample = false;
+    }
+    _offer = null;
     setState(() {
       _follow = false;
       _browsingChapter = target.chapter;
@@ -221,7 +407,10 @@ class _ReaderScreenState extends State<ReaderScreen>
       if (_silent) _text = place;
       _browsingChapter = place.chapter;
     });
-    if (_silent) _recordText(place);
+    if (_silent) {
+      _offer = null;
+      _recordText(place);
+    }
   }
 
   void _restoreText(TextPlace place) {
@@ -293,6 +482,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   Future<void> _switchMode(ReaderPreferences next) async {
     _captureScroll();
+    _readingTick(pause: true);
     final read = next.readerMode == ReaderMode.read;
     if (_origin != null) await _returnToPlace();
     if (!mounted || _closing) return;
@@ -322,6 +512,10 @@ class _ReaderScreenState extends State<ReaderScreen>
         _clearSleep();
       }
     });
+    _rememberMode();
+    if (read) {
+      unawaited(_checkText());
+    }
     if (read && _book.blocks.isNotEmpty) _recordText(_text);
     final write = _updatePreferences(next);
     if (!read && !_ready && _hasAudio && !_loading) {
@@ -413,6 +607,12 @@ class _ReaderScreenState extends State<ReaderScreen>
                   onPressed: () => setState(() => _focusMode = false),
                   icon: const Icon(Icons.unfold_more_rounded),
                 ),
+              if (widget.listening != null && _book.blocks.isNotEmpty)
+                IconButton(
+                  tooltip: 'Reading session',
+                  onPressed: () => _withControls(() => _sessionDetails()),
+                  icon: const Icon(Icons.insights_rounded),
+                ),
               if (target != null)
                 IconButton.filledTonal(
                   tooltip: 'Listen from here',
@@ -497,7 +697,14 @@ class _ReaderScreenState extends State<ReaderScreen>
       rate: _speed,
       playing: _playing && !_loading && !_trackComplete && !_closing,
     );
-    if (elapsed > 0) log.add(_listeningKey, elapsed, DateTime.now());
+    if (elapsed > 0) {
+      final now = DateTime.now();
+      log.add(_listeningKey, elapsed, now);
+      if (!_silent && _follow && _textVisible) {
+        log.addReading(_listeningKey, elapsed, now, along: true);
+        _along += elapsed;
+      }
+    }
   }
 
   void _onSeek() {
@@ -573,6 +780,10 @@ class _ReaderScreenState extends State<ReaderScreen>
       _dragMs == null &&
       _lastSaved != null;
   void _checkHandoff() {
+    if (_silent) {
+      unawaited(_checkText());
+      return;
+    }
     if (widget.handoff != null &&
         _idle &&
         _clockSource.elapsedMilliseconds - _lastCheck >= 1000) {
@@ -716,12 +927,16 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _holdControls() {
+    if (_controlHolds == 0) _readingTick(pause: true);
     _controlHolds++;
     _controlsTimer?.cancel();
   }
 
   void _releaseControls() {
     if (_controlHolds > 0) _controlHolds--;
+    if (_controlHolds == 0 && mounted && !_disposed) {
+      _readingTick(interaction: true);
+    }
     _scheduleControlsHide();
   }
 
@@ -1018,7 +1233,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         _checkHandoff();
       };
     }
-    if (widget.handoff != null && _hasAudio) {
+    if (widget.handoff != null && _hasAudio || widget.checkText != null) {
       _handoffTimer = Timer.periodic(
         const Duration(seconds: 15),
         (_) => _checkHandoff(),
@@ -1033,14 +1248,14 @@ class _ReaderScreenState extends State<ReaderScreen>
         ? widget.progress.speed.clamp(0.5, 3.0)
         : 1.0;
     _cue = _hasAudio ? _book.cueAt(_track, _positionMs) : null;
+    final initial = widget.initialMode ?? _preferences.readerMode;
     _silent =
         !_hasAudio ||
         (!widget.autoplay &&
             _book.blocks.isNotEmpty &&
-            _preferences.readerMode == ReaderMode.read);
+            initial == ReaderMode.read);
     _listeningMode =
-        _hasAudio &&
-        (_preferences.readerMode == ReaderMode.listen || _book.blocks.isEmpty);
+        _hasAudio && (initial == ReaderMode.listen || _book.blocks.isEmpty);
     _follow = !_silent;
     final saved = widget.initialTextPlace;
     _cursor = _locations.forCue(_cue) ?? _locations.at(0);
@@ -1054,7 +1269,20 @@ class _ReaderScreenState extends State<ReaderScreen>
       });
     }
     _pausedAtMs = widget.progress.pausedAtMs;
-    unawaited(widget.listening?.load());
+    unawaited(
+      widget.listening?.load().then((_) {
+        if (!mounted || _disposed) return;
+        final log = widget.listening!;
+        final wpm = log.activity(key: _listeningKey).wpm ?? log.activity().wpm;
+        if (wpm != null) setState(() => _wpm = wpm);
+      }),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      _rememberMode();
+      _readingTick(interaction: true);
+      _pageBegan = _reading.session;
+    });
     if (Platform.isAndroid) unawaited(_art);
     _player.onSystemSeek = _onSeek;
     _player.onSystemPlay = (play) {
@@ -1213,6 +1441,8 @@ class _ReaderScreenState extends State<ReaderScreen>
       _subscriptions.add(mediaErrors.listen(_remoteMediaFailed));
     }
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _readingTick();
+      if (_silent) unawaited(widget.listening?.flush());
       if (_playing) unawaited(_saveProgress());
     });
     if (_hasAudio && !_silent) {
@@ -1232,6 +1462,9 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _readingTick(interaction: _foreground);
+    if (!_foreground) unawaited(widget.listening?.flush());
     _hidden =
         state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
     unawaited(_player.setBackground(_hidden).catchError((Object _) {}));
@@ -1593,10 +1826,12 @@ class _ReaderScreenState extends State<ReaderScreen>
         if (_closing || !mounted) return;
         _rememberJump();
         if (_silent) {
+          _readingTick(pause: true);
           setState(() {
             _silent = false;
             _match = null;
           });
+          _rememberMode();
           unawaited(
             _updatePreferences(
               _preferences.copyWith(readerMode: ReaderMode.combined),
@@ -1673,10 +1908,12 @@ class _ReaderScreenState extends State<ReaderScreen>
           return;
         }
         if (_silent) {
+          _readingTick(pause: true);
           setState(() {
             _silent = false;
             _follow = true;
           });
+          _rememberMode();
           unawaited(
             _updatePreferences(
               _preferences.copyWith(readerMode: ReaderMode.combined),
@@ -2427,7 +2664,16 @@ class _ReaderScreenState extends State<ReaderScreen>
       if (_disposed || !mounted || _displayNeedsRestore) return;
     }
     _captureScroll();
+    _readingTick(pause: true);
     setState(() => _closing = true);
+    if (_silent &&
+        !_finishingText &&
+        switchTo == null &&
+        widget.listening?.summaries == true &&
+        _reading.session >= 60000) {
+      await _sessionDetails(summary: true);
+      if (!mounted) return;
+    }
     await _runAudio(() async {
       if (_playing && _origin == null && _repeat == null) {
         _pausedAtMs = DateTime.now().millisecondsSinceEpoch;
@@ -2810,6 +3056,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     widget.appearance.removeListener(_appearanceChanged);
     _saveTimer?.cancel();
     _handoffTimer?.cancel();
+    unawaited(widget.listening?.flush());
     _player.onSystemSeek = null;
     _player.onSystemPlay = null;
     _clearSleep();
@@ -2967,6 +3214,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       return;
     }
     setState(() => _listeningMode = enabled);
+    _rememberMode();
     if (_preferences.readerMode == ReaderMode.listen && !enabled) {
       unawaited(
         _updatePreferences(
@@ -3236,6 +3484,11 @@ class _ReaderScreenState extends State<ReaderScreen>
                                 children: [
                                   if (!_fullscreen && _origin != null)
                                     _previewBar(context),
+                                  if (!_fullscreen && _silent && _offer != null)
+                                    TextHandoff(
+                                      plan: _offer!,
+                                      onChoose: _answerText,
+                                    ),
                                   if (!_fullscreen && _visibleError != null)
                                     _buildError(context),
                                   Expanded(
@@ -3761,6 +4014,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (event) {
+            if (_silent) _readingTick(interaction: true);
             if (!_fullscreen) return;
             if (_pagePointer != null) {
               _pagePointerOrigin = null;
@@ -3815,7 +4069,15 @@ class _ReaderScreenState extends State<ReaderScreen>
                     place: _anchor,
                     preferences: _preferences,
                     spread: _layout == PageLayout.spread,
-                    onTurn: (place) => _browse(place, save: _origin == null),
+                    onTurn: _turnText,
+                    wpm: _wpm,
+                    onFinish:
+                        _silent &&
+                            widget.onReadFinished != null &&
+                            !_jacket.finished
+                        ? () =>
+                              _withControls(() => _sessionDetails(finish: true))
+                        : null,
                     render: _pagePart,
                     canTurn: () => !_closing && !_hasSelection,
                   ),
@@ -3829,6 +4091,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                       if (_browsingChapter != null) {
                         setState(() => _browsingChapter = null);
                       }
+                      if (_silent) _readingTick(interaction: true);
                       _scrollByUser = true;
                       _pauseFollow();
                     }

@@ -162,7 +162,14 @@ class ReadingPlan {
 class VersionedPlan {
   final int version;
   final ReadingPlan value;
-  const VersionedPlan(this.version, this.value);
+  final String? textDevice;
+  final int textSavedAt;
+  const VersionedPlan(
+    this.version,
+    this.value, {
+    this.textDevice,
+    this.textSavedAt = 0,
+  });
   const VersionedPlan.empty() : this(0, const ReadingPlan());
   factory VersionedPlan.parse(Object? raw) {
     if (raw is! Map<String, dynamic> ||
@@ -174,10 +181,21 @@ class VersionedPlan {
     return VersionedPlan(
       raw['version'] as int,
       ReadingPlan.parse(raw['value']),
+      textDevice: const ['PC', 'Tablet', 'Phone'].contains(raw['textDevice'])
+          ? raw['textDevice'] as String
+          : null,
+      textSavedAt:
+          raw['textSavedAt'] is int &&
+              raw['textSavedAt'] > 0 &&
+              raw['textSavedAt'] <= 253402300799999
+          ? raw['textSavedAt'] as int
+          : 0,
     );
   }
   Map<String, dynamic> toJson() => {
     'version': version,
     'value': value.toJson(),
+    if (textDevice != null) 'textDevice': textDevice,
+    if (textSavedAt > 0) 'textSavedAt': textSavedAt,
   };
 }

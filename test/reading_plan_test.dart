@@ -95,6 +95,8 @@ void main() {
       await refresh(tab, r2);
       final reading = item(tab, 'one');
       expect(reading.plan.textPlace, place);
+      expect(reading.planRecord.base.textSavedAt, greaterThan(0));
+      expect(reading.planRecord.base.textDevice, isNotNull);
       expect(reading.progress.positionMs, 0);
       final client = RemoteTransport.client();
       addTearDown(() => client.close(force: true));
@@ -117,6 +119,10 @@ void main() {
         maximumBytes: 32768,
       );
       expect(VersionedPlan.parse(oldClient).value.textPlace, place);
+      expect(
+        VersionedPlan.parse(oldClient).textSavedAt,
+        reading.planRecord.base.textSavedAt,
+      );
       expect(oldClient['accepted'], true);
       await expectLater(
         RemoteTransport.json(

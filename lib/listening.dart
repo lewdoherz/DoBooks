@@ -7,11 +7,15 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'listening_data.dart';
+import 'appearance.dart' show ReaderMode;
+import 'activity_data.dart';
+export 'activity_data.dart';
 import 'remote_library.dart';
 import 'remote_media.dart';
 import 'unified_shelf.dart';
 
 part 'listening_sync.dart';
+part 'reading_activity.dart';
 
 /// Reconcile monotonic elapsed time with actual audio movement. Count time
 /// spent listening, even on a replay, but never the distance of a seek.
@@ -93,6 +97,12 @@ class ListeningLog extends ChangeNotifier {
   bool failed = false;
   final _others = <String, Map<String, int>>{};
   final _scopes = <String, String>{};
+  final _reading = <String, Map<String, ReadingDay>>{};
+  final _peerReading = <String, Map<String, ReadingDay>>{};
+  final _targets = {for (final kind in activityGoals) kind: _Goal()};
+  final _recent = <String, RecentBook>{};
+  bool _summaries = false;
+  bool sharedReading = false;
   String? _device, _goalScope;
   int _goal = 0, _goalVersion = 0;
   bool _pendingGoal = false, _busy = false;
@@ -134,6 +144,7 @@ class ListeningLog extends ChangeNotifier {
           raw['days'] is! Map) {
         throw const FormatException();
       }
+      _restoreActivity(raw);
       if (raw['device'] != null) _device = listeningDevice(raw['device']);
       _goal = listeningNumber(raw['goal'] ?? 0, 1440);
       _goalVersion = listeningNumber(raw['goalVersion'] ?? 0);
@@ -147,6 +158,12 @@ class ListeningLog extends ChangeNotifier {
           final record = listeningMap(row.value);
           _scopes[row.key] = record['scope'] as String;
           _others[row.key] = listeningDays(record['days'], combined: true);
+          if (record['reading'] != null) {
+            _peerReading[row.key] = readingDays(
+              record['reading'],
+              combined: true,
+            );
+          }
         }
         if (_others.isNotEmpty) status = ListeningStatus.cached;
       }
@@ -246,6 +263,10 @@ class ListeningLog extends ChangeNotifier {
         final raw = jsonEncode({
           'schema': 1,
           'days': _days,
+          'reading': _reading,
+          'goals': {for (final e in _targets.entries) e.key.name: e.value},
+          'recent': _recent,
+          'summaries': _summaries,
           'device': _device,
           'goal': goal,
           'goalScope': _goalScope,
@@ -253,7 +274,12 @@ class ListeningLog extends ChangeNotifier {
           'pendingGoal': _pendingGoal,
           'otherDevices': {
             for (final e in _others.entries)
-              e.key: {'scope': _scopes[e.key], 'days': e.value},
+              e.key: {
+                'scope': _scopes[e.key],
+                'days': e.value,
+                if (_peerReading.containsKey(e.key))
+                  'reading': _peerReading[e.key],
+              },
           },
         });
         if (raw.length > 16 * 1024 * 1024) throw const FormatException();

@@ -271,7 +271,8 @@ class CoverTile extends StatelessWidget {
 }
 
 class QueueRail extends StatelessWidget {
-  const QueueRail(this.strip, {super.key});
+  const QueueRail(this.strip, {super.key, this.activity});
+  final Widget? activity;
   final QueueStrip strip;
   @override
   Widget build(BuildContext context) {
@@ -287,6 +288,7 @@ class QueueRail extends StatelessWidget {
       ),
       child: Column(
         children: [
+          ?activity,
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 6, 2),
             child: Row(
@@ -309,72 +311,84 @@ class QueueRail extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: ListView.separated(
-              itemCount: strip.books.length,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              separatorBuilder: (_, _) => Divider(
-                height: 10,
-                indent: 8,
-                endIndent: 8,
-                color: colors.outlineVariant.withValues(alpha: .5),
-              ),
-              itemBuilder: (_, i) {
-                final b = strip.books[i];
-                return InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: strip.open == null ? null : () => strip.open!(b),
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 52,
-                          height: 75,
-                          child: FittedBox(child: ShelfCover(book: b)),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+            child: strip.books.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'Choose a book to read next.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: strip.books.length,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    separatorBuilder: (_, _) => Divider(
+                      height: 10,
+                      indent: 8,
+                      endIndent: 8,
+                      color: colors.outlineVariant.withValues(alpha: .5),
+                    ),
+                    itemBuilder: (_, i) {
+                      final b = strip.books[i];
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: strip.open == null ? null : () => strip.open!(b),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Row(
                             children: [
-                              Text(
-                                strip.suggestion
-                                    ? b.details.seriesLabel
-                                    : '${(i + 1).toString().padLeft(2, "0")}   ·   ${b.readingLabel}',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colors.primary,
-                                ),
+                              SizedBox(
+                                width: 52,
+                                height: 75,
+                                child: FittedBox(child: ShelfCover(book: b)),
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                b.title,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontFamily: 'ReaderSerif',
-                                  fontSize: 16,
-                                  height: 1.16,
-                                  fontWeight: FontWeight.bold,
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      strip.suggestion
+                                          ? b.details.seriesLabel
+                                          : '${(i + 1).toString().padLeft(2, "0")}   ·   ${b.readingLabel}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(color: colors.primary),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      b.title,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontFamily: 'ReaderSerif',
+                                        fontSize: 16,
+                                        height: 1.16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      b.author,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                b.author,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall,
                               ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),

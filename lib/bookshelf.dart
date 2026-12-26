@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
+import 'reader_modes.dart';
+import 'reading_session.dart';
 import 'reading_sync.dart';
 import 'timeline.dart';
 import 'unified_shelf.dart';
@@ -342,6 +344,99 @@ class ShelfBook extends StatelessWidget {
   }
 }
 
+const _jackets = [
+  Color(0xff11433e),
+  Color(0xff6c3038),
+  Color(0xff213554),
+  Color(0xff53365b),
+  Color(0xff1a505e),
+  Color(0xff7d4129),
+];
+
+int _jacketSeed(ShelfItem book) =>
+    book.id.codeUnits.fold(0, (a, b) => (a * 31 + b) % 65521);
+Color _jacketColor(ShelfItem book) =>
+    _jackets[_jacketSeed(book) % _jackets.length];
+
+class _BookTint extends StatefulWidget {
+  const _BookTint({
+    required this.book,
+    required this.enabled,
+    required this.child,
+  });
+  final ShelfItem book;
+  final bool enabled;
+  final Widget child;
+  @override
+  State<_BookTint> createState() => _BookTintState();
+}
+
+class _BookTintState extends State<_BookTint> {
+  Future<Color?>? _tint;
+  Object? _source;
+  Future<Color?> _load(ShelfItem book, Brightness brightness) async {
+    try {
+      final bytes = book.details.cover;
+      final path = book.local?.blocks.map((b) => b.image).nonNulls.firstOrNull;
+      final file = bytes != null
+          ? null
+          : path == null
+          ? await book.artwork
+          : File(book.local!.resolve(path));
+      if (bytes == null && file == null) return _jacketColor(book);
+      final ImageProvider image = bytes != null
+          ? MemoryImage(bytes)
+          : FileImage(file!);
+      final palette = await ColorScheme.fromImageProvider(
+        provider: ResizeImage(image, width: 64),
+        brightness: brightness,
+      );
+      return palette.primary;
+    } catch (_) {
+      return _jacketColor(book);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final source = (
+      widget.enabled,
+      widget.book.key,
+      widget.book.details.cover,
+      colors.brightness,
+      widget.book.source?.entry.revision,
+    );
+    if (source != _source) {
+      _source = source;
+      _tint = widget.enabled ? _load(widget.book, colors.brightness) : null;
+    }
+    return FutureBuilder<Color?>(
+      future: _tint,
+      builder: (context, snap) {
+        final ink = widget.enabled
+            ? snap.data ?? colors.primary
+            : colors.primary;
+        return Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color.alphaBlend(ink.withValues(alpha: .13), colors.surface),
+                Color.alphaBlend(ink.withValues(alpha: .045), colors.surface),
+                colors.surfaceContainerLow,
+              ],
+              stops: const [0, .68, 1],
+            ),
+          ),
+          child: widget.child,
+        );
+      },
+    );
+  }
+}
+
 /// Original jacket for editions that have no artwork. All dimensions use the
 /// same display space, from the small rail thumbnail to the large details card.
 class _Jacket extends StatelessWidget {
@@ -349,16 +444,8 @@ class _Jacket extends StatelessWidget {
   final ShelfItem book;
   @override
   Widget build(BuildContext context) {
-    final seed = book.id.codeUnits.fold(0, (a, b) => (a * 31 + b) % 65521);
-    const colors = [
-      Color(0xff11433e),
-      Color(0xff6c3038),
-      Color(0xff213554),
-      Color(0xff53365b),
-      Color(0xff1a505e),
-      Color(0xff7d4129),
-    ];
-    final base = colors[seed % colors.length];
+    final seed = _jacketSeed(book);
+    final base = _jacketColor(book);
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -753,6 +840,8 @@ class ContinueBook extends StatelessWidget {
     this.onQueue,
     this.afterBook,
     this.onMode,
+    this.preferred,
+    this.tint = false,
   });
   final ShelfItem book;
   final VoidCallback? onOpen,
@@ -764,6 +853,8 @@ class ContinueBook extends StatelessWidget {
   final ValueChanged<String> onCollection;
   final bool wide, active;
   final Widget? afterBook;
+  final ReaderMode? preferred;
+  final bool tint;
   final ValueChanged<ReaderMode>? onMode;
   final VoidCallback? onPlan, onQueue;
 
@@ -795,6 +886,10 @@ class ContinueBook extends StatelessWidget {
                   .firstOrNull
         : null;
     final compact = MediaQuery.sizeOf(context).width < 360;
+    final primary = preferred ?? ReaderMode.combined;
+    final textOrigin = book.planRecord.base;
+    final hasModes =
+        onMode != null && !active && (local == null || local.tracks.isNotEmpty);
     final label = book.planRecord.conflict != null
         ? 'Review changes'
         : active
@@ -810,17 +905,9 @@ class ContinueBook extends StatelessWidget {
             side: BorderSide(color: colors.primary.withValues(alpha: .14)),
           ),
           clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  colors.primary.withValues(alpha: .15),
-                  colors.primary.withValues(alpha: .045),
-                ],
-              ),
-            ),
+          child: _BookTint(
+            book: book,
+            enabled: tint,
             child: InkWell(
               onTap: onOpen,
               child: Padding(
@@ -896,15 +983,30 @@ class ContinueBook extends StatelessWidget {
                     const SizedBox(height: 4),
                     Row(
                       children: [
-                        Transform.rotate(
-                          angle: wide ? -.027 : -.04,
-                          child: SizedBox(
-                            width: compact
-                                ? 64
-                                : wide
-                                ? 116
-                                : 95,
-                            child: FittedBox(child: ShelfCover(book: book)),
+                        TweenAnimationBuilder<double>(
+                          key: ValueKey(book.key),
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          tween: Tween(begin: 0, end: 1),
+                          builder: (_, value, cover) => Transform.translate(
+                            offset: Offset(0, (1 - value) * 5),
+                            child: Opacity(
+                              opacity: .65 + value * .35,
+                              child: cover,
+                            ),
+                          ),
+                          child: Transform.rotate(
+                            angle: wide ? -.012 : -.026,
+                            child: SizedBox(
+                              width: compact
+                                  ? 71
+                                  : wide
+                                  ? 125
+                                  : 102,
+                              child: FittedBox(child: ShelfCover(book: book)),
+                            ),
                           ),
                         ),
                         SizedBox(width: compact ? 16 : 23),
@@ -949,6 +1051,25 @@ class ContinueBook extends StatelessWidget {
                               _Availability(book),
                               const SizedBox(height: 8),
                               _BookProgress(book),
+                              if (!active &&
+                                  place != null &&
+                                  !book.planRecord.pending &&
+                                  textOrigin.textSavedAt > 0) ...[
+                                const SizedBox(height: 7),
+                                Text(
+                                  [
+                                    'Text saved',
+                                    if (textOrigin.textDevice != null)
+                                      'on ${textOrigin.textDevice}',
+                                    activityWhen(textOrigin.textSavedAt),
+                                  ].join(' '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                               if (!active &&
                                   book.lastDevice != null &&
                                   book.status == SyncState.synced) ...[
@@ -1020,7 +1141,7 @@ class ContinueBook extends StatelessWidget {
                     ],
                     const SizedBox(height: 16),
                     Wrap(
-                      spacing: 9,
+                      spacing: wide ? 9 : 5,
                       runSpacing: 8,
                       children: [
                         FilledButton.icon(
@@ -1028,14 +1149,32 @@ class ContinueBook extends StatelessWidget {
                           icon: Icon(
                             active
                                 ? Icons.open_in_full_rounded
-                                : Icons.play_arrow_rounded,
+                                : hasModes
+                                ? primary.icon
+                                : Icons.menu_book_rounded,
                           ),
                           label: Text(
                             active
                                 ? 'Open reader'
-                                : onMode != null &&
-                                      (local == null || local.tracks.isNotEmpty)
-                                ? 'Read & Listen'
+                                : hasModes
+                                ? switch (primary) {
+                                    ReaderMode.read =>
+                                      place == null
+                                          ? 'Read'
+                                          : compact
+                                          ? 'Resume'
+                                          : 'Resume reading',
+                                    ReaderMode.combined =>
+                                      preferred == null
+                                          ? 'Read & Listen'
+                                          : 'Resume',
+                                    ReaderMode.listen =>
+                                      book.started
+                                          ? compact
+                                                ? 'Resume'
+                                                : 'Resume listening'
+                                          : 'Listen',
+                                  }
                                 : book.started
                                 ? 'Resume'
                                 : book.local == null
@@ -1043,37 +1182,46 @@ class ContinueBook extends StatelessWidget {
                                 : 'Read',
                           ),
                         ),
-                        if (onMode != null &&
-                            !active &&
-                            (local == null || local.tracks.isNotEmpty)) ...[
-                          OutlinedButton.icon(
-                            onPressed: () => onMode!(ReaderMode.read),
+                        if (hasModes)
+                          for (final mode in ReaderMode.values.where(
+                            (m) => m != primary,
+                          ))
+                            if (preferred == null)
+                              OutlinedButton.icon(
+                                onPressed: () => onMode!(mode),
+                                icon: Icon(mode.icon, size: 18),
+                                label: Text(
+                                  mode == ReaderMode.read
+                                      ? (place == null
+                                            ? 'Read only'
+                                            : 'Resume reading')
+                                      : mode.label,
+                                ),
+                              )
+                            else
+                              IconButton.outlined(
+                                tooltip: mode.label,
+                                icon: Icon(mode.icon, size: 19),
+                                onPressed: () => onMode!(mode),
+                              ),
+                        if (!wide && hasModes && preferred != null)
+                          IconButton.outlined(
+                            tooltip: 'Details',
+                            onPressed: onDetails,
                             icon: const Icon(
-                              Icons.menu_book_outlined,
+                              Icons.info_outline_rounded,
+                              size: 19,
+                            ),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: onDetails,
+                            icon: const Icon(
+                              Icons.info_outline_rounded,
                               size: 18,
                             ),
-                            label: Text(
-                              place == null ? 'Read only' : 'Resume reading',
-                            ),
+                            label: const Text('Details'),
                           ),
-                          if (local == null || local.tracks.isNotEmpty)
-                            OutlinedButton.icon(
-                              onPressed: () => onMode!(ReaderMode.listen),
-                              icon: const Icon(
-                                Icons.headphones_rounded,
-                                size: 18,
-                              ),
-                              label: const Text('Listen'),
-                            ),
-                        ],
-                        OutlinedButton.icon(
-                          onPressed: onDetails,
-                          icon: const Icon(
-                            Icons.info_outline_rounded,
-                            size: 18,
-                          ),
-                          label: const Text('Details'),
-                        ),
                         if (onDownload != null)
                           OutlinedButton.icon(
                             onPressed: onDownload,

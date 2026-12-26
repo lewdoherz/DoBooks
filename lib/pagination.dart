@@ -242,10 +242,34 @@ class TextLocations {
     return block == null ? null : at(block, cue.start);
   }
 
-  int remainingMinutes(TextPlace place) {
+  static final _word = RegExp(r'\S+');
+  late final _words = () {
+    final sums = <int>[0];
+    for (final b in book.blocks) {
+      sums.add(sums.last + _word.allMatches(b.text).length);
+    }
+    return sums;
+  }();
+  int wordAt(TextPlace place) {
+    if (book.blocks.isEmpty) return 0;
+    return _words[place.block] +
+        _word
+            .allMatches(
+              book.blocks[place.block].text.substring(0, place.offset),
+            )
+            .length;
+  }
+
+  int wordsBetween(TextPlace from, TextPlace to) => wordAt(to) - wordAt(from);
+  int bookMinutes(TextPlace place, int? wpm) => wpm == null
+      ? ((offsets.last - offsets[place.block] - place.offset) / 1200).ceil()
+      : ((_words.last - wordAt(place)) / wpm).ceil();
+
+  int remainingMinutes(TextPlace place, {int? wpm}) {
     final until =
         index.entries.elementAtOrNull(place.chapter + 1)?.block ??
         book.blocks.length;
+    if (wpm != null) return ((_words[until] - wordAt(place)) / wpm).ceil();
     return ((offsets[until] - offsets[place.block] - place.offset) / 1200)
         .ceil()
         .clamp(0, 99999);

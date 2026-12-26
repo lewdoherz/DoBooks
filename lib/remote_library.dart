@@ -27,6 +27,9 @@ class RemoteLibrary extends ChangeNotifier {
   RemoteUpload? _upload;
   RemoteUpload? get upload => _upload;
   final _listening = <String>{};
+  final _activity = <String>{};
+  bool canSyncActivity(RemoteServerConfig server) =>
+      _activity.contains(server.serverId);
   bool canSyncListening(RemoteServerConfig server) =>
       _listening.contains(server.serverId);
   final _writable = <String>{};
@@ -442,6 +445,11 @@ class RemoteLibrary extends ChangeNotifier {
       ]);
       final entries = _decodeCatalog(response['books']);
       if (current != null && !current()) return cachedBooks(server.id);
+      if (response['activity'] == 1) {
+        _activity.add(server.serverId);
+      } else {
+        _activity.remove(server.serverId);
+      }
       if (response['listening'] == 1) {
         _listening.add(server.serverId);
       } else {

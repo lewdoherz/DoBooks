@@ -22,16 +22,27 @@ class ShelfActivity extends StatelessWidget {
     listenable: log,
     builder: (context, _) {
       final theme = Theme.of(context), colors = theme.colorScheme;
-      final now = DateTime.now(), ms = log.day(DateTime.now());
+      final kind = log.target(ActivityKind.combined) > 0
+          ? ActivityKind.combined
+          : log.target(ActivityKind.reading) > 0
+          ? ActivityKind.reading
+          : log.goal > 0
+          ? ActivityKind.listening
+          : ActivityKind.combined;
+      final target = log.target(kind);
+      final now = DateTime.now(), ms = log.activityDay(DateTime.now(), kind);
       final ready = books.where((b) => b.local != null).length;
-      final done = log.goal > 0 && ms >= log.goal * 60000;
+      final done = target > 0 && ms >= target * 60000;
       final large = MediaQuery.sizeOf(context).width >= 740;
       final ink = colors.primary;
-      final active = log.goal > 0;
+      final active = target > 0;
       final goalText = active
-          ? '${ms ~/ 60000} / ${log.goal} min'
+          ? '${ms ~/ 60000} / $target min'
           : listeningDuration(ms);
-      final week = List.generate(7, (i) => log.day(calendarDay(now, 6 - i)));
+      final week = List.generate(
+        7,
+        (i) => log.activityDay(calendarDay(now, 6 - i), kind),
+      );
       final peak = week.fold<int>(1, (a, b) => a > b ? a : b);
       Widget cell({
         required String title,
@@ -94,10 +105,14 @@ class ShelfActivity extends StatelessWidget {
         title: done
             ? 'Goal reached'
             : active
-            ? 'Daily goal'
-            : 'Today',
+            ? switch (kind) {
+                ActivityKind.combined => 'Daily goal',
+                ActivityKind.reading => 'Reading goal',
+                ActivityKind.listening => 'Listening goal',
+              }
+            : 'Activity today',
         caption: goalText,
-        leading: GoalRing(log, size: large ? 40 : 29),
+        leading: GoalRing(log, kind: kind, size: large ? 40 : 29),
         action: onHistory,
         tail: large
             ? ExcludeSemantics(

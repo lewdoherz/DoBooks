@@ -18,6 +18,8 @@ class ChapterPages extends StatefulWidget {
     required this.onTurn,
     required this.render,
     required this.canTurn,
+    this.onFinish,
+    this.wpm,
   });
   final TextLocations locations;
   final TextPlace place;
@@ -26,6 +28,8 @@ class ChapterPages extends StatefulWidget {
   final ValueChanged<TextPlace> onTurn;
   final Widget Function(PagePart part) render;
   final bool Function() canTurn;
+  final VoidCallback? onFinish;
+  final int? wpm;
   @override
   State<ChapterPages> createState() => ChapterPagesState();
 }
@@ -113,7 +117,7 @@ class ChapterPagesState extends State<ChapterPages> {
         final label = last == first + 1
             ? 'Page $last of $count'
             : 'Pages ${first + 1}–$last of $count';
-        final minutes = text.remainingMinutes(place);
+        final minutes = text.remainingMinutes(place, wpm: widget.wpm);
         Widget sheet(int i) => SizedBox(
           width: width,
           child: i >= count
@@ -214,11 +218,18 @@ class ChapterPagesState extends State<ChapterPages> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Next page',
-                      onPressed: ahead ? () => turn(1) : null,
-                      icon: const Icon(Icons.chevron_right_rounded),
-                    ),
+                    if (!ahead && widget.onFinish != null)
+                      IconButton.filledTonal(
+                        tooltip: 'Finish book',
+                        onPressed: widget.onFinish,
+                        icon: const Icon(Icons.done_all_rounded),
+                      )
+                    else
+                      IconButton(
+                        tooltip: 'Next page',
+                        onPressed: ahead ? () => turn(1) : null,
+                        icon: const Icon(Icons.chevron_right_rounded),
+                      ),
                   ],
                 ),
               ),

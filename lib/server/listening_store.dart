@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../listening_data.dart';
+import '../activity_data.dart';
 import 'auth.dart';
 import 'library_index.dart';
 
@@ -22,6 +23,34 @@ Future<Map<String, dynamic>?> exchangeListening(
   final books = listeningMap(data['books']);
   final totals = <String, Map<String, int>>{};
   var changed = false;
+  final activity = request['activity'] == 1;
+  final journal = listeningMap(data['activity'] ?? <String, dynamic>{});
+  final readingTotals = <String, Map<String, ReadingDay>>{};
+  final goals = listeningMap(data['goals'] ?? <String, dynamic>{});
+  if (activity) {
+    final changes = listeningMap(request['goals'] ?? <String, dynamic>{});
+    for (final kind in activityGoals) {
+      final name = kind.name;
+      final goal = listeningMap(
+        goals[name] ?? <String, dynamic>{'version': 0, 'minutes': 0},
+      );
+      final version = listeningNumber(goal['version']);
+      final minutes = listeningNumber(goal['minutes'], 1440);
+      if (changes.containsKey(name)) {
+        final proposed = listeningMap(changes[name]);
+        final value = listeningNumber(proposed['minutes'], 1440);
+        if (listeningNumber(proposed['version']) == version &&
+            value != minutes) {
+          goal['minutes'] = value;
+          goal['version'] = version + 1;
+          changed = true;
+        }
+      }
+      goals[name] = goal;
+    }
+    data['goals'] = goals;
+    data['activity'] = journal;
+  }
   final version = listeningNumber(data['version']);
   final goal = listeningNumber(data['goal'], 1440);
   if (request.containsKey('goal')) {
@@ -55,6 +84,37 @@ Future<Map<String, dynamic>?> exchangeListening(
       if (devices.length > 128) throw const FormatException();
       books[book.revision] = devices;
     }
+    if (activity) {
+      final sources = listeningMap(
+        journal[book.revision] ?? <String, dynamic>{},
+      );
+      final counters = readingDays(sources[device] ?? <String, dynamic>{});
+      final incomingReading = readingDays(update['activity']);
+      for (final e in incomingReading.entries) {
+        final before = counters[e.key] ?? const ReadingDay();
+        final next = before.merge(e.value);
+        if (next.along > (saved[e.key] ?? 0)) {
+          throw const FormatException('Overlapping time exceeds playback.');
+        }
+        if (before != next) {
+          changed = true;
+          counters[e.key] = next;
+        }
+      }
+      if (counters.isNotEmpty) {
+        if (counters.length > 20000) throw const FormatException();
+        sources[device] = counters;
+        if (sources.length > 128) throw const FormatException();
+        journal[book.revision] = sources;
+      }
+      final others = readingTotals[entry.key] = {};
+      for (final peer in sources.entries) {
+        if (listeningDevice(peer.key) == device) continue;
+        for (final day in readingDays(peer.value).entries) {
+          others[day.key] = (others[day.key] ?? const ReadingDay()) + day.value;
+        }
+      }
+    }
     final other = totals[entry.key] = {};
     for (final source in devices.entries) {
       if (listeningDevice(source.key) == device) continue;
@@ -71,7 +131,13 @@ Future<Map<String, dynamic>?> exchangeListening(
     }
     await privateAtomicWrite(file, encoded);
   }
-  return {'version': data['version'], 'goal': data['goal'], 'books': totals};
+  return {
+    'version': data['version'],
+    'goal': data['goal'],
+    'books': totals,
+    if (activity) 'activity': readingTotals,
+    if (activity) 'goals': goals,
+  };
 }
 
 Future<Map<String, dynamic>> _load(File file) async {
