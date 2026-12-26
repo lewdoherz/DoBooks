@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.15.0 Preview** adds a dedicated book details page, optional automatic metadata lookup, online cover selection and duplicate review. See the [0.15.0 notes](RELEASE_0.15.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.16.0 Preview** adds a full-screen listening view, Android lock-screen controls, Windows media keys, flexible sleep timers and device-local listening statistics. See the [0.16.0 notes](RELEASE_0.16.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.15.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.16.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -50,9 +50,23 @@ Playback includes play/pause, seeking, speed, track selection, chapter navigatio
 
 Following keeps the active word visible, including inside paragraphs longer than the screen. Manual scrolling pauses following without changing the audio position. Tap **Resume following** to return to the narration. Unaligned intervals clear the highlight. **Alignment details** reports matched recognized words and preparation warnings.
 
-Tap the chapter name above the slider to search by title or number. Larger screens have a collapsible sidebar for chapters and books. A timed chapter jumps to its first matched word. Opening an untimed chapter lets you read without moving the audio. Tap the book title for audio files. The player includes previous and next chapter, 15-second skips, playback from 0.5× to 3× and a sleep timer for 5–60 minutes or the end of a timed chapter. On Windows use Space to play or pause, Left and Right to skip and Ctrl plus either arrow to change chapters.
+Tap the chapter name above the slider to search by title or number. Larger screens have a collapsible sidebar for chapters and books. A timed chapter jumps to its first matched word. Opening an untimed chapter lets you read without moving the audio. Tap the book title for audio files. The player includes previous and next chapter, 15-second skips and playback from 0.5× to 3×. On Windows use Space to play or pause, Left and Right to skip and Ctrl plus either arrow to change chapters.
 
 Select text by long press on Android or select and right-click on Windows. **Listen from here** starts at the first matched word in the selection. **Highlight** saves the selection. **Add note** attaches a note. Open **Saved passages** with the bookmark button or **More reader options** to save the current audio position, jump back, edit a note or remove an entry. A 0.12 server with progress sync enabled shares saved passages between devices paired to that library. Older servers keep them on this device. **Previous sentence** and **Next sentence** remain available in **More reader options**.
+
+### Listen in the background
+
+Open **More reader options → Now listening** or tap the headphones on larger screens. Tap the chapter name to move through the book. Use the down arrow to return to the text at the current position.
+
+- **Android** — Start playback and use Home or lock the screen. The media session shows the book and recording, with cover art when available. Play, pause and skip 15 seconds using the system controls. The controls shown depend on your device and lock-screen settings. Media keys for next and previous skip across recordings when the book timeline is known. Tapping the notification returns to the reader.
+- **Windows** — Minimize the window to keep listening. System media controls support play, pause and 15-second skips. Next and previous in the reader still move by chapter.
+- Keep the book open. Closing the reader, dismissing the Android task or exiting the app ends the session. Streaming requires a connection to your library.
+
+**Sleep timer** offers presets from 5 to 90 minutes, a custom duration from 1 to 180 minutes, **+5 min** and **Cancel timer**. Minute timers keep counting during a pause. Choose **End of this chapter** for a timed chapter or **End of this recording** for a known audio duration. Jumping beyond a selected boundary clears it.
+
+Open **Listening statistics** from **Library tools**, **More reader options** or the chart in **Now listening**. See today, the past seven days, your streak, all-time totals and time by book. Replaying a passage counts again. A minute of playback at double speed counts as one minute. Pauses, buffering and skipped audio add no time.
+
+History starts with this version. Daily listening totals use the device calendar and hashed book IDs in `listening-v1.json` beside the books folder. They stay on this device and are separate from portable book backups and VPS reading position sync.
 
 ### Find and revisit a passage
 
@@ -137,9 +151,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.15.0/DoBooks-0.15.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.16.0/DoBooks-0.16.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.15.0/DoBooks-Preview-0.15.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.16.0/DoBooks-Preview-0.16.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

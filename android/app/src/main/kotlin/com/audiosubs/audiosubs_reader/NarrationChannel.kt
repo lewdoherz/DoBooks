@@ -26,12 +26,20 @@ class NarrationChannel(private val context: Context, messenger: BinaryMessenger)
     private var connection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var loading: MethodChannel.Result? = null
     private var owner = 0L
+    private val skip: (Int) -> Unit = { delta ->
+        if (controller != null && loading == null) send("skip", delta)
+    }
+    private val sleep = Runnable {
+        controller?.pause()
+        controller?.let { send("position", it.currentPosition) }
+    }
+    private var background = false
     private val timeout = Runnable { failed("Timed out waiting for narration.") }
     private val tick = object : Runnable {
         override fun run() {
             val player = controller ?: return
             send("position", player.currentPosition)
-            if (player.isPlaying) handler.postDelayed(this, 60)
+            if (player.isPlaying) handler.postDelayed(this, if (background) 350L else 60L)
         }
     }
 
@@ -54,6 +62,7 @@ class NarrationChannel(private val context: Context, messenger: BinaryMessenger)
                     result.error("closed", "Reader closed", null)
                 } else try {
                     controller = future.get().also { it.addListener(this) }
+                    NarrationService.skip = skip
                     result.success(null)
                 } catch (e: Exception) {
                     result.error("connect", "Cannot connect to the audio service.", null)
@@ -72,16 +81,33 @@ class NarrationChannel(private val context: Context, messenger: BinaryMessenger)
                 "load" -> {
                     val path = requireNotNull(call.argument<String>("path"))
                     val uri = if (call.argument<Boolean>("remote") == true) Uri.parse(path) else Uri.fromFile(File(path))
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(call.argument<String>("title"))
+                        .setArtist(call.argument<String>("track"))
+                        .setAlbumTitle(call.argument<String>("title"))
+                        .setAlbumArtist(call.argument<String>("author"))
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+                    call.argument<ByteArray>("cover")?.takeIf { it.size <= 327680 }?.let {
+                        metadata.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
                     val item = MediaItem.Builder().setUri(uri)
-                        .setMediaMetadata(MediaMetadata.Builder()
-                            .setTitle(call.argument<String>("title"))
-                            .setArtist(call.argument<String>("track")).build())
-                        .build()
+                        .setMediaMetadata(metadata.build()).build()
                     player.setMediaItem(item)
                     loading = result
                     handler.postDelayed(timeout, 30000)
                     player.prepare()
                     return
+                }
+                "background" -> {
+                    background = call.argument<Boolean>("hidden") == true
+                    handler.removeCallbacks(tick)
+                    tick.run()
+                }
+                // The native pause also runs if the Flutter UI is suspended.
+                "sleep" -> {
+                    handler.removeCallbacks(sleep)
+                    val remaining = call.argument<Number>("delay")?.toLong() ?: 0L
+                    if (remaining > 0L) handler.postDelayed(sleep, remaining)
                 }
                 "rate" -> player.setPlaybackSpeed(requireNotNull(call.argument<Double>("rate")).toFloat())
                 "duration" -> return result.success(player.duration.takeIf { it > 0 })
@@ -119,11 +145,14 @@ class NarrationChannel(private val context: Context, messenger: BinaryMessenger)
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        controller?.let { send("position", it.currentPosition) }
         send("playing", playWhenReady)
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-        if (reason == Player.DISCONTINUITY_REASON_SEEK) send("position", new.positionMs)
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            send("seeked", new.positionMs)
+        }
     }
 
     override fun onPlayerError(error: PlaybackException) = failed(error.errorCodeName)
@@ -136,6 +165,8 @@ class NarrationChannel(private val context: Context, messenger: BinaryMessenger)
     }
 
     private fun disconnect() {
+        if (NarrationService.skip === skip) NarrationService.skip = null
+        handler.removeCallbacks(sleep)
         handler.removeCallbacks(tick)
         handler.removeCallbacks(timeout)
         loading?.error("closed", "Reader closed", null)

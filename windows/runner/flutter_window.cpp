@@ -80,6 +80,32 @@ bool FlutterWindow::OnCreate() {
         result->Success();
       });
 
+  media_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "dobooks/media",
+      &flutter::StandardMethodCodec::GetInstance());
+  media_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* args = call.arguments()
+        ? std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
+    if (!args || args->empty() || !std::holds_alternative<int>((*args)[0])) {
+      result->Error("invalid_argument", "Expected a media session.");
+      return;
+    }
+    const int owner = std::get<int>((*args)[0]);
+    if (call.method_name() == "release") {
+      if (owner == media_.owner()) media_.Clear();
+      result->Success();
+    } else if (call.method_name() == "status" && args->size() == 4 &&
+               std::holds_alternative<std::string>((*args)[1]) &&
+               std::holds_alternative<std::string>((*args)[2]) &&
+               std::holds_alternative<bool>((*args)[3])) {
+      const bool ok = media_.Update(GetHandle(), owner, std::get<std::string>((*args)[1]),
+          std::get<std::string>((*args)[2]), std::get<bool>((*args)[3]));
+      result->Success(flutter::EncodableValue(ok));
+    } else {
+      result->NotImplemented();
+    }
+  });
+
   storage_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
@@ -144,6 +170,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  media_.Clear();
+  if (media_channel_) {
+    media_channel_->SetMethodCallHandler(nullptr);
+    media_channel_.reset();
+  }
   if (storage_channel_) {
     storage_channel_->SetMethodCallHandler(nullptr);
     storage_channel_.reset();
@@ -328,6 +359,13 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == MediaControls::kMessage && media_channel_ &&
+      media_.owner() != 0 && static_cast<int>(wparam) == media_.owner()) {
+    media_channel_->InvokeMethod("button", std::make_unique<flutter::EncodableValue>(
+        flutter::EncodableList{flutter::EncodableValue(media_.owner()),
+                               flutter::EncodableValue(static_cast<int>(lparam))}));
+    return 0;
+  }
   // Flutter still receives DPI/size messages. WM_SIZE then reaches the base
   // handler, which resizes the existing child view without recreating it.
   std::optional<LRESULT> flutter_result;

@@ -19,6 +19,8 @@ import 'catalog_search.dart';
 import 'detail_editor.dart';
 import 'branding.dart';
 import 'library.dart';
+import 'listening.dart';
+import 'listening_panel.dart';
 import 'preparation.dart';
 import 'reader.dart';
 import 'reading_sync.dart';
@@ -111,6 +113,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     with WidgetsBindingObserver {
   List<ReaderBook> _books = [];
   late final _shelf = UnifiedShelf(widget.library);
+  late final _listening = ListeningLog(widget.library.root);
   RemoteLibrary? _remote;
   Future<void>? _connecting;
   Timer? _timer;
@@ -530,6 +533,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             passages: passages,
             shelf: _shelf.items,
             selectedItem: item,
+            listening: _listening,
             switchBook: switchBook,
             onProgress: (value) async {
               await widget.library.saveProgress(book, value);
@@ -1259,6 +1263,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 case 'restore':
                 case 'export':
                   _backup(action);
+                case 'listening':
+                  unawaited(showListening(context, _listening, _shelf.items));
                 case 'host':
                   _hostLibrary();
                 case 'prepare':
@@ -1272,6 +1278,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'listening',
+                enabled: !_locked,
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.bar_chart_rounded),
+                    SizedBox(width: 10),
+                    Flexible(child: Text('Listening statistics')),
+                  ],
+                ),
+              ),
               if (compactWindows)
                 PopupMenuItem(
                   value: 'prepare',

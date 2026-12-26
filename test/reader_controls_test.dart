@@ -123,7 +123,7 @@ void main() {
         await tester.pump();
         expect(find.byIcon(Icons.pause), findsOneWidget);
         nativePosition = 7100;
-        // The desktop adapter polls the decoder on each animation frame.
+        // Advance the desktop decoder polling timer.
         await tester.pump(const Duration(milliseconds: 50));
         await tester.pump(const Duration(milliseconds: 250));
         await tester.pump();

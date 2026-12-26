@@ -24,6 +24,10 @@ import 'unified_shelf.dart';
 import 'reading_sync.dart';
 import 'reader_display.dart';
 import 'reader_audio.dart';
+import 'listening.dart';
+import 'listening_panel.dart';
+import 'cover_import.dart';
+import 'sleep_panel.dart';
 import 'reading_text.dart';
 import 'reading_navigation.dart';
 import 'timeline.dart';
@@ -83,6 +87,7 @@ class ReaderScreen extends StatefulWidget {
     this.switchBook,
     this.shelf = const [],
     this.selectedItem,
+    this.listening,
     required this.appearance,
   });
 
@@ -93,6 +98,7 @@ class ReaderScreen extends StatefulWidget {
   final PassageStore? passages;
   final List<ShelfItem> shelf;
   final ShelfItem? selectedItem;
+  final ListeningLog? listening;
   final ValueChanged<ShelfItem>? switchBook;
   final AppearanceController appearance;
 
@@ -112,6 +118,66 @@ enum _DeskTab { chapters, find, saved, books }
 class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
   final _player = ReaderAudio();
+  final _meter = ListeningMeter();
+  final _clockSource = Stopwatch()..start();
+  late final _listeningKey = listeningKey(_book.id);
+  bool _hidden = false;
+  bool _listeningMode = false;
+  late final _jacket = widget.selectedItem ?? ShelfItem(local: _book);
+  late final Future<Uint8List?> _art = _loadArt();
+
+  Future<Uint8List?> _loadArt() async {
+    try {
+      final picked = widget.selectedItem?.details.cover;
+      if (picked != null) return picked;
+      final image = _book.blocks.map((b) => b.image).nonNulls.firstOrNull;
+      final file = _book.isRemote
+          ? await widget.selectedItem?.artwork
+          : image == null
+          ? null
+          : File(_book.resolve(image));
+      if (file == null || !await file.exists()) return null;
+      return await prepareCover(file.openRead());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _record(int position) {
+    final log = widget.listening;
+    if (log == null) return;
+    final elapsed = _meter.sample(
+      clockMs: _clockSource.elapsedMilliseconds,
+      positionMs: position,
+      rate: _speed,
+      playing: _playing && !_loading && !_trackComplete && !_closing,
+    );
+    if (elapsed > 0) log.add(_listeningKey, elapsed, DateTime.now());
+  }
+
+  void _onSeek() {
+    _meter.reset();
+    // System scrub events may arrive while paused. Save after the position
+    // stream has applied the new timestamp.
+    if (!_acceptEvents || _disposed || _closing) return;
+    unawaited(
+      Future<void>.delayed(Duration.zero, () {
+        if (mounted && _acceptEvents && !_closing) unawaited(_saveProgress());
+      }),
+    );
+  }
+
+  Future<void> _showListening() async {
+    if (widget.listening != null) {
+      await showListening(
+        context,
+        widget.listening!,
+        widget.shelf,
+        current: _jacket,
+      );
+    }
+  }
+
   final ItemScrollController _scrollController = ItemScrollController();
   final ItemPositionsListener _positions = ItemPositionsListener.create();
   final GlobalKey _activeTextKey = GlobalKey();
@@ -274,6 +340,12 @@ class _ReaderScreenState extends State<ReaderScreen>
         !(ModalRoute.of(context)?.isCurrent ?? false)) {
       return false;
     }
+    if (_listeningMode &&
+        (event.logicalKey == LogicalKeyboardKey.escape ||
+            event.logicalKey == LogicalKeyboardKey.f11)) {
+      _listen(false);
+      return true;
+    }
     if (event.logicalKey == LogicalKeyboardKey.f11) {
       if (!_fullscreenChanging) unawaited(_setFullscreen(!_fullscreen));
       return true;
@@ -286,6 +358,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isControlPressed &&
         event.logicalKey == LogicalKeyboardKey.keyF) {
+      if (_listeningMode) _listen(false);
       unawaited(_withControls(_showSearch));
       return true;
     }
@@ -392,6 +465,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _back() async {
+    if (_listeningMode) {
+      _listen(false);
+      return;
+    }
     if (_fullscreenChanging) {
       await _displayQueue;
       if (_disposed || !mounted) return;
@@ -485,7 +562,20 @@ class _ReaderScreenState extends State<ReaderScreen>
         ? widget.progress.speed.clamp(0.5, 3.0)
         : 1.0;
     _cue = _hasAudio ? _book.cueAt(_track, _positionMs) : null;
+    unawaited(widget.listening?.load());
+    if (Platform.isAndroid) unawaited(_art);
+    _player.onSystemSeek = _onSeek;
+    _player.onSystemPlay = (play) {
+      if (mounted && !_loading && !_closing && _playing != play) {
+        unawaited(_togglePlayback());
+      }
+    };
     _subscriptions.addAll([
+      _player.skips.listen((delta) {
+        if (mounted && !_closing && _ready && !_loading) {
+          unawaited(_skip(delta, system: true));
+        }
+      }),
       _player.onPositionChanged.listen((position) {
         if (!_acceptEvents ||
             _remoteTransportFailed ||
@@ -493,6 +583,7 @@ class _ReaderScreenState extends State<ReaderScreen>
             !mounted) {
           return;
         }
+        _record(position.inMilliseconds);
         if (_reachedBoundary(_track, position.inMilliseconds)) {
           _acceptEvents = false;
           unawaited(
@@ -531,14 +622,26 @@ class _ReaderScreenState extends State<ReaderScreen>
       }, onError: (Object error) => _reportError('Audio duration', error)),
       _player.onPlayerStateChanged.listen((state) {
         if (!_acceptEvents || _remoteTransportFailed || !mounted) return;
+        final wasPlaying = _playing;
         setState(() {
           _playing = state == PlayerState.playing;
           // Media keys can restart playback without using the reader's Play button.
           if (_playing) _trackComplete = false;
         });
+        unawaited(_player.publish(_playing));
+        if (wasPlaying != _playing) {
+          _meter.reset();
+          if (!_playing) {
+            unawaited(_saveProgress());
+          } else {
+            _record(_positionMs);
+          }
+        }
       }, onError: (Object error) => _reportError('Audio playback', error)),
       _player.onPlayerComplete.listen((_) {
         if (!_acceptEvents || _remoteTransportFailed || !mounted) return;
+        if (_durationMs > 0) _record(_durationMs);
+        _meter.reset();
         final completedTrack = _track;
         unawaited(
           _runAudio(() async {
@@ -566,6 +669,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                 // Keep the finished clock until an explicit seek or replay.
                 _trackComplete = true;
               });
+              unawaited(_player.publish(false));
               if (_durationMs > 0) _setPosition(_durationMs);
               await _saveProgress();
             }
@@ -593,6 +697,15 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _hidden =
+        state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
+    unawaited(_player.setBackground(_hidden).catchError((Object _) {}));
+    if (state == AppLifecycleState.resumed) {
+      if (_sleepBy case final deadline?) {
+        if (!deadline.isAfter(DateTime.now())) _expire(deadline);
+      }
+      _followCue(jump: true);
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
@@ -635,6 +748,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (!_hasAudio || !mounted) return;
     if (_origin == null && _reachedBoundary(index, positionMs)) _clearSleep();
     _remoteTransportFailed = false;
+    _meter.reset();
     _acceptEvents = false;
     _trackComplete = false;
     setState(() {
@@ -655,7 +769,15 @@ class _ReaderScreenState extends State<ReaderScreen>
       remote,
       _displayTitle,
       _book.tracks[index].title,
+      author: _displayAuthor,
+      cover: Platform.isAndroid
+          ? await _art.timeout(
+              const Duration(milliseconds: 800),
+              onTimeout: () => null,
+            )
+          : null,
     );
+    if (_hidden) await _player.setBackground(true);
     if (_remoteTransportFailed) throw StateError('Remote stream interrupted.');
     await _player.setPlaybackRate(_speed);
     final duration = await _player.getDuration();
@@ -683,6 +805,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       _loading = false;
       _playing = play;
     });
+    unawaited(_player.publish(play));
     _followCue(jump: true);
     await _saveProgress();
   }
@@ -704,10 +827,11 @@ class _ReaderScreenState extends State<ReaderScreen>
       _positionMs = position;
       _cue = cue;
     });
-    if (changedCue) _followCue();
+    if (changedCue && !_hidden && !_listeningMode) _followCue();
   }
 
   Future<void> _saveProgress() {
+    unawaited(widget.listening?.flush());
     final place = _savedPlace;
     final progress = ReadingProgress(
       track: place.track,
@@ -792,6 +916,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   });
 
   Future<void> _seekWithinTrack(int positionMs) async {
+    _meter.reset();
     final target = _durationMs > 0
         ? positionMs.clamp(0, _durationMs)
         : math.max(0, positionMs);
@@ -866,9 +991,9 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   });
 
-  Future<void> _skip(int deltaMs) => _runAudio(() async {
+  Future<void> _skip(int deltaMs, {bool system = false}) => _runAudio(() async {
     _repeat = null;
-    if (_range.mode == TimelineMode.file || _absolute == null) {
+    if ((!system && _range.mode == TimelineMode.file) || _absolute == null) {
       await _seekWithinTrack(_positionMs + deltaMs);
     } else {
       final target = _timeline.seek(_absolute! + deltaMs);
@@ -1388,21 +1513,48 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  Timer? _sleepTimer;
+  Timer? _sleepTimer, _countdown;
   DateTime? _sleepBy;
   TimelinePosition? _sleepTarget;
+  bool _sleepRecording = false;
   bool get _timerSet => _sleepBy != null || _sleepTarget != null;
   String get _timerLabel {
-    if (_sleepTarget != null) return 'End of chapter';
-    if (_sleepBy == null) return 'Sleep timer';
-    return '${(_sleepBy!.difference(DateTime.now()).inSeconds / 60).ceil().clamp(1, 60)} min left';
+    if (_sleepTarget != null) {
+      return _sleepRecording ? 'End of recording' : 'End of chapter';
+    }
+    return _sleepBy == null ? 'Sleep timer' : '${sleepClock(_sleepBy!)} left';
   }
 
   void _clearSleep() {
     _sleepTimer?.cancel();
+    _countdown?.cancel();
     _sleepTimer = null;
+    _countdown = null;
     _sleepTarget = null;
+    _sleepRecording = false;
+    if (_sleepBy != null && !_disposed) {
+      unawaited(_player.setTimer(null).catchError((Object _) {}));
+    }
     _sleepBy = null;
+  }
+
+  void _expire(DateTime deadline) {
+    if (!mounted || _closing || deadline != _sleepBy) return;
+    unawaited(
+      _runAudio(() async {
+        if (deadline == _sleepBy) await _finishSleep();
+      }),
+    );
+  }
+
+  void _scheduleSleep(Duration wait) {
+    final deadline = DateTime.now().add(wait);
+    _sleepBy = deadline;
+    _sleepTimer = Timer(wait, () => _expire(deadline));
+    _countdown = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && !_hidden && !_playing) setState(() {});
+    });
+    unawaited(_player.setTimer(wait).catchError((Object _) {}));
   }
 
   bool _reachedBoundary(int track, int ms) {
@@ -1426,11 +1578,13 @@ class _ReaderScreenState extends State<ReaderScreen>
         chapter: origin.chapter,
       );
     }
+    final recording = _sleepRecording;
     final end = atBoundary ? _sleepTarget : null;
     setState(_clearSleep);
     if (_ready) await _player.pause();
     if (!mounted) return;
     setState(() => _playing = false);
+    unawaited(_player.publish(false));
     if (end != null) {
       await _jump(end);
     } else {
@@ -1442,7 +1596,9 @@ class _ReaderScreenState extends State<ReaderScreen>
       SnackBar(
         content: Text(
           atBoundary
-              ? 'Paused at the end of the chapter.'
+              ? recording
+                    ? 'Paused at the end of the recording.'
+                    : 'Paused at the end of the chapter.'
               : 'Sleep timer finished.',
         ),
       ),
@@ -1450,67 +1606,39 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _showSleep() async {
-    final selected = await showModalBottomSheet<int>(
+    final selected = await showModalBottomSheet<SleepRequest>(
       context: context,
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Sleep timer', style: _sheetTitle),
-              const SizedBox(height: 6),
-              Text(
-                _timerSet ? 'Pause · $_timerLabel' : 'Pause playback after…',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (final minutes in [5, 10, 15, 20, 30, 45, 60])
-                    OutlinedButton(
-                      onPressed: () => Navigator.pop(context, minutes),
-                      child: Text('$minutes min'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              if (_span != null)
-                FilledButton.tonalIcon(
-                  onPressed: () => Navigator.pop(context, -1),
-                  icon: const Icon(Icons.nights_stay_outlined),
-                  label: const Text('End of this chapter'),
-                ),
-              if (_timerSet)
-                TextButton(
-                  onPressed: () => Navigator.pop(context, 0),
-                  child: const Text('Cancel timer'),
-                ),
-            ],
-          ),
-        ),
+      constraints: const BoxConstraints(maxWidth: 500),
+      builder: (_) => SleepPanel(
+        deadline: _sleepBy,
+        boundary: _sleepTarget == null ? null : _timerLabel,
+        chapter: _span != null && _origin == null,
+        recording: _hasAudio && _durationMs > 0 && _origin == null,
       ),
     );
     if (!mounted || selected == null) return;
+    final remaining = _sleepBy?.difference(DateTime.now());
     setState(() {
       _clearSleep();
-      if (selected < 0 && _span != null) {
-        _sleepTarget = _timeline.seek(_span!.end);
-      } else if (selected > 0) {
-        final wait = Duration(minutes: selected);
-        _sleepBy = DateTime.now().add(wait);
-        _sleepTimer = Timer(wait, () {
-          if (mounted && !_closing && _sleepBy != null) {
-            unawaited(_runAudio(() => _finishSleep()));
+      switch (selected.choice) {
+        case SleepChoice.cancel:
+          break;
+        case SleepChoice.chapter:
+          if (_span != null) _sleepTarget = _timeline.seek(_span!.end);
+        case SleepChoice.recording:
+          _sleepRecording = true;
+          _sleepTarget = _track + 1 < _book.tracks.length
+              ? TimelinePosition(_track + 1, 0)
+              : TimelinePosition(_track, _durationMs);
+        case SleepChoice.extend:
+          if (remaining != null && remaining > Duration.zero) {
+            _scheduleSleep(remaining + Duration(minutes: selected.minutes));
           }
-        });
+        case SleepChoice.minutes:
+          _scheduleSleep(Duration(minutes: selected.minutes));
       }
     });
   }
@@ -1640,6 +1768,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       if (mounted) setState(() => _playing = false);
     });
     await _saveProgress();
+    await widget.listening?.flush();
     try {
       await widget.appearance.flush();
     } catch (error) {
@@ -1990,6 +2119,8 @@ class _ReaderScreenState extends State<ReaderScreen>
     HardwareKeyboard.instance.removeHandler(_handleReaderKey);
     widget.appearance.removeListener(_appearanceChanged);
     _saveTimer?.cancel();
+    _player.onSystemSeek = null;
+    _player.onSystemPlay = null;
     _clearSleep();
     _controlsTimer?.cancel();
     _fullscreenHintTimer?.cancel();
@@ -2136,6 +2267,182 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  void _listen(bool enabled) {
+    _searchFocus.unfocus();
+    setState(() => _listeningMode = enabled);
+    if (!enabled && _follow) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _followCue(jump: true);
+      });
+    }
+  }
+
+  Widget _nowListening(BuildContext context) {
+    final theme = Theme.of(context), colors = theme.colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 760;
+    final range = _dragRange ?? _range;
+    final shown =
+        _dragMs ??
+        (range.mode == TimelineMode.file
+            ? _positionMs
+            : (_absolute ?? 0) - range.origin);
+    final enabled = !_loading && !_closing;
+    final current = _sounding;
+    final chapter = current == null
+        ? _book.tracks[_track].title
+        : _chapters[current].title;
+    final lead = SizedBox(
+      width: wide ? 230 : (size.height * .27).clamp(100.0, 205.0),
+      child: FittedBox(child: ShelfCover(book: _jacket)),
+    );
+    final controls = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _displayTitle,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: 'ReaderSerif',
+            fontSize: wide ? 31 : 25,
+            height: 1.13,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        if (_displayAuthor.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              _displayAuthor,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (_jacket.details.narrator.isNotEmpty)
+          Text(
+            'Read by ${_jacket.details.narrator}',
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall,
+          ),
+        const SizedBox(height: 18),
+        TextButton.icon(
+          onPressed: () => _withControls(_showChapters),
+          icon: const Icon(Icons.toc_rounded, size: 20),
+          label: Text(
+            chapter,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+          ),
+        ),
+        _timelineBar(range, shown, enabled && range.duration != null),
+        const SizedBox(height: 18),
+        _transport(enabled, size.width < 340, true),
+        const SizedBox(height: 16),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _speedButton(enabled),
+            FilledButton.tonalIcon(
+              onPressed: () => _withControls(_showSleep),
+              icon: const Icon(Icons.bedtime_outlined, size: 18),
+              label: Text(_timerLabel),
+            ),
+            IconButton(
+              onPressed: () => _withControls(_showTracks),
+              tooltip: 'Audio tracks',
+              icon: const Icon(Icons.queue_music_rounded),
+            ),
+          ],
+        ),
+        if (_visibleError != null) _buildError(context),
+      ],
+    );
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Return to reader',
+          onPressed: () => _listen(false),
+          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+        ),
+        title: const Text('Now listening'),
+        actions: [
+          if (widget.listening != null)
+            IconButton(
+              onPressed: _showListening,
+              tooltip: 'Listening statistics',
+              icon: const Icon(Icons.bar_chart_rounded),
+            ),
+          if (widget.passages != null)
+            IconButton(
+              onPressed: () => _withControls(_showPassages),
+              tooltip: 'Saved passages',
+              icon: const Icon(Icons.bookmark_border_rounded),
+            ),
+        ],
+      ),
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              colors.surface,
+              Color.alphaBlend(
+                colors.primary.withValues(alpha: .095),
+                colors.surface,
+              ),
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, c) => SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: math.max(0, c.maxHeight - 40),
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 860 : 470),
+                    child: wide
+                        ? Row(
+                            children: [
+                              lead,
+                              const SizedBox(width: 48),
+                              Expanded(child: controls),
+                            ],
+                          )
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              lead,
+                              const SizedBox(height: 26),
+                              controls,
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _compactPlayer(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Material(
@@ -2190,119 +2497,134 @@ class _ReaderScreenState extends State<ReaderScreen>
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_back());
       },
-      child: Row(
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          if (showDesk) _desk(context),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(size: constraints.biggest),
-                child: Scaffold(
-                  appBar: _fullscreen || _focusMode
-                      ? null
-                      : _buildToolbar(context),
-                  body: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Column(
-                        children: [
-                          if (!_fullscreen && _origin != null)
-                            _previewBar(context),
-                          if (!_fullscreen && _visibleError != null)
-                            _buildError(context),
-                          Expanded(
-                            key: const ValueKey('reader-page'),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                _buildPage(context),
-                                for (final top in [true, false])
-                                  Align(
-                                    alignment: top
-                                        ? Alignment.topCenter
-                                        : Alignment.bottomCenter,
-                                    child: IgnorePointer(
-                                      child: Container(
-                                        height: 14,
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: top
+          Offstage(
+            offstage: _listeningMode,
+            child: ExcludeFocus(
+              excluding: _listeningMode,
+              child: Row(
+                children: [
+                  if (showDesk) _desk(context),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => MediaQuery(
+                        data: MediaQuery.of(context)
+                            .copyWith(size: constraints.biggest),
+                        child: Scaffold(
+                          appBar: _fullscreen || _focusMode
+                              ? null
+                              : _buildToolbar(context),
+                          body: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Column(
+                                children: [
+                                  if (!_fullscreen && _origin != null)
+                                    _previewBar(context),
+                                  if (!_fullscreen && _visibleError != null)
+                                    _buildError(context),
+                                  Expanded(
+                                    key: const ValueKey('reader-page'),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        _buildPage(context),
+                                        for (final top in [true, false])
+                                          Align(
+                                            alignment: top
                                                 ? Alignment.topCenter
                                                 : Alignment.bottomCenter,
-                                            end: top
-                                                ? Alignment.bottomCenter
-                                                : Alignment.topCenter,
-                                            colors: [
-                                              Theme.of(context)
-                                                  .colorScheme
-                                                  .surface,
-                                              Theme.of(context)
-                                                  .colorScheme
-                                                  .surface
-                                                  .withValues(alpha: 0),
-                                            ],
+                                            child: IgnorePointer(
+                                              child: Container(
+                                                height: 14,
+                                                decoration: BoxDecoration(
+                                                  gradient: LinearGradient(
+                                                    begin: top
+                                                        ? Alignment.topCenter
+                                                        : Alignment
+                                                              .bottomCenter,
+                                                    end: top
+                                                        ? Alignment.bottomCenter
+                                                        : Alignment.topCenter,
+                                                    colors: [
+                                                      Theme.of(context)
+                                                          .colorScheme
+                                                          .surface,
+                                                      Theme.of(context)
+                                                          .colorScheme
+                                                          .surface
+                                                          .withValues(alpha: 0),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (!_fullscreen)
+                                    _controlRegion(
+                                      _playbackFocus,
+                                      _focusMode
+                                          ? _compactPlayer(context)
+                                          : _buildControls(context),
+                                    ),
+                                ],
+                              ),
+                              if (_fullscreen) _buildFullscreenOverlay(context),
+                              if (_fullscreen && _fullscreenHint)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: Align(
+                                      alignment: Alignment.bottomCenter,
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(24),
+                                        child: Semantics(
+                                          liveRegion: true,
+                                          child: Material(
+                                            elevation: 6,
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .inverseSurface,
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(16),
+                                              child: Text(
+                                                Platform.isAndroid
+                                                    ? 'Tap the page to reveal controls.\n'
+                                                          'Press Back to leave fullscreen.'
+                                                    : 'Click the page to reveal controls.\n'
+                                                          'Press Esc or F11 to leave fullscreen.',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .onInverseSurface,
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
-                          ),
-                          if (!_fullscreen)
-                            _controlRegion(
-                              _playbackFocus,
-                              _focusMode
-                                  ? _compactPlayer(context)
-                                  : _buildControls(context),
-                            ),
-                        ],
-                      ),
-                      if (_fullscreen) _buildFullscreenOverlay(context),
-                      if (_fullscreen && _fullscreenHint)
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: Align(
-                              alignment: Alignment.bottomCenter,
-                              child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Material(
-                                    elevation: 6,
-                                    borderRadius: BorderRadius.circular(12),
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .inverseSurface,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(16),
-                                      child: Text(
-                                        Platform.isAndroid
-                                            ? 'Tap the page to reveal controls.\n'
-                                                  'Press Back to leave fullscreen.'
-                                            : 'Click the page to reveal controls.\n'
-                                                  'Press Esc or F11 to leave fullscreen.',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onInverseSurface,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                 ),
-                              ),
-                            ),
+                            ],
                           ),
                         ),
-                    ],
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
+          if (_listeningMode) _nowListening(context),
         ],
       ),
     );
@@ -2367,6 +2689,14 @@ class _ReaderScreenState extends State<ReaderScreen>
           ),
         ),
         actions: [
+          if (_hasAudio &&
+              _origin == null &&
+              MediaQuery.sizeOf(context).width >= 600)
+            IconButton(
+              tooltip: 'Now listening',
+              icon: const Icon(Icons.headphones_rounded),
+              onPressed: () => _listen(true),
+            ),
           if (!_hasDesk || _hideDesk)
             IconButton(
               tooltip: 'Find in book',
@@ -2454,7 +2784,11 @@ class _ReaderScreenState extends State<ReaderScreen>
             onCanceled: _releaseControls,
             onSelected: (value) {
               _releaseControls();
-              if (value == 'fullscreen') {
+              if (value == 'listen') {
+                _listen(true);
+              } else if (value == 'statistics') {
+                unawaited(_withControls(_showListening));
+              } else if (value == 'fullscreen') {
                 unawaited(_setFullscreen(!_fullscreen));
               } else if (value == 'find') {
                 unawaited(_withControls(_showSearch));
@@ -2487,6 +2821,19 @@ class _ReaderScreenState extends State<ReaderScreen>
                 value: 'find',
                 child: _menuEntry(Icons.search_rounded, 'Find in book'),
               ),
+              if (_hasAudio && _origin == null)
+                PopupMenuItem(
+                  value: 'listen',
+                  child: _menuEntry(Icons.headphones_rounded, 'Now listening'),
+                ),
+              if (widget.listening != null)
+                PopupMenuItem(
+                  value: 'statistics',
+                  child: _menuEntry(
+                    Icons.bar_chart_rounded,
+                    'Listening statistics',
+                  ),
+                ),
               if (_origin != null || _previous != null)
                 PopupMenuItem(
                   value: 'back',

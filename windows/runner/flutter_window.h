@@ -10,6 +10,7 @@
 #include <string>
 
 #include "win32_window.h"
+#include "media_controls.h"
 
 // Hosts the Flutter view and the reader's native fullscreen presentation.
 class FlutterWindow : public Win32Window {
@@ -49,6 +50,9 @@ class FlutterWindow : public Win32Window {
       display_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       storage_channel_;
+  MediaControls media_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      media_channel_;
   WindowState windowed_state_;
   bool fullscreen_ = false;
   bool fullscreen_transition_ = false;
