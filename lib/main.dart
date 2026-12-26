@@ -27,6 +27,9 @@ import 'preparation.dart';
 import 'reader.dart';
 import 'playback_session.dart';
 import 'reading_sync.dart';
+import 'reading_plan.dart';
+import 'plan_panel.dart';
+import 'queue_strip.dart';
 import 'passage_store.dart';
 import 'remote_screen.dart';
 import 'windows_terms.dart';
@@ -228,6 +231,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (!mounted) return;
       if (remote.servers.isNotEmpty && !_managing) {
         await _shelf.merge(_books, remote);
+        if (mounted && _downloads == null && remote.servers.isNotEmpty) {
+          final queue = _queue(remote);
+          await queue.restore();
+        }
         _changed();
       }
       if (!mounted) return;
@@ -246,9 +253,13 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _sync() async {
-    if (!mounted || !_foreground || _locked) return;
+    if (!mounted || !_foreground || _busy || _transfer || _batch || _managing) {
+      return;
+    }
     if (_opening) {
       _session?.checkPosition?.call();
+      if (_session != null) await _pushPlans(refresh: true);
+      unawaited(_cacheNext());
       _syncListening();
       return;
     }
@@ -257,6 +268,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (_shelf.refreshing) return;
     await _shelf.refresh(remote, _books, _changed);
     _syncListening();
+    unawaited(_cacheNext());
   }
 
   void _syncListening() {
@@ -347,7 +359,14 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
         ),
       );
-      if (mounted && !queue.running) await _refresh();
+      if (mounted && !queue.running) {
+        try {
+          await queue.persist();
+        } catch (_) {
+          _message('Could not save the pending downloads.');
+        }
+        await _refresh();
+      }
     } finally {
       _managing = false;
       _changed();
@@ -381,6 +400,60 @@ class _LibraryScreenState extends State<LibraryScreen>
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String? _prefetched;
+  bool _prefetching = false;
+  Future<void> _cacheNext() async {
+    if (!mounted ||
+        !_foreground ||
+        _busy ||
+        _managing ||
+        _transfer ||
+        _batch ||
+        _prefetching ||
+        !widget.appearance.value.downloadNext ||
+        _downloads?.selected.isNotEmpty == true) {
+      return;
+    }
+    final current =
+        _session?.item ??
+        _shelf.items
+            .where((b) => b.key == _shelf.recent && b.started)
+            .firstOrNull;
+    final target = current == null
+        ? _shelf.queue.where(_shelf.eligibleNext).firstOrNull
+        : _shelf.following(current);
+    final source = target?.source;
+    if (source == null ||
+        target == null ||
+        target.local != null ||
+        source.entry.revision == _prefetched) {
+      return;
+    }
+    _prefetching = true;
+    try {
+      if (!await widget.library.suitableForDownload()) return;
+      if (!mounted ||
+          !_foreground ||
+          _busy ||
+          _managing ||
+          _transfer ||
+          _batch ||
+          !widget.appearance.value.downloadNext ||
+          !_shelf.items.contains(target) ||
+          _remote == null) {
+        return;
+      }
+      _prefetched = source.entry.revision;
+      final q = _queue(_remote!);
+      q.toggle([target], true);
+      await q.run();
+    } catch (_) {
+      // Automatic transfers are optional. Manual download is always available.
+    } finally {
+      _prefetching = false;
+    }
   }
 
   Future<void> _download(ShelfItem item) async {
@@ -594,6 +667,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     try {
       await _shelf.suspend();
       ShelfItem? next = item;
+      bool playNext = false, keepMini = false;
       while (next != null && mounted) {
         final current = next!;
         next = null;
@@ -606,7 +680,22 @@ class _LibraryScreenState extends State<LibraryScreen>
             await _remote!.openBook(source!.server, source.entry);
         try {
           if (!mounted) return;
-          await _openReader(book, current, (target) => next = target);
+          await _openReader(
+            book,
+            current,
+            (target) {
+              next = target;
+              playNext = false;
+              keepMini = false;
+            },
+            (target) {
+              next = target;
+              playNext = true;
+              keepMini = _mini;
+            },
+            playNext,
+            keepMini,
+          );
         } finally {
           if (provided == null && book.isRemote) {
             await _remote!.releasePlayback(book);
@@ -634,6 +723,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     ReaderBook book,
     ShelfItem item,
     ValueChanged<ShelfItem> switchBook,
+    ValueChanged<ShelfItem> advance,
+    bool autoplay,
+    bool keepMini,
   ) async {
     final local = await widget.library.progress(book);
     final sync = await ReadingSync.find(widget.library, book);
@@ -663,6 +755,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       _syncListening();
       retry = Timer.periodic(const Duration(seconds: 30), (_) {
         _syncListening();
+        unawaited(_pushPlans());
         unawaited(passages?.sync());
         if (sync.status.value == SyncState.offline &&
             sync.hasLocalChanges(item.progress)) {
@@ -684,6 +777,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         selectedItem: item,
         listening: _listening,
         switchBook: switchBook,
+        autoplay:
+            autoplay && sync?.status.value != SyncState.conflict && !item.atEnd,
+        onAdvance: advance,
+        onStarted: () => unawaited(_playingBook(item)),
+        onFinished: () => _finishedBook(item),
         onProgress: (value) async {
           await widget.library.saveProgress(book, value);
           item.progress = value;
@@ -702,7 +800,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         },
       );
       if (book.tracks.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
-        final session = PlaybackSession(item, _changed);
+        final session = PlaybackSession(item, _changed)..collapsed = keepMini;
         setState(() {
           _session = session;
           _activeReader = screen(session);
@@ -900,6 +998,92 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  bool _pushingPlans = false;
+  Future<void> _pushPlans({bool refresh = false}) async {
+    if (_pushingPlans || !mounted) return;
+    _pushingPlans = true;
+    try {
+      if (refresh && _remote != null) {
+        await _shelf.refreshPlans(_remote!);
+        return;
+      }
+      for (final book
+          in _shelf.items
+              .where(
+                (b) => b.planRecord.pending && b.planRecord.conflict == null,
+              )
+              .toList()) {
+        if (!mounted) break;
+        await _shelf.exchangePlan(book);
+      }
+    } catch (_) {
+      // Local edits stay pending until the next authenticated shelf refresh.
+    } finally {
+      _pushingPlans = false;
+      _changed();
+    }
+  }
+
+  Future<void> _playingBook(ShelfItem original) async {
+    final book = _shelf.live(original);
+    if (book == null || !book.canPlan || book.planRecord.conflict != null) {
+      return;
+    }
+    try {
+      await _shelf.changePlan(book, (p) => p.playing);
+      _changed();
+      unawaited(_pushPlans());
+      unawaited(_cacheNext());
+    } catch (_) {
+      _message('Could not update Up Next. Check storage and try again.');
+    }
+  }
+
+  Future<ShelfItem?> _finishedBook(ShelfItem original) async {
+    final book = _shelf.live(original);
+    if (book == null || !book.canPlan || book.planRecord.conflict != null) {
+      return null;
+    }
+    try {
+      await _shelf.changePlan(book, (p) => p.mark(ReadingStatus.finished));
+      _changed();
+      unawaited(_pushPlans());
+      return _shelf.following(book);
+    } catch (_) {
+      _message('Could not save the finish date. Check device storage.');
+      return null;
+    }
+  }
+
+  Future<void> _upNext() async {
+    ShelfItem? selection;
+    await _organize(() async {
+      selection = await Navigator.push<ShelfItem>(
+        context,
+        MaterialPageRoute(
+          builder: (page) => QueuePage(
+            shelf: _shelf,
+            appearance: widget.appearance,
+            current: _session?.item,
+            miniPlayer: _playerForPage(page),
+          ),
+        ),
+      );
+    });
+    if (mounted && selection != null) await _readItem(selection!);
+  }
+
+  Future<void> _toggleQueue(ShelfItem item) async {
+    await _shelf.move(item, item.queued ? null : _shelf.queue.length);
+    _changed();
+  }
+
+  Future<void> _status(BuildContext page, ShelfItem item) async {
+    await showReadingStatus(page, _shelf, item);
+    _changed();
+  }
+
+  bool _hideRail = false;
   String? _collection, _series;
 
   Future<void> _organize(Future<void> Function() action) async {
@@ -942,6 +1126,10 @@ class _LibraryScreenState extends State<LibraryScreen>
             builder: (page) => BookPage(
               miniPlayer: _playerForPage(page),
               book: current,
+              onPlan: current.canPlan ? () => _status(page, current) : null,
+              onQueue: current.canPlan && !_active(current)
+                  ? () => _toggleQueue(current)
+                  : null,
               books: _shelf.items,
               setting: LookupSetting(widget.library.root),
               save: (value) => _shelf.saveDetails(current, value),
@@ -1146,7 +1334,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     final theme = Theme.of(context), remote = _remote;
     final paired = remote != null && remote.servers.isNotEmpty;
     final count = _shelf.items.length;
-    final conflict = _shelf.items.any((i) => i.status == SyncState.conflict);
+    final conflict = _shelf.items.any(
+      (i) => i.status == SyncState.conflict || i.planRecord.conflict != null,
+    );
     final status = !paired
         ? '$count ${count == 1 ? "book" : "books"}'
         : _shelf.refreshing
@@ -1154,7 +1344,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         : _shelf.offline
         ? 'Offline · Retry'
         : conflict
-        ? 'Check position'
+        ? 'Review sync'
         : 'Connected';
     final filterLabels = [
       'All books',
@@ -1165,6 +1355,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       'Unread',
       'Finished',
       'Possible duplicates',
+      'Want to read',
+      'On hold',
+      'Abandoned',
+      'Up Next',
     ];
     final possible = ShelfItem.duplicateItems(_shelf.items).length;
     final inlineGroups =
@@ -1178,35 +1372,69 @@ class _LibraryScreenState extends State<LibraryScreen>
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(
-              desk ? 'Reading desk' : 'Bookshelf',
-              style: const TextStyle(
-                fontFamily: 'ReaderSerif',
-                fontSize: 32,
-                fontWeight: FontWeight.bold,
-                letterSpacing: -.7,
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (desk)
+                  IconButton(
+                    tooltip: _hideRail ? 'Show library' : 'Hide library',
+                    onPressed: () => setState(() => _hideRail = !_hideRail),
+                    icon: Icon(
+                      _hideRail
+                          ? Icons.view_sidebar_outlined
+                          : Icons.view_sidebar_rounded,
+                    ),
+                  ),
+                Flexible(
+                  child: Text(
+                    desk ? 'Reading desk' : 'Bookshelf',
+                    style: const TextStyle(
+                      fontFamily: 'ReaderSerif',
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -.7,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            if (paired)
-              TextButton.icon(
-                onPressed: _locked || _shelf.refreshing ? null : _sync,
-                icon: Icon(
-                  _shelf.refreshing
-                      ? Icons.sync_rounded
-                      : _shelf.offline
-                      ? Icons.cloud_off_outlined
-                      : conflict
-                      ? Icons.sync_problem_rounded
-                      : Icons.cloud_done_outlined,
-                  size: 18,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Tooltip(
+                  message: 'Open Up Next',
+                  child: TextButton.icon(
+                    onPressed: _locked ? null : _upNext,
+                    icon: const Icon(Icons.queue_music_rounded),
+                    label: Text(
+                      _shelf.queue.isEmpty
+                          ? 'Up Next'
+                          : 'Up Next  ·  ${_shelf.queue.length}',
+                    ),
+                  ),
                 ),
-                label: Text(status),
-                style: TextButton.styleFrom(
-                  textStyle: theme.textTheme.labelMedium,
-                ),
-              )
-            else
-              Text(status, style: theme.textTheme.bodyMedium),
+                if (paired)
+                  TextButton.icon(
+                    onPressed: _locked || _shelf.refreshing ? null : _sync,
+                    icon: Icon(
+                      _shelf.refreshing
+                          ? Icons.sync_rounded
+                          : _shelf.offline
+                          ? Icons.cloud_off_outlined
+                          : conflict
+                          ? Icons.sync_problem_rounded
+                          : Icons.cloud_done_outlined,
+                      size: 18,
+                    ),
+                    label: Text(status),
+                    style: TextButton.styleFrom(
+                      textStyle: theme.textTheme.labelMedium,
+                    ),
+                  )
+                else if (desk)
+                  Text(status, style: theme.textTheme.bodyMedium),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -1432,11 +1660,40 @@ class _LibraryScreenState extends State<LibraryScreen>
         visible.where((b) => b.key == _selected).firstOrNull ??
         visible.firstOrNull;
     final others = visible.where((b) => b != current).toList();
+    final showGrid = widget.appearance.value.coverGrid;
+    final ordered = _shelf.queue;
+    final suggestion = current != null && ordered.isEmpty
+        ? _shelf.nextVolume(current)
+        : null;
+    final strip =
+        (_filter != ShelfFilter.all ||
+            _search.text.isNotEmpty ||
+            _series != null ||
+            _collection != null ||
+            (ordered.isEmpty && suggestion == null))
+        ? null
+        : QueueStrip(
+            books: suggestion == null ? ordered : [suggestion],
+            suggestion: suggestion != null,
+            open: _canRead ? (item) => _readItem(item) : null,
+            manage: _locked ? null : _upNext,
+          );
+    VoidCallback? manageBook(ShelfItem b) => _locked || !b.canPlan
+        ? null
+        : () => _organize(() => _status(context, b));
+    VoidCallback? enqueue(ShelfItem b) => _locked || !b.canPlan || _active(b)
+        ? null
+        : () => _organize(() => _toggleQueue(b));
     VoidCallback? download(ShelfItem book) =>
         _locked || book.local != null || book.differentEdition
         ? null
         : () => _download(book);
     final width = MediaQuery.sizeOf(context).width;
+    final rail =
+        strip != null &&
+        desk &&
+        (width >= 1040 || _hideRail && width >= 810) &&
+        MediaQuery.textScalerOf(context).scale(14) <= 17;
     final labels =
         width >= (Platform.isWindows ? 910 : 690) &&
         MediaQuery.textScalerOf(context).scale(14) <= 17;
@@ -1713,18 +1970,22 @@ class _LibraryScreenState extends State<LibraryScreen>
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              DeskRail(
-                                books: visible,
-                                selected: current,
-                                onSelect: (value) {
-                                  setState(() => _selected = value.key);
-                                },
-                              ),
+                              if (!_hideRail)
+                                DeskRail(
+                                  books: visible,
+                                  selected: current,
+                                  onSelect: (value) {
+                                    setState(() => _selected = value.key);
+                                  },
+                                ),
                               Expanded(
                                 child: SingleChildScrollView(
-                                  padding: const EdgeInsets.all(24),
+                                  padding: EdgeInsets.all(rail ? 16 : 22),
                                   child: ContinueBook(
                                     active: _active(current),
+                                    onPlan: manageBook(current),
+                                    onQueue: enqueue(current),
+                                    afterBook: rail ? null : strip,
                                     wide: true,
                                     book: current,
                                     onDownload: download(current),
@@ -1748,6 +2009,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   ),
                                 ),
                               ),
+                              if (rail) QueueRail(strip),
                             ],
                           ),
                         )
@@ -1757,6 +2019,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
                               active: _active(current),
+                              onPlan: manageBook(current),
+                              onQueue: enqueue(current),
+                              afterBook: strip,
                               book: current,
                               onDownload: download(current),
                               onDetails: _locked
@@ -1780,39 +2045,98 @@ class _LibraryScreenState extends State<LibraryScreen>
                           SliverPadding(
                             padding: const EdgeInsets.fromLTRB(22, 0, 16, 14),
                             sliver: SliverToBoxAdapter(
-                              child: Text(
-                                'On your shelf',
-                                style: theme.textTheme.titleLarge,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'On your shelf',
+                                      style: theme.textTheme.titleLarge,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: showGrid
+                                        ? 'List view'
+                                        : 'Cover grid',
+                                    icon: Icon(
+                                      showGrid
+                                          ? Icons.view_list_rounded
+                                          : Icons.grid_view_rounded,
+                                    ),
+                                    onPressed: () async {
+                                      try {
+                                        await widget.appearance.update(
+                                          widget.appearance.value.copyWith(
+                                            coverGrid: !showGrid,
+                                          ),
+                                        );
+                                        _changed();
+                                      } catch (_) {
+                                        _message(
+                                          'Could not save the shelf layout.',
+                                        );
+                                      }
+                                    },
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          sliver: SliverList.builder(
-                            itemCount: others.length,
-                            itemBuilder: (context, index) {
-                              final book = others[index];
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 14),
-                                child: ShelfBook(
-                                  key: ValueKey(book.key),
-                                  book: book,
-                                  onDownload: download(book),
-                                  onDetails: _locked
-                                      ? null
-                                      : () => _details(book),
-                                  onEdit: _locked ? null : () => _edit(book),
-                                  onFavorite: _locked
-                                      ? null
-                                      : () => _edit(book, star: true),
-                                  onTap: !_canRead
-                                      ? null
-                                      : () => _readItem(book),
-                                ),
-                              );
-                            },
+                        if (showGrid)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                            sliver: SliverGrid.builder(
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: width >= 540 ? 3 : 2,
+                                    crossAxisSpacing: 18,
+                                    mainAxisSpacing: 20,
+                                    mainAxisExtent:
+                                        (width - 58) /
+                                            (width >= 540 ? 3 : 2) *
+                                            1.25 +
+                                        MediaQuery.textScalerOf(context)
+                                            .scale(100),
+                                  ),
+                              itemCount: others.length,
+                              itemBuilder: (ctx, i) {
+                                final b = others[i];
+                                return CoverTile(
+                                  book: b,
+                                  open: _canRead ? () => _readItem(b) : null,
+                                  details: _locked ? null : () => _details(b),
+                                  queue: enqueue(b),
+                                );
+                              },
+                            ),
+                          )
+                        else
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            sliver: SliverList.builder(
+                              itemCount: others.length,
+                              itemBuilder: (context, index) {
+                                final book = others[index];
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 14),
+                                  child: ShelfBook(
+                                    key: ValueKey(book.key),
+                                    book: book,
+                                    onDownload: download(book),
+                                    onDetails: _locked
+                                        ? null
+                                        : () => _details(book),
+                                    onEdit: _locked ? null : () => _edit(book),
+                                    onFavorite: _locked
+                                        ? null
+                                        : () => _edit(book, star: true),
+                                    onTap: !_canRead
+                                        ? null
+                                        : () => _readItem(book),
+                                  ),
+                                );
+                              },
+                            ),
                           ),
-                        ),
                       ],
                     ],
                   ],

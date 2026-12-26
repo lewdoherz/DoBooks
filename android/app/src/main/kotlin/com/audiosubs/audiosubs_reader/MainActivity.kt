@@ -1,5 +1,7 @@
 package com.audiosubs.audiosubs_reader
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.StatFs
 import android.util.Log
@@ -56,7 +58,11 @@ class MainActivity : FlutterActivity() {
             "audiosubs_reader/remote_storage",
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method != "freeBytes") {
+                if (call.method == "wifi") {
+                    val online = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                    val caps = online.getNetworkCapabilities(online.activeNetwork)
+                    result.success(caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+                } else if (call.method != "freeBytes") {
                     result.notImplemented()
                 } else {
                     try {

@@ -46,7 +46,7 @@ class ReaderPreferences {
   final bool boldHighlight;
   final int highlightArgb;
   final HighlightRangeMode highlightRange;
-  final bool smartResume;
+  final bool smartResume, autoplayNext, coverGrid, downloadNext;
   final TimelineMode timelineMode;
 
   const ReaderPreferences({
@@ -60,6 +60,9 @@ class ReaderPreferences {
     this.boldHighlight = false,
     this.highlightArgb = 0xffffda87,
     this.highlightRange = HighlightRangeMode.word,
+    this.autoplayNext = false,
+    this.coverGrid = true,
+    this.downloadNext = false,
     this.smartResume = true,
     this.timelineMode = TimelineMode.book,
   });
@@ -75,6 +78,9 @@ class ReaderPreferences {
     bool? boldHighlight,
     int? highlightArgb,
     HighlightRangeMode? highlightRange,
+    bool? autoplayNext,
+    bool? coverGrid,
+    bool? downloadNext,
     bool? smartResume,
     TimelineMode? timelineMode,
   }) => ReaderPreferences(
@@ -88,6 +94,9 @@ class ReaderPreferences {
     boldHighlight: boldHighlight ?? this.boldHighlight,
     highlightArgb: _opaque(highlightArgb ?? this.highlightArgb),
     highlightRange: highlightRange ?? this.highlightRange,
+    autoplayNext: autoplayNext ?? this.autoplayNext,
+    coverGrid: coverGrid ?? this.coverGrid,
+    downloadNext: downloadNext ?? this.downloadNext,
     smartResume: smartResume ?? this.smartResume,
     timelineMode: timelineMode ?? this.timelineMode,
   );
@@ -134,6 +143,9 @@ class ReaderPreferences {
         json['highlightRange'],
         HighlightRangeMode.word,
       ),
+      autoplayNext: json['autoplayNext'] == true,
+      coverGrid: json['coverGrid'] != false,
+      downloadNext: json['downloadNext'] == true,
       smartResume: json['smartResume'] != false,
       timelineMode: _enumValue(
         TimelineMode.values,
@@ -155,6 +167,9 @@ class ReaderPreferences {
     'boldHighlight': boldHighlight,
     'highlightArgb': _opaque(highlightArgb),
     'highlightRange': highlightRange.name,
+    'autoplayNext': autoplayNext,
+    'coverGrid': coverGrid,
+    'downloadNext': downloadNext,
     'smartResume': smartResume,
     'timelineMode': timelineMode.name,
   };

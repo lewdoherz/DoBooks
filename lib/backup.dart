@@ -13,6 +13,8 @@ import 'book.dart';
 import 'book_details.dart';
 import 'details_store.dart';
 import 'library.dart';
+import 'reading_plan.dart';
+import 'plan_store.dart';
 
 /// Deliberately excludes credentials, server details, model weights and terms.
 class ReadingBackup {
@@ -22,12 +24,14 @@ class ReadingBackup {
   final Map<String, ReadingProgress> positions;
   final Map<String, Annotations> passages;
   final Map<String, BookDetails> details;
+  final Map<String, ReadingPlan> plans;
   static final _key = RegExp(r'^[a-f0-9]{64}$');
   const ReadingBackup(
     this.preferences,
     this.positions, [
     this.passages = const {},
     this.details = const {},
+    this.plans = const {},
   ]);
 
   static Future<ReadingBackup> capture(
@@ -62,6 +66,7 @@ class ReadingBackup {
       await library.savedPositions(),
       passages,
       await DetailsStore(library).capture(maxBytes),
+      await PlanStore(library).capture(maxBytes),
     );
   }
 
@@ -71,6 +76,7 @@ class ReadingBackup {
         'format': 'dobooks-reading-1',
         'appearance': preferences.toJson(),
         if (details.isNotEmpty) 'details': details,
+        if (plans.isNotEmpty) 'plans': plans,
         if (passages.isNotEmpty) 'passages': passages,
         'positions': positions.map((k, v) => MapEntry(k, v.toJson())),
       }),
@@ -115,6 +121,11 @@ class ReadingBackup {
       }
       positions[entry.key] = position;
     }
+    final rawPlans = data['plans'] ?? <String, dynamic>{};
+    if (rawPlans is! Map<String, dynamic> ||
+        rawPlans.keys.any((k) => !_key.hasMatch(k))) {
+      throw invalid;
+    }
     final edits = data['details'] ?? <String, dynamic>{};
     if (edits is! Map<String, dynamic> ||
         edits.keys.any((k) => !_key.hasMatch(k))) {
@@ -131,6 +142,7 @@ class ReadingBackup {
       positions,
       saved,
       edits.map((k, v) => MapEntry(k, BookDetails.parse(v))),
+      rawPlans.map((k, v) => MapEntry(k, ReadingPlan.parse(v))),
     );
   }
 
@@ -168,6 +180,17 @@ class ReadingBackup {
       if (!current.value.same(entry.value)) {
         updates[entry.key] = current.edit(entry.value);
       }
+    }
+    final planStore = PlanStore(library);
+    final planUpdates = <String, PlanRecord>{};
+    for (final entry in plans.entries) {
+      final current = await planStore.read(entry.key);
+      if (!current.value.same(entry.value)) {
+        planUpdates[entry.key] = current.edit(entry.value);
+      }
+    }
+    for (final entry in planUpdates.entries) {
+      await planStore.write(entry.key, entry.value);
     }
     for (final entry in updates.entries) {
       await store.write(entry.key, entry.value);

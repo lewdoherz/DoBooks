@@ -78,6 +78,10 @@ void main() {
     expect(queue.finished, 1);
     expect(queue.error, isNull);
     expect(queue.selected.length, 2);
+    final reopened = OfflineQueue(remote, shelf.items);
+    await reopened.restore();
+    expect(reopened.selected.map((b) => b.id), queue.selected.map((b) => b.id));
+    reopened.dispose();
     expect((await remote.library.books()).single.id, first.id);
     await remote.library.saveProgress(
       (await remote.library.books()).single,

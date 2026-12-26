@@ -1,4 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import 'bookshelf.dart';
 import 'remote_library.dart';
@@ -30,6 +35,49 @@ class OfflineQueue extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  // No pairing token, title or filesystem path belongs in this receipt.
+  File get _receipt =>
+      File(p.join(remote.library.root.parent.path, 'pending-downloads.json'));
+  String _key(ShelfItem item) => sha256
+      .convert(
+        utf8.encode(
+          jsonEncode([
+            item.source!.server.serverId,
+            item.id,
+            item.source!.entry.revision,
+          ]),
+        ),
+      )
+      .toString();
+
+  Future<void> restore() async {
+    try {
+      if (!await _receipt.exists() || await _receipt.length() > 2097152) return;
+      final raw = jsonDecode(await _receipt.readAsString());
+      if (raw is! List || _disposed || running) return;
+      final pending = raw.whereType<String>().toSet();
+      selected.addAll(
+        books.where((item) => eligible(item) && pending.contains(_key(item))),
+      );
+      _changed();
+    } on Object {
+      // An unreadable pending list does not affect installed books.
+    }
+  }
+
+  Future<void> persist() async {
+    if (selected.isEmpty) {
+      if (await _receipt.exists()) await _receipt.delete();
+      return;
+    }
+    final temp = File('${_receipt.path}.tmp');
+    await temp.writeAsString(
+      jsonEncode(selected.where(eligible).map(_key).toList()),
+      flush: true,
+    );
+    await temp.rename(_receipt.path);
+  }
+
   void toggle(Iterable<ShelfItem> items, bool include) {
     if (running) return;
     error = null;
@@ -54,6 +102,8 @@ class OfflineQueue extends ChangeNotifier {
         if (_cancelled || _disposed) break;
         active = book;
         _changed();
+        if (_cancelled || _disposed) break;
+        if (finished == 0) await persist();
         if (_cancelled || _disposed) break;
         final src = book.source!;
         // Cancellation can arrive while the library is still checking
@@ -91,6 +141,11 @@ class OfflineQueue extends ChangeNotifier {
     } catch (_) {
       error = 'Download stopped. Check the connection and available storage.';
     } finally {
+      try {
+        await persist();
+      } catch (_) {
+        error ??= 'Could not save the pending download list.';
+      }
       active = null;
       retrying = false;
       _changed();
@@ -145,6 +200,17 @@ class OfflineLibraryPage extends StatefulWidget {
 class _OfflineState extends State<OfflineLibraryPage> {
   late final queue =
       widget.sharedQueue ?? OfflineQueue(widget.remote, widget.books);
+  final _sizes = <String, Future<int>>{};
+  Future<int> _installedSize(String path) async {
+    var bytes = 0;
+    await for (final file in Directory(
+      path,
+    ).list(recursive: true, followLinks: false)) {
+      if (file is File) bytes += await file.length();
+    }
+    return bytes;
+  }
+
   static const all = (label: 'All books', kind: '');
   late _Group group = widget.collection != null
       ? (label: widget.collection!, kind: 'Collection')
@@ -378,17 +444,34 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            subtitle: Text(
-                              ready
-                                  ? b.source == null
-                                        ? 'Available offline'
-                                        : 'Available offline · ${_size(b.source!.entry.expandedBytes)}'
-                                  : allowed
-                                  ? '${_size(b.source!.entry.packageBytes)} · ${b.author}'
-                                  : 'Check for a different edition or duplicate',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            subtitle: ready
+                                ? FutureBuilder<int>(
+                                    future: b.local == null
+                                        ? null
+                                        : _sizes.putIfAbsent(
+                                            b.local!.directory,
+                                            () => _installedSize(
+                                              b.local!.directory,
+                                            ),
+                                          ),
+                                    builder: (context, snapshot) {
+                                      final bytes =
+                                          snapshot.data ??
+                                          b.source?.entry.expandedBytes;
+                                      return Text(
+                                        bytes == null
+                                            ? 'Available offline'
+                                            : 'Available offline · ${_size(bytes)}',
+                                      );
+                                    },
+                                  )
+                                : Text(
+                                    allowed
+                                        ? '${_size(b.source!.entry.packageBytes)} · ${b.author}'
+                                        : 'Check for a different edition or duplicate',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                             trailing: ready
                                 ? Icon(
                                     Icons.offline_pin_rounded,

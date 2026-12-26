@@ -42,11 +42,15 @@ class Backups(unittest.TestCase):
 
     def test_roundtrip_and_exclusions(self):
         history = {'schema': 1, 'goal': 30, 'books': {}}
+        key = 'plan-' + 'd'*64 + '.json'
+        plan = {'version': 1, 'value': {'rank': 10, 'status': 'want'}}
+        (self.private/key).write_text(json.dumps(plan))
         (self.private/'listening-v1.json').write_text(json.dumps(history))
         first = self.save()
         dest = self.base/'restore'
         backup.restore(first, dest, self.identity)
         self.assertEqual(json.loads((dest/'private/listening-v1.json').read_bytes()), history)
+        self.assertEqual(json.loads((dest/'private'/key).read_bytes()), plan)
         self.assertEqual((dest/'books/One.abook').read_bytes(), b'book one')
         self.assertEqual((dest/'private/uploads/Two.abook').read_bytes(), b'book two')
         self.assertEqual(json.loads((dest/'private'/self.position).read_bytes())['positionMs'], 120)

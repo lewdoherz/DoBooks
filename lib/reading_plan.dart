@@ -1,0 +1,121 @@
+import 'dart:convert';
+
+enum ReadingStatus {
+  automatic('Follow progress'),
+  want('Want to read'),
+  reading('Currently reading'),
+  hold('On hold'),
+  finished('Finished'),
+  abandoned('Abandoned');
+
+  const ReadingStatus(this.label);
+  final String label;
+}
+
+/// Sparse ranks let a move change just one edition. A manual finish
+/// and completion history are independent of the audio position.
+class ReadingPlan {
+  static const stride = 1 << 30;
+  static const limit = 0x1fffffffffffff;
+  final ReadingStatus status;
+  final int? rank;
+  final int rating;
+  final List<int> completions;
+  const ReadingPlan({
+    this.status = ReadingStatus.automatic,
+    this.rank,
+    this.rating = 0,
+    this.completions = const [],
+  });
+
+  factory ReadingPlan.parse(Object? raw) {
+    const invalid = FormatException('Invalid reading plan.');
+    if (raw is! Map<String, dynamic>) throw invalid;
+    final status = ReadingStatus.values
+        .where((s) => s.name == (raw['status'] ?? 'automatic'))
+        .firstOrNull;
+    final rank = raw['rank'],
+        rating = raw['rating'] ?? 0,
+        dates = raw['completions'] ?? [];
+    if (status == null ||
+        rank != null && (rank is! int || rank > limit || rank < -limit) ||
+        rating is! int ||
+        rating < 0 ||
+        rating > 5 ||
+        dates is! List ||
+        dates.length > 1000 ||
+        dates.any((d) => d is! int || d < 1 || d > 253402300799999)) {
+      throw invalid;
+    }
+    return ReadingPlan(
+      status: status,
+      rank: rank as int?,
+      rating: rating,
+      completions: List<int>.unmodifiable(dates),
+    );
+  }
+  Map<String, dynamic> toJson() => {
+    'status': status.name,
+    if (rank != null) 'rank': rank,
+    if (rating != 0) 'rating': rating,
+    if (completions.isNotEmpty) 'completions': completions,
+  };
+  bool same(ReadingPlan other) =>
+      identical(this, other) || jsonEncode(this) == jsonEncode(other);
+  ReadingPlan place(int? value) => ReadingPlan(
+    status: status,
+    rank: value,
+    rating: rating,
+    completions: completions,
+  );
+  ReadingPlan rate(int stars) => ReadingPlan(
+    status: status,
+    rank: rank,
+    rating: stars,
+    completions: completions,
+  );
+  ReadingPlan mark(ReadingStatus value, {DateTime? now}) {
+    final completed = value == ReadingStatus.finished;
+    return ReadingPlan(
+      status: value,
+      rank: completed || value == ReadingStatus.abandoned ? null : rank,
+      rating: rating,
+      completions: completed && status != ReadingStatus.finished
+          ? [
+              ...completions.skip(completions.length >= 1000 ? 1 : 0),
+              (now ?? DateTime.now()).millisecondsSinceEpoch,
+            ]
+          : completions,
+    );
+  }
+
+  ReadingPlan get playing => switch (status) {
+    ReadingStatus.want ||
+    ReadingStatus.hold ||
+    ReadingStatus.abandoned => mark(ReadingStatus.reading).place(null),
+    _ => place(null),
+  };
+}
+
+class VersionedPlan {
+  final int version;
+  final ReadingPlan value;
+  const VersionedPlan(this.version, this.value);
+  const VersionedPlan.empty() : this(0, const ReadingPlan());
+  factory VersionedPlan.parse(Object? raw) {
+    if (raw is! Map<String, dynamic> ||
+        raw['version'] is! int ||
+        raw['version'] < 0 ||
+        raw['version'] >= ReadingPlan.limit) {
+      throw const FormatException('Invalid reading plan version.');
+    }
+    return VersionedPlan(
+      raw['version'] as int,
+      ReadingPlan.parse(raw['value']),
+    );
+  }
+  Map<String, dynamic> toJson() => {
+    'version': version,
+    'value': value.toJson(),
+  };
+}

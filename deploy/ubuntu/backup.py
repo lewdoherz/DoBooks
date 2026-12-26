@@ -16,7 +16,7 @@ import tempfile
 
 
 SNAPSHOT = re.compile(r"dobooks-\d{8}T\d{12}Z-[0-9a-f]{8}")
-RECORD = re.compile(r"(?:position|passages|details)-[0-9a-f]{64}\.json")
+RECORD = re.compile(r"(?:position|passages|details|plan)-[0-9a-f]{64}\.json")
 SHA = re.compile(r"[0-9a-f]{64}")
 RESERVE = 2 * 1024**3
 

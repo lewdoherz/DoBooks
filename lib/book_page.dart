@@ -27,8 +27,11 @@ class BookPage extends StatefulWidget {
     required this.edit,
     this.api,
     this.miniPlayer,
+    this.onPlan,
+    this.onQueue,
   });
   final Widget? miniPlayer;
+  final Future<void> Function()? onPlan, onQueue;
   final ShelfItem book;
   final List<ShelfItem> books;
   final LookupSetting setting;
@@ -40,6 +43,26 @@ class BookPage extends StatefulWidget {
 }
 
 class _BookPageState extends State<BookPage> {
+  Future<void> _changePlan(Future<void> Function() change) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await change();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is FormatException ? e.message : 'Could not save the changes.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   ShelfItem get book => widget.book;
   ThemeData get theme => Theme.of(context);
   ColorScheme get colors => theme.colorScheme;
@@ -488,6 +511,42 @@ class _BookPageState extends State<BookPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _hero(MediaQuery.sizeOf(context).width >= 630),
+                    if (widget.onPlan != null) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () => _changePlan(widget.onPlan!),
+                            icon: const Icon(Icons.bookmark_outline_rounded),
+                            label: Text(
+                              book.planRecord.conflict != null
+                                  ? 'Review changes'
+                                  : '${book.readingLabel}${book.plan.rating > 0 ? "  ·  ${book.plan.rating} ★" : ""}',
+                            ),
+                          ),
+                          if (widget.onQueue != null)
+                            OutlinedButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () => _changePlan(widget.onQueue!),
+                              icon: Icon(
+                                book.queued
+                                    ? Icons.playlist_remove_rounded
+                                    : Icons.playlist_add_rounded,
+                              ),
+                              label: Text(
+                                book.queued
+                                    ? 'Remove from Up Next'
+                                    : 'Add to Up Next',
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     LayoutBuilder(
                       builder: (context, constraints) {

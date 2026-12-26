@@ -84,6 +84,10 @@ class ReaderScreen extends StatefulWidget {
     required this.book,
     required this.progress,
     required this.onProgress,
+    this.autoplay = false,
+    this.onStarted,
+    this.onAdvance,
+    this.onFinished,
     this.session,
     this.handoff,
     this.syncStatus,
@@ -98,6 +102,10 @@ class ReaderScreen extends StatefulWidget {
   final ReaderBook book;
   final ReadingProgress progress;
   final Future<void> Function(ReadingProgress) onProgress;
+  final bool autoplay;
+  final VoidCallback? onStarted;
+  final ValueChanged<ShelfItem>? onAdvance;
+  final Future<ShelfItem?> Function()? onFinished;
   final PlaybackSession? session;
   final PositionSync? handoff;
   final ValueNotifier<SyncState>? syncStatus;
@@ -149,7 +157,17 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  bool _started = false;
   void _record(int position) {
+    if (!_started &&
+        _playing &&
+        !_loading &&
+        !_closing &&
+        !_trackComplete &&
+        _origin == null) {
+      _started = true;
+      widget.onStarted?.call();
+    }
     final log = widget.listening;
     if (log == null) return;
     final elapsed = _meter.sample(
@@ -777,6 +795,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         if (_durationMs > 0) _record(_durationMs);
         _meter.reset();
         final completedTrack = _track;
+        final allowNext = !_timerSet && _origin == null && _repeat == null;
         unawaited(
           _runAudio(() async {
             if (!mounted ||
@@ -807,6 +826,14 @@ class _ReaderScreenState extends State<ReaderScreen>
               unawaited(_player.publish(false));
               if (_durationMs > 0) _setPosition(_durationMs);
               await _saveProgress();
+              if (_started &&
+                  !_closing &&
+                  _origin == null &&
+                  _repeat == null &&
+                  _lastSaved?.positionMs == _positionMs) {
+                _started = false;
+                unawaited(_finishBook(allowNext));
+              }
             }
           }),
         );
@@ -827,6 +854,7 @@ class _ReaderScreenState extends State<ReaderScreen>
             _track,
             positionMs: _positionMs,
             pausedAtMs: widget.progress.pausedAtMs,
+            play: widget.autoplay,
           );
         }),
       );
@@ -1934,7 +1962,40 @@ class _ReaderScreenState extends State<ReaderScreen>
     await _saveProgress();
   });
 
-  Future<void> _close({ShelfItem? switchTo}) async {
+  Future<void> _finishBook(bool allowNext) async {
+    final next = await widget.onFinished?.call();
+    if (!mounted ||
+        _disposed ||
+        _closing ||
+        !_trackComplete ||
+        _playing ||
+        next == null) {
+      return;
+    }
+    void advance() {
+      if (mounted && !_closing && _trackComplete && !_playing) {
+        unawaited(_close(switchTo: next));
+      }
+    }
+
+    if (allowNext &&
+        !_timerSet &&
+        _preferences.autoplayNext &&
+        !_hidden &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      unawaited(_close(switchTo: next, autoplay: true));
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('Up Next · ${next.title}'),
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(label: 'Open', onPressed: advance),
+      ),
+    );
+  }
+
+  Future<void> _close({ShelfItem? switchTo, bool autoplay = false}) async {
     if (_closing) return;
     if (_displayNeedsRestore) {
       await _setFullscreen(false);
@@ -1967,7 +2028,13 @@ class _ReaderScreenState extends State<ReaderScreen>
       setState(() => _closing = false);
       return;
     }
-    if (switchTo != null) widget.switchBook?.call(switchTo);
+    if (switchTo != null) {
+      if (autoplay) {
+        widget.onAdvance?.call(switchTo);
+      } else {
+        widget.switchBook?.call(switchTo);
+      }
+    }
     if (widget.session != null) {
       widget.session!.finish();
       return;

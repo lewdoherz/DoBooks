@@ -177,3 +177,9 @@ The optional goal is in minutes per day. Zero disables it. Goal edits include th
 The versioned progress endpoint accepts an optional device category (`PC`, `Tablet` or `Phone`). A successful position update records the server time as `savedAt` in milliseconds since the Unix epoch. Only the category is sent to identify the type of device. The timestamp helps order shelf entries. Decisions about a position use the server version and the last acknowledged position, so a rewind or a device with an inaccurate clock cannot be mistaken for older progress.
 
 An open, paused foreground reader checks for a newer position every 15 seconds, on return and before restarting after a gap. It preserves local speed. Active playback, temporary previews, loops, pending writes and divergent local positions prevent automatic movement. If the two devices changed positions independently, the next open keeps the existing choice of positions. No new pairing, library migration or public endpoint is needed.
+
+## Up Next and reading status in 0.19
+
+With `--sync-progress`, the authenticated catalog advertises `planVersion` for each available edition. Paired clients read and update `/v1/books/{id}/{revision}/plan` with GET and POST. Queue rank, status, star rating and up to 1,000 finish dates share a version separate from the audio position. A repeated identical write succeeds. A stale version with different content returns the current record and `accepted: false`. The server stores these records under `plan-<revision>.json` in its private directory.
+
+Local edits survive a restart. Clients combine compatible offline edits and ask the reader to choose when changes disagree. While a book is playing the shelf can refresh the queue without moving playback. Clients connected to a server without this feature keep local edits until support is available. Queue order follows matching editions on the same server. Autoplay and automatic download preferences stay on each device.

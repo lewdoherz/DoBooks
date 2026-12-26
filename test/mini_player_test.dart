@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:audiosubs_reader/appearance.dart';
 import 'package:audiosubs_reader/book.dart';
 import 'package:audiosubs_reader/book_page.dart';
-import 'package:audiosubs_reader/library.dart';
 import 'package:audiosubs_reader/main.dart';
 import 'package:audiosubs_reader/playback_session.dart';
 import 'package:audiosubs_reader/reader.dart';
@@ -12,22 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'reader_audio_fixture.dart';
-import 'server_fixtures.dart';
-
-class _Library extends BookLibrary {
-  _Library(super.root);
-  @override
-  Future<List<ReaderBook>> books() async => [
-    for (final name in ['first', 'second'])
-      ReaderBook.fromJson(
-        serverManifest(id: name, title: 'Book $name')
-          ..['tracks'][0]['durationMs'] = 10000,
-        root.path,
-      ),
-  ];
-  @override
-  Future<String?> mostRecent(List<ReaderBook> books) async => 'first';
-}
+import 'player_library_fixture.dart';
 
 void main() {
   setUpReaderAudio();
@@ -69,12 +53,12 @@ void main() {
       () => AppearanceController.load(File('${temp.path}/prefs')),
     ))!;
     addTearDown(look.dispose);
-    final library = _Library(
+    final library = PlayerLibrary(
       (await tester.runAsync(() => Directory('${temp.path}/books').create()))!,
     );
     await tester.runAsync(() async {
       await File('${library.root.path}/book.json').writeAsString('{}');
-      await _Library(library.root).savePosition(
+      await PlayerLibrary(library.root).savePosition(
         'first',
         ReadingProgress(
           positionMs: 8500,
@@ -149,7 +133,7 @@ void main() {
     expect(find.byType(MiniPlayer), findsNothing);
     expect(
       (await tester.runAsync(
-        () => _Library(library.root).savedPosition('first'),
+        () => PlayerLibrary(library.root).savedPosition('first'),
       ))?.positionMs,
       0,
     );

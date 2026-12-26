@@ -24,6 +24,15 @@ class BookLibrary {
   BookLibrary(this.root, {this.freeSpaceProvider});
   static const _storage = MethodChannel('audiosubs_reader/remote_storage');
 
+  Future<bool> suitableForDownload() async {
+    if (!Platform.isAndroid) return Platform.isWindows;
+    try {
+      return await _storage.invokeMethod<bool>('wifi') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<int> _nativeFreeBytes() async {
     final result = await _storage.invokeMethod<int>('freeBytes', {
       'path': root.path,

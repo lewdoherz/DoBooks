@@ -632,6 +632,9 @@ class ContinueBook extends StatelessWidget {
     required this.onSeries,
     this.wide = false,
     this.active = false,
+    this.onPlan,
+    this.onQueue,
+    this.afterBook,
   });
   final ShelfItem book;
   final VoidCallback? onOpen,
@@ -642,6 +645,8 @@ class ContinueBook extends StatelessWidget {
       onSeries;
   final ValueChanged<String> onCollection;
   final bool wide, active;
+  final Widget? afterBook;
+  final VoidCallback? onPlan, onQueue;
 
   @override
   Widget build(BuildContext context) {
@@ -666,13 +671,11 @@ class ContinueBook extends StatelessWidget {
               .firstOrNull
         : null;
     final compact = MediaQuery.sizeOf(context).width < 360;
-    final label = active
-        ? 'NOW LISTENING'
-        : book.finished
-        ? 'FINISHED'
-        : book.started
-        ? 'CONTINUE READING'
-        : 'READY TO READ';
+    final label = book.planRecord.conflict != null
+        ? 'Review changes'
+        : active
+        ? 'Now listening'
+        : book.readingLabel;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -698,8 +701,12 @@ class ContinueBook extends StatelessWidget {
               onTap: onOpen,
               child: Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 14 : 22,
-                  vertical: wide ? 18 : 12,
+                  horizontal: compact
+                      ? 12
+                      : wide
+                      ? 22
+                      : 16,
+                  vertical: wide ? 12 : 8,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -707,20 +714,62 @@ class ContinueBook extends StatelessWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              color: colors.primary,
-                              fontSize: 11,
-                              letterSpacing: 1.6,
-                              fontWeight: FontWeight.w700,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Tooltip(
+                              message: 'Reading status',
+                              child: TextButton(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  foregroundColor:
+                                      book.planRecord.conflict != null
+                                      ? colors.error
+                                      : colors.primary,
+                                ),
+                                onPressed: onPlan,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        label,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.expand_more_rounded,
+                                      size: 18,
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
+                        if (!active)
+                          IconButton(
+                            tooltip: book.queued
+                                ? 'Remove from Up Next'
+                                : 'Add to Up Next',
+                            icon: Icon(
+                              book.queued
+                                  ? Icons.playlist_add_check_rounded
+                                  : Icons.playlist_add_rounded,
+                              color: book.queued ? colors.primary : null,
+                            ),
+                            onPressed: onQueue,
+                          ),
                         _Actions(book, onEdit, onFavorite),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 4),
                     Row(
                       children: [
                         Transform.rotate(
@@ -889,6 +938,7 @@ class ContinueBook extends StatelessWidget {
             ),
           ),
         ),
+        ?afterBook,
         if (paragraph != null && paragraph.text.trim().isNotEmpty) ...[
           const SizedBox(height: 28),
           Row(

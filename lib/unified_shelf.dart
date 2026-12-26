@@ -7,6 +7,8 @@ import 'book_names.dart';
 import 'details_store.dart';
 import 'library.dart';
 import 'reading_sync.dart';
+import 'reading_plan.dart';
+import 'plan_store.dart';
 import 'remote_library.dart';
 
 enum ShelfFilter {
@@ -18,6 +20,10 @@ enum ShelfFilter {
   unread,
   finished,
   duplicates,
+  want,
+  hold,
+  abandoned,
+  upNext,
 }
 
 enum ShelfSort { recent, title, author, series }
@@ -52,6 +58,22 @@ class ShelfItem {
   String get id => local?.id ?? source!.entry.id;
   String get key =>
       local != null ? 'local:$id' : 'online:${source!.server.id}:$id';
+  PlanRecord planRecord = const PlanRecord();
+  bool planError = false;
+  ReadingPlan get plan => planRecord.value;
+  bool get queued => plan.rank != null;
+  bool get canPlan => !ambiguous && !differentEdition && !planError;
+  ReadingStatus get readingStatus => plan.status != ReadingStatus.automatic
+      ? plan.status
+      : atEnd
+      ? ReadingStatus.finished
+      : started
+      ? ReadingStatus.reading
+      : ReadingStatus.automatic;
+  String get readingLabel =>
+      readingStatus == ReadingStatus.automatic ? 'Unread' : readingStatus.label;
+  bool get finished => readingStatus == ReadingStatus.finished;
+
   ShelfRecord record = const ShelfRecord();
   String? detailsKey;
   EditionDetails? detailsConflict;
@@ -67,7 +89,7 @@ class ShelfItem {
       (record.binding == null ||
           record.binding == DetailsStore.binding(source!));
   bool get started => progress.track > 0 || progress.positionMs > 0;
-  bool get finished =>
+  bool get atEnd =>
       durations != null &&
       progress.track == durations!.length - 1 &&
       durations!.last > 0 &&
@@ -116,6 +138,11 @@ class ShelfItem {
         .toList();
   }
 
+  static int compareQueue(ShelfItem a, ShelfItem b) {
+    final diff = a.plan.rank!.compareTo(b.plan.rank!);
+    return diff == 0 ? a.id.compareTo(b.id) : diff;
+  }
+
   static List<ShelfItem> filter(
     List<ShelfItem> items,
     String query,
@@ -134,9 +161,13 @@ class ShelfItem {
         ShelfFilter.all => true,
         ShelfFilter.duplicates => duplicates!.contains(item),
         ShelfFilter.favorites => item.details.favorite,
-        ShelfFilter.unread => !item.started,
+        ShelfFilter.unread => item.readingStatus == ReadingStatus.automatic,
+        ShelfFilter.want => item.readingStatus == ReadingStatus.want,
+        ShelfFilter.hold => item.readingStatus == ReadingStatus.hold,
+        ShelfFilter.abandoned => item.readingStatus == ReadingStatus.abandoned,
+        ShelfFilter.upNext => item.queued,
         ShelfFilter.finished => item.finished,
-        ShelfFilter.inProgress => item.started && !item.finished,
+        ShelfFilter.inProgress => item.readingStatus == ReadingStatus.reading,
         ShelfFilter.onDevice => item.local != null,
         ShelfFilter.online => item.source != null,
       };
@@ -159,6 +190,7 @@ class ShelfItem {
       return match && terms.every(text.contains);
     }).toList();
     visible.sort((a, b) {
+      if (filter == ShelfFilter.upNext) return compareQueue(a, b);
       if (series != null || sort == ShelfSort.series) {
         final x = a.details, y = b.details;
         if (x.series.isEmpty != y.series.isEmpty) {
@@ -209,6 +241,182 @@ class UnifiedShelf {
   }
 
   late final _details = DetailsStore(library);
+  late final _plans = PlanStore(library);
+
+  List<ShelfItem> get queue =>
+      items.where((i) => i.queued && i.canPlan).toList()
+        ..sort(ShelfItem.compareQueue);
+  ShelfItem? live(ShelfItem book) => items
+      .where(
+        (i) =>
+            i.id == book.id &&
+            i.source?.server.id == book.source?.server.id &&
+            i.source?.entry.revision == book.source?.entry.revision,
+      )
+      .firstOrNull;
+
+  ShelfItem? nextVolume(ShelfItem book) {
+    final series = book.details.series.trim().toLowerCase();
+    final number = book.details.number;
+    if (series.isEmpty || number == null || !book.canPlan) return null;
+    final later =
+        items
+            .where(
+              (i) =>
+                  i.id != book.id &&
+                  i.details.series.toLowerCase() == series &&
+                  i.details.number != null &&
+                  i.details.number! > number &&
+                  !i.finished,
+            )
+            .toList()
+          ..sort((a, b) => a.details.number!.compareTo(b.details.number!));
+    if (later.isEmpty ||
+        later.length > 1 &&
+            later[0].details.number == later[1].details.number) {
+      return null;
+    }
+    final next = later.first;
+    return eligibleNext(next) ? next : null;
+  }
+
+  bool eligibleNext(ShelfItem i) =>
+      i.canPlan &&
+      !i.finished &&
+      i.planRecord.conflict == null &&
+      i.readingStatus != ReadingStatus.abandoned &&
+      i.readingStatus != ReadingStatus.hold;
+  ShelfItem? following(ShelfItem book) =>
+      queue.where((i) => i.id != book.id && eligibleNext(i)).firstOrNull ??
+      nextVolume(book);
+
+  Future<void> _serial = Future.value();
+  Future<void> _mutate(Future<void> Function() action) {
+    final task = _serial.then((_) => action());
+    _serial = task.catchError((Object _) {});
+    return task;
+  }
+
+  Future<void> _store(ShelfItem item, PlanRecord record) async {
+    if (!items.contains(item) || !item.canPlan) {
+      throw const FormatException('Refresh the shelf and check this edition.');
+    }
+    final key = item.detailsKey ?? await _key(item);
+    await _plans.write(key, record);
+    item.planRecord = record;
+  }
+
+  Future<void> changePlan(
+    ShelfItem book,
+    ReadingPlan Function(ReadingPlan) change, {
+    bool? keepHere,
+  }) => _mutate(() async {
+    final item = live(book);
+    if (item == null) throw const FormatException('Refresh the library first.');
+    var record = item.planRecord;
+    if (record.conflict != null) {
+      if (keepHere == null) {
+        throw const FormatException(
+          'Choose which reading status to keep first.',
+        );
+      }
+      record = record.resolve(keepHere);
+    }
+    final value = ReadingPlan.parse(change(record.value).toJson());
+    if (keepHere == null && value.same(record.value)) return;
+    await _store(item, record.edit(value));
+  });
+
+  Future<void> move(ShelfItem book, int? index) => _mutate(() async {
+    final item = live(book);
+    if (item == null || !item.canPlan || item.planRecord.conflict != null) {
+      throw const FormatException(
+        'Check this edition and its reading status first.',
+      );
+    }
+    if (index == null) {
+      await _store(item, item.planRecord.edit(item.plan.place(null)));
+      return;
+    }
+    final rest = queue..remove(item);
+    final at = index.clamp(0, rest.length);
+    const gap = ReadingPlan.stride;
+    final before = at == 0 ? null : rest[at - 1].plan.rank!;
+    final after = at == rest.length ? null : rest[at].plan.rank!;
+    final rank = before == null
+        ? (after ?? gap) - gap
+        : after == null
+        ? before + gap
+        : before + ((after - before) ~/ 2);
+    // Equal ranks can be created by two offline additions. Repair only if a
+    // move into this particular gap cannot be represented by one integer.
+    if (rank.abs() > ReadingPlan.limit || before != null && rank <= before) {
+      if (rest.any((b) => b.planRecord.conflict != null)) {
+        throw const FormatException(
+          'Resolve the queue conflict before reordering.',
+        );
+      }
+      rest.insert(at, item);
+      for (final (i, b) in rest.indexed) {
+        if (b.plan.rank != i * gap) {
+          await _store(b, b.planRecord.edit(b.plan.place(i * gap)));
+        }
+      }
+    } else {
+      await _store(item, item.planRecord.edit(item.plan.place(rank)));
+    }
+  });
+
+  /// During playback the reader owns position sync. Refresh only the plans
+  /// of known editions, leaving the live player and its shelf objects intact.
+  Future<void> refreshPlans(RemoteLibrary remote) async {
+    final epoch = _epoch;
+    bool current() => epoch == _epoch;
+    for (final server in remote.servers.toList()) {
+      if (!current()) return;
+      final entries = await remote.refresh(server, current: current);
+      final latest = {for (final e in entries) e.id: e};
+      for (final book in items) {
+        if (!current()) return;
+        final source = book.source;
+        if (source == null || source.server.id != server.id || !book.canSync) {
+          continue;
+        }
+        final entry = latest[book.id];
+        if (entry == null ||
+            entry.planVersion == null ||
+            entry.revision != source.entry.revision) {
+          continue;
+        }
+        if (entry.planVersion != book.planRecord.base.version ||
+            book.planRecord.pending) {
+          await exchangePlan(book, probe: true);
+        }
+      }
+    }
+  }
+
+  Future<void> exchangePlan(ShelfItem item, {bool probe = false}) =>
+      _mutate(() async {
+        if (!item.canSync || !item.canPlan || !items.contains(item)) return;
+        final source = item.source!;
+        final version = source.entry.planVersion;
+        if (version == null ||
+            !probe &&
+                !item.planRecord.pending &&
+                version == item.planRecord.base.version) {
+          return;
+        }
+        final epoch = _epoch;
+        final key = item.detailsKey ?? await _key(item);
+        item.planRecord = await _plans.exchange(
+          key,
+          item.planRecord,
+          source,
+          () => _epoch == epoch && items.contains(item),
+          probe: probe,
+        );
+      });
   Future<String> _key(ShelfItem item) async {
     final entry = item.source?.entry;
     final manifest =
@@ -325,6 +533,8 @@ class UnifiedShelf {
         );
       }
     }
+    await _serial;
+    final havePlans = _plans.directory.existsSync();
     final haveDetails = _details.directory.existsSync();
     for (final item in next) {
       if (epoch != _epoch) return;
@@ -334,6 +544,8 @@ class UnifiedShelf {
           old.local == item.local &&
           old.source?.entry.revision == item.source?.entry.revision &&
           old.source?.server.serverId == item.source?.server.serverId) {
+        item.planRecord = old.planRecord;
+        item.planError = old.planError;
         item.record = old.record;
         item.detailsKey = old.detailsKey;
         item.detailsConflict = old.detailsConflict;
@@ -344,6 +556,13 @@ class UnifiedShelf {
         item.savedAt = old.savedAt;
         item.durations ??= old.durations;
       } else {
+        if (havePlans && item.canPlan) {
+          try {
+            item.planRecord = await _plans.read(await _key(item));
+          } catch (_) {
+            item.planError = true;
+          }
+        }
         if (haveDetails) {
           try {
             item.record = await _details.read(await _key(item));
@@ -378,6 +597,7 @@ class UnifiedShelf {
     _epoch++;
     refreshing = false;
     await Future.wait(_writes.toList());
+    await _serial;
   }
 
   Future<void> refresh(
@@ -417,6 +637,14 @@ class UnifiedShelf {
         ...candidates
             .where(
               (i) =>
+                  i.source!.entry.planVersion != null &&
+                  (i.planRecord.pending ||
+                      i.source!.entry.planVersion != i.planRecord.base.version),
+            )
+            .take(24),
+        ...candidates
+            .where(
+              (i) =>
                   i.record.pending &&
                   i.syncDetails &&
                   i.detailsConflict == null,
@@ -429,6 +657,8 @@ class UnifiedShelf {
       final moved = <ShelfItem>[];
       Future<void> reconcile(ShelfItem item) async {
         try {
+          await exchangePlan(item);
+          if (!current()) return;
           await _exchange(item, current);
         } catch (_) {
           failed = true;
