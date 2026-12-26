@@ -776,14 +776,18 @@ class _LibraryScreenState extends State<LibraryScreen>
       choice = await Navigator.push<LibraryChoice>(
         context,
         MaterialPageRoute(
-          builder: (page) => NotebookPage(
-            index: view,
-            saved: saved,
-            initial: saved ? '' : _search.text,
-            activity: () => showActivity(page, _listening, _shelf.items),
-            player: _mini
-                ? (c) => _playerForPage(c) ?? const SizedBox.shrink()
-                : null,
+          // A Notebook undo/save message is scoped to this route, so it
+          // never flies into the shelf or the still-mounted mini-player.
+          builder: (page) => ScaffoldMessenger(
+            child: NotebookPage(
+              index: view,
+              saved: saved,
+              initial: saved ? '' : _search.text,
+              activity: () => showActivity(page, _listening, _shelf.items),
+              player: _mini
+                  ? (c) => _playerForPage(c) ?? const SizedBox.shrink()
+                  : null,
+            ),
           ),
         ),
       );
@@ -2118,7 +2122,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (_activeReader != null)
           Offstage(
             offstage: _mini,
-            child: ExcludeFocus(excluding: _mini, child: _activeReader!),
+            child: HeroMode(
+              enabled: !_mini,
+              child: ExcludeFocus(excluding: _mini, child: _activeReader!),
+            ),
           ),
       ],
     );
