@@ -34,6 +34,7 @@ import 'reading_text.dart';
 import 'reading_navigation.dart';
 import 'timeline.dart';
 import 'reading_plan.dart';
+import 'notebook.dart';
 import 'reading_session.dart';
 import 'reader_modes.dart';
 import 'chapter_pages.dart';
@@ -91,6 +92,7 @@ class ReaderScreen extends StatefulWidget {
     required this.onProgress,
     this.initialTextPlace,
     this.initialMode,
+    this.initialJump,
     this.checkText,
     this.adoptText,
     this.onReadFinished,
@@ -115,6 +117,7 @@ class ReaderScreen extends StatefulWidget {
   final Future<void> Function(ReadingProgress) onProgress;
   final TextPlace? initialTextPlace;
   final ReaderMode? initialMode;
+  final LibraryJump? initialJump;
   final Future<VersionedPlan?> Function()? checkText;
   final ValueChanged<TextPlace>? adoptText;
   final Future<ShelfItem?> Function(int)? onReadFinished;
@@ -1221,6 +1224,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final session = widget.session;
     if (session != null) {
       session.checkPosition = _checkHandoff;
+      session.visit = (jump) => unawaited(_openLibraryResult(jump));
       session.toggle = () => unawaited(_togglePlayback());
       session.skip = (delta) => unawaited(_skip(delta, system: true));
       session.close = ({switchTo}) => unawaited(_close(switchTo: switchTo));
@@ -1263,7 +1267,10 @@ class _ReaderScreenState extends State<ReaderScreen>
         ? null
         : _locations.at(saved.block, saved.offset);
     _text = _savedText ?? _cursor;
-    if (_silent && _savedText == null && _book.blocks.isNotEmpty) {
+    if (widget.initialJump == null &&
+        _silent &&
+        _savedText == null &&
+        _book.blocks.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _silent && !_closing) _recordText(_text);
       });
@@ -1457,7 +1464,15 @@ class _ReaderScreenState extends State<ReaderScreen>
         }),
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _followCue(jump: true));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _closing) return;
+      final jump = widget.initialJump;
+      if (jump == null) {
+        _followCue(jump: true);
+      } else {
+        unawaited(_openLibraryResult(jump));
+      }
+    });
   }
 
   @override
@@ -1899,6 +1914,68 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  Future<void> _openLibraryResult(LibraryJump target) async {
+    final hit = target.hit;
+    if (!mounted || _closing) return;
+    if (hit != null &&
+        (hit.first < 0 ||
+            hit.last >= _book.blocks.length ||
+            hit.last < hit.first ||
+            hit.start < 0 ||
+            hit.start >= _book.blocks[hit.first].text.length ||
+            hit.end > _book.blocks[hit.last].text.length)) {
+      _reportError(
+        'Opening passage',
+        const FormatException('This edition changed. Search again.'),
+      );
+      return;
+    }
+    if (!target.play && hit != null) {
+      if (!_silent) {
+        await _switchMode(_preferences.copyWith(readerMode: ReaderMode.read));
+      }
+      if (!mounted || _closing) return;
+      _match = hit;
+      _browse(_locations.at(hit.first, hit.start));
+      return;
+    }
+    if (_listeningMode) _listen(false);
+    if (hit != null) {
+      final span = hit.audio(_book, _navigation);
+      if (span == null) {
+        _reportError(
+          'Opening passage',
+          const FormatException('Narration is unavailable.'),
+        );
+        return;
+      }
+      await _visit((hit: hit, span: span, play: true), loop: target.loop);
+    } else if (target.audio case final mark?) {
+      if (_silent) {
+        await _switchMode(
+          _preferences.copyWith(readerMode: ReaderMode.combined),
+        );
+      }
+      if (!mounted || _closing || mark.track >= _book.tracks.length) return;
+      await _runAudio(() async {
+        if (!_ready || !mounted || _closing) return;
+        _capturePlace();
+        if (_playing) await _player.pause();
+        if (!mounted) return;
+        setState(() {
+          _playing = false;
+          _follow = true;
+          _repeat = null;
+        });
+        await _jump(TimelinePosition(mark.track, mark.ms));
+        if (!mounted || !_ready) return;
+        await _player.resume();
+        if (mounted) setState(() => _playing = true);
+        _followCue(jump: true);
+      });
+    }
+  }
+
   Future<void> _visit(SearchChoice choice, {bool loop = false}) =>
       _runAudio(() async {
         if (!mounted || _closing) return;
@@ -2181,7 +2258,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                 ),
               ] else
                 Text(
-                  'Text only',
+                  _match == null ? 'Bookmark' : 'Text only',
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
               const SizedBox(width: 6),
@@ -2220,6 +2297,43 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  Passage? get _pageMark =>
+      _silent ? widget.passages?.page(_anchor.block, _anchor.offset) : null;
+  Passage get _currentMark =>
+      _pageMark ?? Passage(track: _track, ms: _positionMs);
+
+  Future<void> _quickBookmark() async {
+    final store = widget.passages;
+    if (store == null || _closing) return;
+    final page = _pageMark;
+    final mark = page ?? _currentMark;
+    if ((_silent && page == null) || store.bookmarkAt(mark) != null) {
+      await _showPassages();
+      return;
+    }
+    try {
+      await store.save(mark, ebook: page != null);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              page != null ? 'Ebook bookmark saved' : 'Audio bookmark saved',
+            ),
+            action: SnackBarAction(
+              label: 'View',
+              onPressed: () {
+                if (mounted && !_closing) unawaited(_showPassages());
+              },
+            ),
+          ),
+        );
+    } catch (e) {
+      if (mounted) _reportError('Saving bookmark', e);
+    }
+  }
+
   Future<void> _showPassages() async {
     final store = widget.passages;
     if (store == null) return;
@@ -2240,7 +2354,8 @@ class _ReaderScreenState extends State<ReaderScreen>
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
         child: PassagePanel(
           store: store,
-          location: Passage(track: _track, ms: _positionMs),
+          location: _currentMark,
+          ebook: _pageMark != null,
           chapters: _index,
         ),
       ),
@@ -2251,6 +2366,12 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   Future<void> _visitPassage(Passage selected) async {
     final block = selected.block;
+    if (block != null &&
+        widget.passages?.isBookmark(selected) == true &&
+        !_silent) {
+      await _switchMode(_preferences.copyWith(readerMode: ReaderMode.read));
+      if (!mounted || !_silent) return;
+    }
     if (block != null) {
       final cue = _navigation.selected(block, selected.start, selected.end);
       if (_silent || _paged && cue == null) {
@@ -3184,7 +3305,8 @@ class _ReaderScreenState extends State<ReaderScreen>
                   _DeskTab.find => _searchRail(),
                   _DeskTab.saved when widget.passages != null => PassagePanel(
                     store: widget.passages!,
-                    location: Passage(track: _track, ms: _positionMs),
+                    location: _currentMark,
+                    ebook: _pageMark != null,
                     chapters: _index,
                     navigate: _visitPassage,
                   ),
@@ -3336,6 +3458,12 @@ class _ReaderScreenState extends State<ReaderScreen>
               onPressed: _showListening,
               tooltip: 'Listening statistics',
               icon: const Icon(Icons.bar_chart_rounded),
+            ),
+          if (widget.passages != null)
+            IconButton(
+              onPressed: _quickBookmark,
+              tooltip: 'Bookmark audio',
+              icon: const Icon(Icons.bookmark_add_outlined),
             ),
           if (widget.passages != null)
             IconButton(
@@ -3680,11 +3808,22 @@ class _ReaderScreenState extends State<ReaderScreen>
               icon: const Icon(Icons.search_rounded),
             ),
           if (widget.passages != null &&
+              MediaQuery.sizeOf(context).width >= 340)
+            IconButton(
+              tooltip: _silent ? 'Bookmark this page' : 'Bookmark audio',
+              onPressed: _quickBookmark,
+              icon: Icon(
+                widget.passages!.bookmarkAt(_currentMark) != null
+                    ? Icons.bookmark_rounded
+                    : Icons.bookmark_add_outlined,
+              ),
+            ),
+          if (widget.passages != null &&
               MediaQuery.sizeOf(context).width >= 360)
             IconButton(
               tooltip: 'Saved passages',
               onPressed: () => _withControls(_showPassages),
-              icon: const Icon(Icons.bookmark_border_rounded),
+              icon: const Icon(Icons.bookmarks_outlined),
             ),
           if (_hasDesk)
             IconButton(
@@ -3740,27 +3879,35 @@ class _ReaderScreenState extends State<ReaderScreen>
                     : Icons.fullscreen_rounded,
               ),
             ),
-          IconButton(
-            tooltip: 'Appearance',
-            onPressed: () => _withControls(
-              () => showAppearancePanel(context, widget.appearance),
-            ),
-            icon: const Text(
-              'Aa',
-              style: TextStyle(
-                fontFamily: 'ReaderSerif',
-                fontSize: 20,
-                letterSpacing: -0.7,
+          if (widget.passages == null ||
+              MediaQuery.sizeOf(context).width >= 480)
+            IconButton(
+              tooltip: 'Appearance',
+              onPressed: () => _withControls(
+                () => showAppearancePanel(context, widget.appearance),
+              ),
+              icon: const Text(
+                'Aa',
+                style: TextStyle(
+                  fontFamily: 'ReaderSerif',
+                  fontSize: 20,
+                  letterSpacing: -0.7,
+                ),
               ),
             ),
-          ),
           PopupMenuButton<String>(
             tooltip: 'More reader options',
             onOpened: _holdControls,
             onCanceled: _releaseControls,
             onSelected: (value) {
               _releaseControls();
-              if (value == 'close') {
+              if (value == 'appearance') {
+                unawaited(
+                  _withControls(
+                    () => showAppearancePanel(context, widget.appearance),
+                  ),
+                );
+              } else if (value == 'close') {
                 unawaited(_close());
               } else if (value == 'smart') {
                 unawaited(
@@ -3856,6 +4003,12 @@ class _ReaderScreenState extends State<ReaderScreen>
                   _fullscreen ? 'Exit fullscreen' : 'Fullscreen',
                 ),
               ),
+              if (widget.passages != null &&
+                  MediaQuery.sizeOf(context).width < 480)
+                PopupMenuItem(
+                  value: 'appearance',
+                  child: _menuEntry(Icons.text_fields_rounded, 'Appearance'),
+                ),
               if (widget.passages != null)
                 PopupMenuItem(
                   value: 'passages',

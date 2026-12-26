@@ -22,7 +22,7 @@ Future<String?> editPassageNote(BuildContext context, String value) async {
           maxLines: 7,
           maxLength: 1000,
           decoration: const InputDecoration(
-            hintText: 'Write a note…',
+            hintText: 'Add a name, note or #tag…',
             border: OutlineInputBorder(),
           ),
           onChanged: (v) => draft = v,
@@ -94,9 +94,11 @@ class PassagePanel extends StatefulWidget {
     required this.location,
     required this.chapters,
     this.navigate,
+    this.ebook = false,
   });
   final PassageStore store;
   final Passage location;
+  final bool ebook;
   final ChapterIndex chapters;
   final ValueChanged<Passage>? navigate;
   @override
@@ -108,6 +110,7 @@ class _PassagePanelState extends State<PassagePanel> {
   Passage get location => widget.location;
   bool get rail => widget.navigate != null;
   final _query = TextEditingController();
+  MapEntry<String, Passage>? _removed;
   _Category filter = _Category.all;
   @override
   void dispose() {
@@ -184,7 +187,12 @@ class _PassagePanelState extends State<PassagePanel> {
       ),
     );
     if (context.mounted && remove == true) {
-      await _write(context, () => store.remove(id));
+      final mark = store.entries.where((e) => e.key == id).firstOrNull?.value;
+      if (mark == null) return;
+      await _write(context, () async {
+        await store.remove(id);
+        if (mounted) setState(() => _removed = MapEntry(id, mark));
+      });
     }
   }
 
@@ -199,12 +207,7 @@ class _PassagePanelState extends State<PassagePanel> {
           listenable: store,
           builder: (context, _) {
             final all = store.entries;
-            final saved = all.any(
-              (entry) =>
-                  !entry.value.highlight &&
-                  entry.value.track == location.track &&
-                  entry.value.ms == location.ms,
-            );
+            final saved = store.bookmarkAt(location) != null;
             final status = switch (store.status) {
               PassageStatus.local => 'Saved on this device',
               PassageStatus.connected => 'Passages synced',
@@ -216,8 +219,8 @@ class _PassagePanelState extends State<PassagePanel> {
                 all.where((entry) {
                   final m = entry.value;
                   if (filter == _Category.notes && m.note.isEmpty ||
-                      filter == _Category.highlights && !m.highlight ||
-                      filter == _Category.bookmarks && m.highlight) {
+                      filter == _Category.highlights && store.isBookmark(m) ||
+                      filter == _Category.bookmarks && !store.isBookmark(m)) {
                     return false;
                   }
                   return pattern == null ||
@@ -271,12 +274,27 @@ class _PassagePanelState extends State<PassagePanel> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      if (store.book.tracks.isNotEmpty)
+                      if (_removed case final removed?)
+                        TextButton.icon(
+                          onPressed: () => _write(context, () async {
+                            await store.save(
+                              removed.value,
+                              restore: removed.key,
+                            );
+                            if (mounted) setState(() => _removed = null);
+                          }),
+                          icon: const Icon(Icons.undo),
+                          label: const Text('Undo removal'),
+                        ),
+                      if (widget.ebook || store.book.tracks.isNotEmpty)
                         FilledButton.icon(
                           onPressed: saved
                               ? null
-                              : () =>
-                                    _write(context, () => store.save(location)),
+                              : () => _write(
+                                  context,
+                                  () =>
+                                      store.save(location, ebook: widget.ebook),
+                                ),
                           icon: Icon(
                             saved
                                 ? Icons.bookmark
@@ -289,6 +307,8 @@ class _PassagePanelState extends State<PassagePanel> {
                           label: Text(
                             saved
                                 ? 'Bookmarked'
+                                : widget.ebook
+                                ? 'Bookmark this page'
                                 : 'Bookmark at ${readerTime(location.ms)}',
                             textAlign: TextAlign.center,
                           ),
@@ -398,10 +418,10 @@ class _PassagePanelState extends State<PassagePanel> {
                                 Row(
                                   children: [
                                     Icon(
-                                      mark.highlight
+                                      !store.isBookmark(mark)
                                           ? Icons.format_quote_rounded
                                           : Icons.bookmark_rounded,
-                                      color: mark.highlight
+                                      color: !store.isBookmark(mark)
                                           ? store
                                                 .ink(mark)
                                                 .swatch(theme.brightness)
@@ -411,8 +431,10 @@ class _PassagePanelState extends State<PassagePanel> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        mark.highlight
+                                        !store.isBookmark(mark)
                                             ? store.ink(mark).label
+                                            : mark.block != null
+                                            ? "Ebook bookmark"
                                             : 'File ${mark.track + 1} · ${readerTime(mark.ms)}',
                                         style: theme.textTheme.labelMedium,
                                       ),
@@ -437,7 +459,7 @@ class _PassagePanelState extends State<PassagePanel> {
                                                 : 'Edit note',
                                           ),
                                         ),
-                                        if (mark.highlight)
+                                        if (!store.isBookmark(mark))
                                           const PopupMenuItem(
                                             value: 'color',
                                             child: Text('Highlight color'),

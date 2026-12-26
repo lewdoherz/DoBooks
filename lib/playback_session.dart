@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'bookshelf.dart';
+import 'notebook.dart';
 import 'unified_shelf.dart';
 
 /// The reader is the sole owner of the decoder, media session and save queue.
@@ -25,6 +26,7 @@ class PlaybackSession {
   final state = ValueNotifier<PlayerSnapshot?>(null);
   VoidCallback? toggle, restore, checkPosition;
   ValueChanged<int>? skip;
+  ValueChanged<LibraryJump>? visit;
   void Function({ShelfItem? switchTo})? close;
 
   void showShelf(PlayerSnapshot value) {
@@ -52,6 +54,7 @@ class PlaybackSession {
     toggle = null;
     restore = null;
     skip = null;
+    visit = null;
     close = null;
     state.dispose();
   }

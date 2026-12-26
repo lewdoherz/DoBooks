@@ -16,6 +16,7 @@ import 'unified_shelf.dart';
 
 part 'listening_sync.dart';
 part 'reading_activity.dart';
+part 'activity_archive.dart';
 
 /// Reconcile monotonic elapsed time with actual audio movement. Count time
 /// spent listening, even on a replay, but never the distance of a seek.

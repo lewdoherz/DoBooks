@@ -1,16 +1,40 @@
 # DoBooks
 
-**DoBooks 0.22.0 Preview** adds synced reading activity, goals, ebook handoff and a redesigned Continue section. See the [0.22.0 notes](RELEASE_0.22.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.23.0 Preview** brings a unified Notebook, library-wide full-text search and independent ebook bookmarks to Bookshelf and Reading desk. See the [0.23.0 notes](RELEASE_0.23.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.22.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.23.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
 On Windows, use **Online library → Upload book** to send a prepared package. To send future preparations automatically, select your upload-enabled server under **Library tools → Upload new preparations**. This is off by default. The [Ubuntu guide](deploy/ubuntu/README.md) covers uploads, the optional nightly encrypted backup timer and recovery checks. An older server needs updating for uploads. Streaming and sync remain compatible.
 
 Use [the alignment benchmark](BENCHMARK.md) to compare Fast and Precision, measure Hybrid recovery and score independent listening reviews. The benchmark works offline.
+
+## Notebook and Discover
+
+Open **Notebook** from the bottom bar on phones, the sidebar on wide desks, the bookmarks button on smaller desks, or **Library tools → Open Notebook**. On Windows use **Ctrl+N** from the shelf. To open **Discover**, use the search-in-books icon or **Ctrl+Shift+F**. Typing in the shelf search still filters book titles, authors and metadata. Submit a phrase or use the icon next to the field to search inside all books.
+
+### Save a page or a recording
+
+In **Read**, the bookmark button saves the current paragraph and character. This works in untimed chapters. At an illustration it uses the next text block when available. While listening, the button saves the recording and time. Use **Saved passages** to revisit either kind, or add a name, note or tags. On narrow screens find Saved passages and Appearance under **More reader options**. Existing audio bookmarks and highlights remain available.
+
+The Notebook combines saved passages across editions. Filter by highlights, notes, ebook or audio bookmarks, book, author, colour, date or tag. Swipe the filter rows sideways on phones. Write a tag such as `#travel` in a note to group passages across books. Names and tags use the note field. Entries created before 0.23 have no known date and appear outside date filters. Removing a passage offers Undo. Restoring it creates a fresh entry, so old offline devices cannot undo the deletion themselves.
+
+Long-press a row or use **Passage actions → Select for export** to pick entries. The export button saves selected entries, or the full filtered list when nothing is selected, to Markdown or plain text. Exports contain your notes and selected text. Keep them private.
+
+### Search across books
+
+**Discover** searches literal phrases across paragraphs, ignoring capitalization and differences in quotation marks. Results alternate between books. Choose **Show more** for the next group. Tap a result for the surrounding text without opening the book, starting playback or moving a saved position. **Read here** sets the ebook position. **Listen** previews a timed match or audio bookmark. **Return** restores the earlier audio position. Use **Keep here** on a timed text preview to adopt it. **Repeat passage** loops a timed selection. Save a highlight from the preview to replay it from Notebook later. A selection spanning multiple paragraphs saves a highlight for each paragraph.
+
+The last eight submitted or opened search phrases stay on this device. Clear them from the empty Discover search. Search terms are never sent to the library server. Imported and downloaded books work offline. Online editions need a first connection for text and timing data. A private 128 MiB cache on each device keeps recent manifests by server and revision. Cached passages remain searchable offline while available. Download a book to guarantee offline access to the reader and audio. Removing a server clears its search cache.
+
+The Notebook refreshes saved passages when opened. A matching paired server with passage sync enabled shares edits. Reopen Notebook or the book when back online to retry. A 0.22 server already supports the required protocol. Update both readers to 0.23 for dedicated ebook bookmarks. Older readers may display them as short highlights and can change their type when editing.
+
+### Portable activity history
+
+**Back up reading data** now includes the daily listening, reading and pace counters recorded by this installation. Cached activity from other devices and Discover history are excluded. Restore merges counters using daily maxima on this installation, or restores them on a fresh replacement before pairing. Use this recovery path when retiring the old installation. For additional active devices, use normal sync. An installation with its own different activity identity skips the other journal and still restores the rest of the backup. Older backups remain readable.
 
 ## Book details and online suggestions
 
@@ -126,7 +150,7 @@ While Read is open on a paired device, DoBooks checks for a new ebook location e
 
 **Recently active** shows up to eight other unfinished books you recently opened on this device. The right panel on wide Reading desks combines weekly activity with Up Next. Use the panel button in the shelf header to hide or show it. **Aa → Page → Cover colours on the shelf** optionally tints the featured book using its artwork.
 
-A [0.22.0 library server](REMOTE_LIBRARY.md#reading-activity-in-022) shares reading totals, reading pace samples, goals and ebook handoff labels for matching books. Older servers keep the features they already support. Recent books, preferred modes and session summary settings stay on the device. Portable reading-data exports exclude the activity journal.
+A [0.22.0 library server](REMOTE_LIBRARY.md#reading-activity-in-022) shares reading totals, reading pace samples, goals and ebook handoff labels for matching books. Older servers keep the features they already support. Recent books, preferred modes and session summary settings stay on the device.
 
 ### Daily goals and listening history
 
@@ -134,7 +158,7 @@ Tap the headphones in **Activity** or choose **Library tools → Listening stati
 
 DoBooks keeps the original 0.16.0 journal. With a 0.17.0 personal server running `--sync-progress`, each paired device automatically shares its daily totals for matched editions and its goal. This includes earlier recorded time for those book IDs. Books unique to this device stay local. If you pair several servers, the first saved library handles the goal. Each device groups listening by its own calendar date. Two devices playing at the same time each contribute listening time.
 
-Offline changes stay on this device until the library reconnects. Open the shelf or tap its connection status to refresh. If a goal was changed on another device while you were offline, DoBooks shows the newer server goal and lets you edit it again. Older servers still support local goals and history. Portable reading-data exports exclude the device's listening journal.
+Offline changes stay on this device until the library reconnects. Open the shelf or tap its connection status to refresh. If a goal was changed on another device while you were offline, DoBooks shows the newer server goal and lets you edit it again. Older servers still support local goals and history.
 
 ### Download an offline library
 
@@ -235,9 +259,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.22.0/DoBooks-0.22.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.23.0/DoBooks-0.23.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.22.0/DoBooks-Preview-0.22.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.23.0/DoBooks-Preview-0.23.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

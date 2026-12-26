@@ -199,3 +199,11 @@ The authenticated catalog advertises `activity: 1` when progress sync is enabled
 Reading and combined goals have independent versions. The existing listening goal and history retain their original format. The first saved library handles goal sync. A stale goal edit returns the newer server setting. A client with an older library still records activity locally. The existing encrypted backup includes the extra counters and goals in `listening-v1.json`.
 
 Plan responses now include the server save time and an optional PC, Tablet or Phone label when an ebook position changes. Rating and queue edits preserve the previous label and timestamp. Open readers offer newer positions without seeking the recording. The activity counters carry no book passages, search terms or page-by-page history.
+
+## Notebook in 0.23
+
+Notebook uses the existing edition-specific passages endpoint. No new VPS permissions or installation steps are needed on a 0.22 server. Dated entries preserve the 43-character record ID envelope, with a format marker, creation time, random identity and a type or ink suffix. Ebook bookmarks store a short text range anchored at the selected block and UTF-16 offset. Their placeholder audio fields are ignored. A pre-0.23 reader can render the range as a highlight. Editing that entry on an older reader can remove its bookmark metadata.
+
+Discover fetches validated book manifests through the paired library without starting a player. Local search includes original ebook text and never sends the search query to the server. Cached manifests contain text and timings. The client separates them by pairing, book and revision, removes older cached entries over 128 MiB and clears that pairing's entries on disconnect. Streaming a cached match still checks server identity and authorization. Use Offline library to keep media on this device.
+
+Portable backups include this device's own daily activity counters and anonymous journal ID. Restore before pairing on a fresh replacement, or merge back into the same installation. Continue to use normal server sync when setting up a second active device.

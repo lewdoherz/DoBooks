@@ -1001,15 +1001,21 @@ class ContinueBook extends StatelessWidget {
                             angle: wide ? -.012 : -.026,
                             child: SizedBox(
                               width: compact
-                                  ? 71
+                                  ? 76
                                   : wide
-                                  ? 125
-                                  : 102,
+                                  ? 142
+                                  : 108,
                               child: FittedBox(child: ShelfCover(book: book)),
                             ),
                           ),
                         ),
-                        SizedBox(width: compact ? 16 : 23),
+                        SizedBox(
+                          width: compact
+                              ? 13
+                              : wide
+                              ? 24
+                              : 16,
+                        ),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,

@@ -120,7 +120,12 @@ class RemoteTransport {
           .timeout(const Duration(seconds: 15));
       onRequest?.call(request);
       request.followRedirects = false;
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      request.headers.set(
+        HttpHeaders.acceptEncodingHeader,
+        client.autoUncompress && path.lastOrNull == 'manifest'
+            ? 'gzip'
+            : 'identity',
+      );
       if (authenticated) {
         request.headers.set(
           HttpHeaders.authorizationHeader,

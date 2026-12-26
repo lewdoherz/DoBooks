@@ -7,6 +7,10 @@ import 'unified_shelf.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'notebook.dart';
+import 'notebook_page.dart';
 
 import 'appearance.dart';
 import 'appearance_panel.dart';
@@ -753,6 +757,59 @@ class _LibraryScreenState extends State<LibraryScreen>
     await _readItem(item, mode: mode);
   }
 
+  LibraryChoice? _pendingVisit;
+  Future<void> _discover(bool saved) async {
+    if (!_canRead || _batch || _transfer) return;
+    setState(() => _managing = true);
+    LibraryIndex? index;
+    LibraryChoice? choice;
+    try {
+      await _shelf.suspend();
+      if (!mounted) return;
+      final reader = _activeReader as ReaderScreen?;
+      final view = index = LibraryIndex(
+        widget.library,
+        List.of(_shelf.items),
+        active: _session?.item,
+        borrowed: reader?.passages,
+      );
+      choice = await Navigator.push<LibraryChoice>(
+        context,
+        MaterialPageRoute(
+          builder: (page) => NotebookPage(
+            index: view,
+            saved: saved,
+            initial: saved ? '' : _search.text,
+            activity: () => showActivity(page, _listening, _shelf.items),
+            player: _mini
+                ? (c) => _playerForPage(c) ?? const SizedBox.shrink()
+                : null,
+          ),
+        ),
+      );
+    } finally {
+      await index?.close();
+      if (mounted) setState(() => _managing = false);
+    }
+    if (!mounted) return;
+    if (choice == null) {
+      unawaited(_sync());
+      return;
+    }
+    if (_active(choice.item)) {
+      _session?.expand();
+      _session?.visit?.call(choice.target);
+      return;
+    }
+    _pendingVisit = choice;
+    await _readItem(choice.item);
+  }
+
+  void _destination(int index) {
+    if (index == 1 || index == 2) unawaited(_discover(index == 2));
+    if (index == 3) unawaited(showActivity(context, _listening, _shelf.items));
+  }
+
   Future<void> _readItem(
     ShelfItem item, {
     ReaderBook? opened,
@@ -781,6 +838,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       bool playNext = false, keepMini = false;
       while (next != null && mounted) {
         final current = next!;
+        final jump = identical(_pendingVisit?.item, current)
+            ? _pendingVisit?.target
+            : null;
+        _pendingVisit = null;
         next = null;
         final source = current.source;
         final provided = opened;
@@ -806,7 +867,10 @@ class _LibraryScreenState extends State<LibraryScreen>
             },
             playNext,
             keepMini,
-            playNext
+            jump,
+            jump != null
+                ? (jump.play ? ReaderMode.combined : ReaderMode.read)
+                : playNext
                 ? ReaderMode.combined
                 : mode ??
                       _listening.recent(current.id)?.mode ??
@@ -843,6 +907,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     ValueChanged<ShelfItem> advance,
     bool autoplay,
     bool keepMini,
+    LibraryJump? jump,
     ReaderMode mode,
   ) async {
     final local = await widget.library.progress(book);
@@ -902,6 +967,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         handoff: sync,
         initialTextPlace: savedText,
         initialMode: mode,
+        initialJump: jump,
         checkText: !planItem.canSync || !planItem.source!.entry.textPlaces
             ? null
             : () async {
@@ -1039,6 +1105,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           widget.library,
           _books,
           widget.appearance.value,
+          log: _listening,
         );
         if (action == 'save') {
           final saved = await FilePicker.saveFile(
@@ -1067,12 +1134,20 @@ class _LibraryScreenState extends State<LibraryScreen>
           selected.readAsByteStream().cast<List<int>>(),
         );
         if (!mounted) return;
+        await _listening.load();
+        if (!mounted) return;
+        final history = data.history;
+        final historyNote = history == null
+            ? ''
+            : _listening.accepts(history)
+            ? 'Activity totals will be merged. '
+            : 'Activity belongs to another installation and will be skipped to avoid double counting. ';
         final approved = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('Restore reading data?'),
             content: Text(
-              'Restore appearance, merge saved passages and replace ${data.positions.length} saved positions by book ID? ${data.details.isNotEmpty ? "Replace details and covers for ${data.details.length} editions and sync them when connected. " : ""}Your books and connections will stay on this device.',
+              'Restore appearance, merge saved passages and replace ${data.positions.length} saved positions by book ID? ${data.details.isNotEmpty ? "Replace details and covers for ${data.details.length} editions and sync them when connected. " : ""}${historyNote}Your books and connections will stay on this device.',
             ),
             actions: [
               TextButton(
@@ -1087,7 +1162,12 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
         );
         if (approved != true || !mounted) return;
-        await data.restore(widget.library, _books, widget.appearance);
+        await data.restore(
+          widget.library,
+          _books,
+          widget.appearance,
+          log: _listening,
+        );
         await _shelf.merge(_books, _remote, reload: true);
         note =
             'Reading data restored. Open the matching .abook files to resume.';
@@ -1285,6 +1365,8 @@ class _LibraryScreenState extends State<LibraryScreen>
           label: Text(title),
           style: TextButton.styleFrom(
             alignment: Alignment.centerLeft,
+            minimumSize: const Size(36, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             foregroundColor: colors.onSurfaceVariant,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           ),
@@ -1292,6 +1374,33 @@ class _LibraryScreenState extends State<LibraryScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_mini || MediaQuery.sizeOf(context).height < 780)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                onPressed: () => _discover(false),
+                tooltip: 'Discover',
+                icon: const Icon(Icons.manage_search_rounded),
+              ),
+              IconButton(
+                onPressed: () => _discover(true),
+                tooltip: 'Notebook',
+                icon: const Icon(Icons.bookmarks_outlined),
+              ),
+              IconButton(
+                onPressed: () => _destination(3),
+                tooltip: 'Activity',
+                icon: const Icon(Icons.insights_rounded),
+              ),
+            ],
+          )
+        else ...[
+          link('Discover', Icons.manage_search_rounded, () => _discover(false)),
+          link('Notebook', Icons.bookmarks_outlined, () => _discover(true)),
+          link('Activity', Icons.insights_rounded, () => _destination(3)),
+        ],
+        const Divider(height: 16),
         link(
           'Series',
           Icons.library_books_outlined,
@@ -1729,6 +1838,18 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ),
                   ),
                 ),
+                if (desk && !_sideNavigation) ...[
+                  IconButton(
+                    tooltip: 'Discover',
+                    onPressed: () => _discover(false),
+                    icon: const Icon(Icons.manage_search_rounded),
+                  ),
+                  IconButton(
+                    tooltip: 'Notebook',
+                    onPressed: () => _discover(true),
+                    icon: const Icon(Icons.bookmarks_outlined),
+                  ),
+                ],
                 if (_roomForActivity)
                   IconButton(
                     tooltip: _hideActivity
@@ -1767,7 +1888,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        SizedBox(height: desk ? 10 : 4),
         ShelfActivity(
           books: _shelf.items,
           log: _listening,
@@ -1776,12 +1897,16 @@ class _LibraryScreenState extends State<LibraryScreen>
               : () => showActivity(context, _listening, _shelf.items),
           onOffline: !_canManageQueue ? null : _offlineLibrary,
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: desk ? 12 : 8),
         Row(
           children: [
             Expanded(
               child: TextField(
                 controller: _search,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (q) {
+                  if (q.trim().isNotEmpty) unawaited(_discover(false));
+                },
                 onChanged: (_) => setState(() {
                   _selected = null;
                 }),
@@ -1805,6 +1930,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ),
               ),
             ),
+            if (_search.text.trim().isNotEmpty)
+              IconButton(
+                tooltip: 'Search inside books',
+                onPressed: () => _discover(false),
+                icon: const Icon(Icons.manage_search_rounded),
+              ),
             const SizedBox(width: 6),
             PopupMenuButton<String>(
               tooltip: 'Filter and sort',
@@ -1963,7 +2094,25 @@ class _LibraryScreenState extends State<LibraryScreen>
           offstage: reading,
           child: ExcludeFocus(
             excluding: reading,
-            child: HeroMode(enabled: !reading, child: _buildShelf(context)),
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(
+                  LogicalKeyboardKey.keyF,
+                  control: true,
+                  shift: true,
+                ): () =>
+                    _discover(false),
+                const SingleActivator(
+                  LogicalKeyboardKey.keyN,
+                  control: true,
+                ): () =>
+                    _discover(true),
+              },
+              child: Focus(
+                autofocus: true,
+                child: HeroMode(enabled: !reading, child: _buildShelf(context)),
+              ),
+            ),
           ),
         ),
         if (_activeReader != null)
@@ -2080,7 +2229,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         action('Prepare on this PC', Icons.auto_awesome, _prepare),
     ];
     return Scaffold(
-      bottomNavigationBar: _mini ? MiniPlayer(_session!) : null,
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_mini) MiniPlayer(_session!),
+          if (!desk && MediaQuery.viewInsetsOf(context).bottom == 0)
+            ShelfNavigation(index: 0, select: _destination),
+        ],
+      ),
       appBar: AppBar(
         title: Row(
           children: [
@@ -2126,6 +2282,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                 return;
               }
               switch (action) {
+                case 'discover':
+                case 'notebook':
+                  unawaited(_discover(action == 'notebook'));
                 case 'save':
                 case 'restore':
                 case 'export':
@@ -2149,6 +2308,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              if (_shelf.items.isNotEmpty) ...[
+                PopupMenuItem(
+                  value: 'discover',
+                  enabled: _canRead,
+                  child: const Text('Search inside all books'),
+                ),
+                PopupMenuItem(
+                  value: 'notebook',
+                  enabled: _canRead,
+                  child: const Text('Open Notebook'),
+                ),
+              ],
               PopupMenuItem(
                 value: 'activity',
                 enabled: !_locked,
@@ -2245,6 +2416,11 @@ class _LibraryScreenState extends State<LibraryScreen>
             child: LayoutBuilder(
               builder: (context, constraints) {
                 return CustomScrollView(
+                  // The phone's outer scroll offset can hide the entire desk
+                  // header after rotation. Each layout owns its scroll state.
+                  key: PageStorageKey<String>(
+                    desk ? 'reading-desk' : 'bookshelf',
+                  ),
                   slivers: [
                     if (_transfer ||
                         _batch ||
@@ -2310,7 +2486,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                       )
                     else if (_shelf.items.isNotEmpty) ...[
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+                        padding: EdgeInsets.fromLTRB(20, desk ? 10 : 0, 20, 4),
                         sliver: SliverToBoxAdapter(child: _controls(desk)),
                       ),
                       if (current == null)

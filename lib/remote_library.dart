@@ -244,7 +244,10 @@ class RemoteLibrary extends ChangeNotifier {
   RemoteServerConfig _validateServer(RemoteServerConfig server) =>
       RemoteServerConfig.fromJson(server.toJson(), connectIp: server.connectIp);
 
-  Future<void> _identity(HttpClient client, RemoteServerConfig server) async {
+  static Future<void> _identity(
+    HttpClient client,
+    RemoteServerConfig server,
+  ) async {
     final info = await RemoteTransport.json(client, server, [
       'v1',
       'info',
@@ -308,6 +311,10 @@ class RemoteLibrary extends ChangeNotifier {
       await _persist(
         _servers.where((server) => server.id != configId).toList(),
         catalogs,
+      );
+      await _trimIndex(
+        Directory(p.join(_directory.path, 'index')),
+        forget: crypto.sha256.convert(utf8.encode(configId)).toString(),
       );
       for (final bridge in _bridges.values.toList()) {
         await bridge.close();
@@ -589,6 +596,190 @@ class RemoteLibrary extends ChangeNotifier {
     return await _local(bookId) != null;
   });
 
+  static Future<ReaderBook> _manifest(
+    HttpClient client,
+    RemoteServerConfig server,
+    RemoteBookEntry entry,
+    String directory, {
+    File? cache,
+  }) async {
+    await _identity(client, server);
+    client.autoUncompress = true;
+    final manifest = await RemoteTransport.json(client, server, [
+      'v1',
+      'books',
+      entry.id,
+      entry.revision,
+      'manifest',
+    ], maximumBytes: 64 * 1024 * 1024);
+    final book = _validateManifest(manifest, entry, directory);
+    if (cache != null) {
+      try {
+        await cache.parent.create(recursive: true);
+        final tmp = File('${cache.path}.${remoteNonce()}.tmp');
+        try {
+          await tmp.writeAsString(jsonEncode(manifest));
+          if (await tmp.length() <= 64 * 1024 * 1024) {
+            await tmp.rename(cache.path);
+          }
+        } finally {
+          if (await tmp.exists()) await tmp.delete();
+        }
+      } on FileSystemException {
+        /* Cache is optional. */
+      }
+    }
+    return book;
+  }
+
+  static ReaderBook _validateManifest(
+    Map<String, dynamic> manifest,
+    RemoteBookEntry entry,
+    String directory,
+  ) {
+    final book = ReaderBook.fromJson(manifest, directory);
+    if (book.id != entry.id ||
+        book.title != entry.title ||
+        book.author != entry.author) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'The book manifest does not match its catalog. Refresh the catalog.',
+      );
+    }
+    final images = book.blocks
+        .where((block) => block.image != null)
+        .map((block) => block.image!);
+    if (entry.coverPath != null && !images.contains(entry.coverPath)) {
+      throw const RemoteLibraryException(
+        'protocol',
+        'The catalog cover is not referenced by the book.',
+      );
+    }
+    return book;
+  }
+
+  /// Discovery never commandeers the reader's media bridge. The cache is
+  /// scoped to this pairing and immutable revision, never a title or book ID alone.
+  Future<ReaderBook> indexBook(
+    RemoteServerConfig server,
+    RemoteBookEntry entry, {
+    bool forPlayback = false,
+  }) async {
+    _ensureOpen();
+    server = _validateServer(server);
+    entry = RemoteBookEntry.fromJson(entry.toJson());
+    final root = p.join(_directory.path, 'index');
+    final prefix = crypto.sha256.convert(utf8.encode(server.id)).toString();
+    final key = crypto.sha256.convert(
+      utf8.encode(
+        jsonEncode([
+          server.serverId,
+          entry.id,
+          entry.revision,
+          entry.syncManifest,
+        ]),
+      ),
+    );
+    final book = await compute(_loadIndex, (
+      server,
+      entry,
+      root,
+      '$prefix-$key.json',
+      forPlayback,
+    ));
+    _ensureOpen();
+    playbackSource[book] = (server: server, entry: entry);
+    return book;
+  }
+
+  static Future<ReaderBook> _loadIndex(
+    (RemoteServerConfig, RemoteBookEntry, String, String, bool) request,
+  ) async {
+    final (server, entry, root, name, forPlayback) = request;
+    final file = File(p.join(root, name));
+    final directory = p.join(p.dirname(root), 'metadata', server.id, entry.id);
+    if (await file.exists() && await file.length() <= 64 * 1024 * 1024) {
+      try {
+        final book = _validateManifest(
+          jsonDecode(await file.readAsString()),
+          entry,
+          directory,
+        );
+        try {
+          await file.setLastModified(DateTime.now());
+        } on FileSystemException {
+          /* Read-only cache. */
+        }
+        if (forPlayback) {
+          // Verify the pairing and immutable revision before streaming media.
+          final client = RemoteTransport.client();
+          try {
+            await _identity(client, server);
+            final response = await RemoteTransport.request(client, server, [
+              'v1',
+              'books',
+              entry.id,
+              entry.revision,
+              'manifest',
+            ], method: 'HEAD');
+            if (response.statusCode != HttpStatus.ok) {
+              if (response.statusCode == 405 || response.statusCode == 501) {
+                return await _manifest(client, server, entry, directory);
+              }
+              throw remoteHttpFailure(response.statusCode);
+            }
+          } finally {
+            client.close(force: true);
+          }
+        }
+        return book;
+      } on RemoteLibraryException {
+        rethrow;
+      } catch (_) {
+        /* Recover from an interrupted or damaged index. */
+      }
+    }
+    final client = RemoteTransport.client();
+    try {
+      final result = await _manifest(
+        client,
+        server,
+        entry,
+        directory,
+        cache: file,
+      );
+      await _trimIndex(Directory(root));
+      return result;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<void> _trimIndex(Directory root, {String? forget}) async {
+    try {
+      if (!await root.exists()) return;
+      final files = <(File, FileStat)>[];
+      await for (final f in root.list(followLinks: false)) {
+        if (f is File &&
+            RegExp(r'^[a-f0-9]{64}-[a-f0-9]{64}\.json$')
+                .hasMatch(p.basename(f.path))) {
+          files.add((f, await f.stat()));
+        }
+      }
+      files.sort((a, b) => b.$2.modified.compareTo(a.$2.modified));
+      var bytes = 0;
+      for (final (file, stat) in files) {
+        if (forget != null
+            ? p.basename(file.path).startsWith(forget)
+            : (bytes += stat.size) > 128 * 1024 * 1024) {
+          await file.delete();
+        }
+      }
+    } on FileSystemException {
+      /* Retry on the next index fill. */
+    }
+  }
+
   Future<ReaderBook> openBook(
     RemoteServerConfig server,
     RemoteBookEntry entry,
@@ -604,74 +795,41 @@ class RemoteLibrary extends ChangeNotifier {
       return local;
     }
     server = _validateServer(server);
-    final client = RemoteTransport.client();
-    try {
-      await _identity(client, server);
-      final manifest = await RemoteTransport.json(client, server, [
-        'v1',
-        'books',
-        entry.id,
-        entry.revision,
-        'manifest',
-      ], maximumBytes: 64 * 1024 * 1024);
-      final book = ReaderBook.fromJson(
-        manifest,
-        p.join(_directory.path, 'metadata', server.id, entry.id),
+    final book = await indexBook(server, entry, forPlayback: true);
+    _ensureOpen();
+    if (generation != _playbackGeneration) {
+      throw const RemoteLibraryException(
+        'cancelled',
+        'This playback request was replaced.',
       );
-      if (book.id != entry.id ||
-          book.title != entry.title ||
-          book.author != entry.author) {
-        throw const RemoteLibraryException(
-          'protocol',
-          'The book manifest does not match its catalog. Refresh the catalog.',
-        );
-      }
-      final images = book.blocks
-          .where((block) => block.image != null)
-          .map((block) => block.image!);
-      if (entry.coverPath != null && !images.contains(entry.coverPath)) {
-        throw const RemoteLibraryException(
-          'protocol',
-          'The catalog cover is not referenced by the book.',
-        );
-      }
-      _ensureOpen();
-      if (generation != _playbackGeneration) {
-        throw const RemoteLibraryException(
-          'cancelled',
-          'This playback request was replaced.',
-        );
-      }
-      for (final previous in _bridges.values.toList()) {
-        await previous.close();
-      }
-      _bridges.clear();
-      final bridge = await RemoteMediaBridge.open(server, entry, book);
-      if (_closed || generation != _playbackGeneration) {
-        await bridge.close();
-        throw const RemoteLibraryException(
-          'cancelled',
-          'This playback request was closed or replaced.',
-        );
-      }
-      final remote = ReaderBook(
-        id: book.id,
-        title: book.title,
-        author: book.author,
-        directory: book.directory,
-        blocks: book.blocks,
-        tracks: book.tracks,
-        cues: book.cues,
-        alignment: book.alignment,
-        mediaUris: bridge.mediaUris,
-        mediaErrors: bridge.errors,
-      );
-      _bridges[remote] = bridge;
-      playbackSource[remote] = (server: server, entry: entry);
-      return remote;
-    } finally {
-      client.close(force: true);
     }
+    for (final previous in _bridges.values.toList()) {
+      await previous.close();
+    }
+    _bridges.clear();
+    final bridge = await RemoteMediaBridge.open(server, entry, book);
+    if (_closed || generation != _playbackGeneration) {
+      await bridge.close();
+      throw const RemoteLibraryException(
+        'cancelled',
+        'This playback request was closed or replaced.',
+      );
+    }
+    final remote = ReaderBook(
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      directory: book.directory,
+      blocks: book.blocks,
+      tracks: book.tracks,
+      cues: book.cues,
+      alignment: book.alignment,
+      mediaUris: bridge.mediaUris,
+      mediaErrors: bridge.errors,
+    );
+    _bridges[remote] = bridge;
+    playbackSource[remote] = (server: server, entry: entry);
+    return remote;
   });
 
   Future<void> releasePlayback(ReaderBook book) async {

@@ -38,6 +38,36 @@ enum PassageInk {
       };
 }
 
+/// The server treats passage IDs as opaque. Retain the 43-character envelope
+/// and colour suffixes. A dated record contains a format marker, UTC epoch
+/// milliseconds and 174 random bits. Older IDs have no reliable creation date.
+class PassageId {
+  static final _pattern = RegExp(r'^DB23[0-9a-z]{9}[a-zA-Z0-9_-]{29}[BCDFH]$');
+  static bool ebook(String id) => id.endsWith('F') && _pattern.hasMatch(id);
+  static DateTime? created(String id) {
+    if (!_pattern.hasMatch(id)) return null;
+    final stamp = int.parse(id.substring(4, 13), radix: 36);
+    return DateTime.fromMillisecondsSinceEpoch(stamp);
+  }
+
+  static String make({
+    String? previous,
+    PassageInk? ink,
+    bool ebookMark = false,
+  }) {
+    final date = created(previous ?? '') ?? DateTime.now();
+    final stamp = date.millisecondsSinceEpoch.toRadixString(36).padLeft(9, '0');
+    final color = ink ?? PassageInk.ofId(previous ?? '');
+    // F is outside the possible last characters of a 32-byte base64url ID.
+    final suffix = ebookMark || ebook(previous ?? '')
+        ? 'F'
+        : color.tag.isEmpty
+        ? 'H'
+        : color.tag;
+    return 'DB23$stamp${remoteNonce().substring(0, 29)}$suffix';
+  }
+}
+
 enum PassageStatus { local, connected, pending, syncing }
 
 class PassageStore extends ChangeNotifier {
@@ -48,6 +78,38 @@ class PassageStore extends ChangeNotifier {
     for (final block in book.blocks) block.id: block.text.length,
   };
   Annotations _data = const Annotations.empty();
+  final _ebook = <Passage>{};
+  bool isBookmark(Passage mark) => !mark.highlight || _ebook.contains(mark);
+  String? bookmarkAt(Passage place) {
+    for (final e in _data.records.entries) {
+      final mark = e.value;
+      if (mark == null || !isBookmark(mark)) continue;
+      if (place.block != null
+          ? place.block == mark.block && place.start == mark.start
+          : mark.block == null &&
+                mark.track == place.track &&
+                mark.ms == place.ms) {
+        return e.key;
+      }
+    }
+    return null;
+  }
+
+  /// Save a short excerpt for context. Only the block and character offset
+  /// determine the location. No cue is needed, even in an untimed chapter.
+  Passage? page(int index, int offset) {
+    for (int i = index; i < book.blocks.length; i++) {
+      final b = book.blocks[i], text = b.text;
+      if (text.isEmpty) continue;
+      var start = i == index ? offset.clamp(0, text.length - 1) : 0;
+      if (start > 0 && text.codeUnitAt(start) & 0xfc00 == 0xdc00) start--;
+      var end = (start + 150).clamp(0, text.length);
+      if (end < text.length && text.codeUnitAt(end) & 0xfc00 == 0xdc00) end--;
+      return Passage(track: 0, ms: 0, block: b.id, start: start, end: end);
+    }
+    return null;
+  }
+
   final _inks = <Passage, PassageInk>{};
   PassageInk ink(Passage mark) => _inks[mark] ?? PassageInk.jade;
   final _byBlock = <String, List<Passage>>{};
@@ -120,9 +182,14 @@ class PassageStore extends ChangeNotifier {
     _data = data;
     _byBlock.clear();
     _inks.clear();
+    _ebook.clear();
     for (final item in data.records.entries) {
       final m = item.value;
       if (m != null && m.block != null) {
+        if (PassageId.ebook(item.key)) {
+          _ebook.add(m);
+          continue;
+        }
         (_byBlock[m.block!] ??= []).add(m);
         _inks[m] = PassageInk.ofId(item.key);
       }
@@ -159,9 +226,19 @@ class PassageStore extends ChangeNotifier {
     return task;
   }
 
-  Future<void> save(Passage mark, {String? replace, PassageInk? color}) async {
-    final ink = color ?? PassageInk.ofId(replace ?? '');
-    await _commit((data) => data.change(ink.newId(), mark, replace: replace));
+  Future<void> save(
+    Passage mark, {
+    String? replace,
+    PassageInk? color,
+    bool ebook = false,
+    String? restore,
+  }) async {
+    final id = PassageId.make(
+      previous: replace ?? restore,
+      ink: color,
+      ebookMark: ebook,
+    );
+    await _commit((data) => data.change(id, mark, replace: replace));
     unawaited(sync());
   }
 
@@ -170,7 +247,9 @@ class PassageStore extends ChangeNotifier {
     PassageInk color = PassageInk.jade,
   }) async {
     await _commit(
-      (data) => data.addAll({for (final mark in marks) color.newId(): mark}),
+      (data) => data.addAll({
+        for (final mark in marks) PassageId.make(ink: color): mark,
+      }),
     );
     unawaited(sync());
   }

@@ -13,6 +13,7 @@ import 'book.dart';
 import 'book_details.dart';
 import 'details_store.dart';
 import 'library.dart';
+import 'listening.dart';
 import 'reading_plan.dart';
 import 'plan_store.dart';
 
@@ -25,6 +26,7 @@ class ReadingBackup {
   final Map<String, Annotations> passages;
   final Map<String, BookDetails> details;
   final Map<String, ReadingPlan> plans;
+  final ActivityArchive? history;
   static final _key = RegExp(r'^[a-f0-9]{64}$');
   const ReadingBackup(
     this.preferences,
@@ -32,13 +34,15 @@ class ReadingBackup {
     this.passages = const {},
     this.details = const {},
     this.plans = const {},
+    this.history,
   ]);
 
   static Future<ReadingBackup> capture(
     BookLibrary library,
     List<ReaderBook> books,
-    ReaderPreferences preferences,
-  ) async {
+    ReaderPreferences preferences, {
+    ListeningLog? log,
+  }) async {
     // Opening progress also migrates older positions stored inside book folders.
     for (final book in books) {
       await library.progress(book);
@@ -67,6 +71,7 @@ class ReadingBackup {
       passages,
       await DetailsStore(library).capture(maxBytes),
       await PlanStore(library).capture(maxBytes),
+      await (log ?? ListeningLog(library.root)).archive(),
     );
   }
 
@@ -75,6 +80,7 @@ class ReadingBackup {
       jsonEncode({
         'format': 'dobooks-reading-1',
         'appearance': preferences.toJson(),
+        if (history != null) 'activity': history,
         if (details.isNotEmpty) 'details': details,
         if (plans.isNotEmpty) 'plans': plans,
         if (passages.isNotEmpty) 'passages': passages,
@@ -143,14 +149,16 @@ class ReadingBackup {
       saved,
       edits.map((k, v) => MapEntry(k, BookDetails.parse(v))),
       rawPlans.map((k, v) => MapEntry(k, ReadingPlan.parse(v))),
+      data['activity'] == null ? null : ActivityArchive.parse(data['activity']),
     );
   }
 
   Future<void> restore(
     BookLibrary library,
     List<ReaderBook> books,
-    AppearanceController appearance,
-  ) async {
+    AppearanceController appearance, {
+    ListeningLog? log,
+  }) async {
     for (final book in books) {
       final value = positions[book.id];
       if (value != null &&
@@ -200,6 +208,9 @@ class ReadingBackup {
     }
     for (final entry in positions.entries) {
       await library.savePosition(entry.key, entry.value);
+    }
+    if (history case final value?) {
+      await (log ?? ListeningLog(library.root)).restoreHistory(value);
     }
     await appearance.update(preferences);
     await appearance.flush();

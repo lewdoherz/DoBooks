@@ -89,11 +89,13 @@ class BookSearch {
   }
 
   (String, String, String) snippet(BookHit hit) {
+    // Saved passages can be opened before the first full-text query.
+    final text = _text;
     final a = _offsets[hit.first] + hit.start, b = _offsets[hit.last] + hit.end;
     int edge(int offset) {
       if (offset > 0 &&
-          offset < _text.length &&
-          _text.codeUnitAt(offset) & 0xfc00 == 0xdc00) {
+          offset < text.length &&
+          text.codeUnitAt(offset) & 0xfc00 == 0xdc00) {
         return offset - 1;
       }
       return offset;
@@ -106,14 +108,14 @@ class BookSearch {
     final gap = RegExp(r'\s', unicode: true);
     final first = edge(math.max(low, from - 18)),
         last = edge(math.min(high, to + 18));
-    while (from > first && !gap.hasMatch(_text[from - 1])) {
+    while (from > first && !gap.hasMatch(text[from - 1])) {
       from--;
     }
-    while (to < last && !gap.hasMatch(_text[to])) {
+    while (to < last && !gap.hasMatch(text[to])) {
       to++;
     }
     String part(int l, int r) =>
-        _text.substring(l, r).replaceAll(RegExp(r'\s+'), ' ');
+        text.substring(l, r).replaceAll(RegExp(r'\s+'), ' ');
     return (
       '${from > low ? '…' : ''}${part(from, a)}',
       b - a > 180 ? '${part(a, edge(a + 179))}…' : part(a, b),
