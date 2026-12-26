@@ -141,6 +141,8 @@ void main() {
       expect(find.text('Birch'), findsNothing);
       await tap(find.text('Series'));
       await tap(find.text('Forest'));
+      expect(find.text('Reading order'), findsOneWidget);
+      await tap(find.text('Show on shelf'));
       expect(find.text('Forest · #2.5'), findsOneWidget);
       await tap(find.text('Collections'));
       await tap(find.byTooltip('Edit collection'));

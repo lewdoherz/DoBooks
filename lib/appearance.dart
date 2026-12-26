@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-enum ReadingPalette { classic, sepia, ocean }
+enum ReadingPalette { classic, sepia, ocean, midnight, monochrome, oled }
 
 enum ReaderFont { system, serif, sans, mono }
 
@@ -46,7 +46,7 @@ class ReaderPreferences {
   final bool boldHighlight;
   final int highlightArgb;
   final HighlightRangeMode highlightRange;
-  final bool smartResume, autoplayNext, coverGrid, downloadNext;
+  final bool smartResume, autoplayNext, coverGrid, downloadNext, compactCovers;
   final TimelineMode timelineMode;
 
   const ReaderPreferences({
@@ -62,6 +62,7 @@ class ReaderPreferences {
     this.highlightRange = HighlightRangeMode.word,
     this.autoplayNext = false,
     this.coverGrid = true,
+    this.compactCovers = false,
     this.downloadNext = false,
     this.smartResume = true,
     this.timelineMode = TimelineMode.book,
@@ -80,6 +81,7 @@ class ReaderPreferences {
     HighlightRangeMode? highlightRange,
     bool? autoplayNext,
     bool? coverGrid,
+    bool? compactCovers,
     bool? downloadNext,
     bool? smartResume,
     TimelineMode? timelineMode,
@@ -96,6 +98,7 @@ class ReaderPreferences {
     highlightRange: highlightRange ?? this.highlightRange,
     autoplayNext: autoplayNext ?? this.autoplayNext,
     coverGrid: coverGrid ?? this.coverGrid,
+    compactCovers: compactCovers ?? this.compactCovers,
     downloadNext: downloadNext ?? this.downloadNext,
     smartResume: smartResume ?? this.smartResume,
     timelineMode: timelineMode ?? this.timelineMode,
@@ -145,6 +148,7 @@ class ReaderPreferences {
       ),
       autoplayNext: json['autoplayNext'] == true,
       coverGrid: json['coverGrid'] != false,
+      compactCovers: json['compactCovers'] == true,
       downloadNext: json['downloadNext'] == true,
       smartResume: json['smartResume'] != false,
       timelineMode: _enumValue(
@@ -169,6 +173,7 @@ class ReaderPreferences {
     'highlightRange': highlightRange.name,
     'autoplayNext': autoplayNext,
     'coverGrid': coverGrid,
+    'compactCovers': compactCovers,
     'downloadNext': downloadNext,
     'smartResume': smartResume,
     'timelineMode': timelineMode.name,
@@ -297,7 +302,7 @@ class ReaderPreferences {
       outline: dark ? const Color(0xff939196) : null,
       outlineVariant: dark ? const Color(0xff414144) : const Color(0xffdeded2),
     );
-    if (palette != ReadingPalette.classic) {
+    if (palette == ReadingPalette.sepia || palette == ReadingPalette.ocean) {
       final warm = palette == ReadingPalette.sepia;
       Color tone(int paper, int coffee, int mist, int ocean) =>
           Color(warm ? (dark ? coffee : paper) : (dark ? ocean : mist));
@@ -353,6 +358,64 @@ class ReaderPreferences {
         onSurfaceVariant: tone(0xff68533c, 0xffcdbda9, 0xff485d71, 0xffaec4d7),
         outline: tone(0xff8a7157, 0xffa58d79, 0xff708290, 0xff819aaf),
         outlineVariant: tone(0xffd8c5a3, 0xff544235, 0xffcbdbe6, 0xff32485e),
+      );
+    }
+    if (palette == ReadingPalette.midnight) {
+      colors = ColorScheme.fromSeed(
+        seedColor: const Color(0xffb08b52),
+        brightness: brightness,
+        primary: dark ? const Color(0xffefd39c) : const Color(0xff734d17),
+        onPrimary: dark ? const Color(0xff352203) : Colors.white,
+        primaryContainer: dark
+            ? const Color(0xff403a30)
+            : const Color(0xffffe9bf),
+        onPrimaryContainer: dark
+            ? const Color(0xffffe5b6)
+            : const Color(0xff422906),
+        surface: dark ? const Color(0xff0c1423) : const Color(0xfff6f8fe),
+        surfaceContainerLowest: dark ? const Color(0xff080f1e) : Colors.white,
+        surfaceContainerLow: dark
+            ? const Color(0xff131f34)
+            : const Color(0xffeaf0fa),
+        surfaceContainer: dark
+            ? const Color(0xff1b2a43)
+            : const Color(0xffe1e9f4),
+        surfaceContainerHigh: dark
+            ? const Color(0xff22334e)
+            : const Color(0xffd9e4f3),
+        surfaceContainerHighest: dark
+            ? const Color(0xff2b3d57)
+            : const Color(0xffcfdcec),
+        onSurface: dark ? const Color(0xfff4efe3) : const Color(0xff141e33),
+        onSurfaceVariant: dark
+            ? const Color(0xffbdc9df)
+            : const Color(0xff364461),
+        outlineVariant: dark
+            ? const Color(0xff35435c)
+            : const Color(0xffc7d1e2),
+      );
+    }
+    if (palette == ReadingPalette.monochrome) {
+      colors = ColorScheme.fromSeed(
+        seedColor: Colors.grey,
+        brightness: brightness,
+        dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+      );
+    }
+    if (palette == ReadingPalette.oled && dark) {
+      colors = colors.copyWith(
+        surface: Colors.black,
+        surfaceContainerLowest: Colors.black,
+        surfaceContainerLow: const Color(0xff0c0e0e),
+        surfaceContainer: const Color(0xff101415),
+        surfaceContainerHigh: const Color(0xff151b1c),
+        surfaceContainerHighest: const Color(0xff202829),
+        primary: const Color(0xff8ee4c3),
+        onPrimary: const Color(0xff003829),
+        primaryContainer: const Color(0xff13352a),
+        onPrimaryContainer: const Color(0xffb7f6da),
+        onSurface: const Color(0xffeff6f3),
+        onSurfaceVariant: const Color(0xffbecbc6),
       );
     }
     return ThemeData(

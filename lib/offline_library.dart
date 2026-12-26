@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import 'bookshelf.dart';
+import 'offline_rules.dart';
+import 'storage_page.dart';
+import 'appearance.dart';
 import 'remote_library.dart';
 import 'unified_shelf.dart';
 
@@ -90,8 +93,10 @@ class OfflineQueue extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> run() async {
+  bool automatic = false;
+  Future<void> run({Future<bool> Function(ShelfItem)? allowAutomatic}) async {
     if (running || _disposed || selected.isEmpty) return;
+    automatic = allowAutomatic != null;
     final pending = selected.where(eligible).toList();
     total = pending.length;
     finished = 0;
@@ -103,7 +108,8 @@ class OfflineQueue extends ChangeNotifier {
         active = book;
         _changed();
         if (_cancelled || _disposed) break;
-        if (finished == 0) await persist();
+        if (allowAutomatic != null && !await allowAutomatic(book)) break;
+        if (!automatic && finished == 0) await persist();
         if (_cancelled || _disposed) break;
         final src = book.source!;
         // Cancellation can arrive while the library is still checking
@@ -124,6 +130,7 @@ class OfflineQueue extends ChangeNotifier {
             _changed();
             await Future<void>.delayed(const Duration(seconds: 2));
             if (_cancelled || _disposed) break;
+            if (allowAutomatic != null && !await allowAutomatic(book)) break;
             retrying = false;
             _changed();
             if (_cancelled || _disposed) break;
@@ -142,7 +149,11 @@ class OfflineQueue extends ChangeNotifier {
       error = 'Download stopped. Check the connection and available storage.';
     } finally {
       try {
-        await persist();
+        if (automatic) {
+          selected.clear();
+        } else {
+          await persist();
+        }
       } catch (_) {
         error ??= 'Could not save the pending download list.';
       }
@@ -184,6 +195,9 @@ class OfflineLibraryPage extends StatefulWidget {
     required this.remote,
     required this.books,
     this.sharedQueue,
+    this.storage,
+    this.appearance,
+    this.playing,
     this.miniPlayer,
     this.collection,
     this.series,
@@ -192,6 +206,9 @@ class OfflineLibraryPage extends StatefulWidget {
   final List<ShelfItem> books;
   final String? collection, series;
   final OfflineQueue? sharedQueue;
+  final DeviceStorage? storage;
+  final AppearanceController? appearance;
+  final String? playing;
   final Widget? miniPlayer;
   @override
   State<OfflineLibraryPage> createState() => _OfflineState();
@@ -200,6 +217,44 @@ class OfflineLibraryPage extends StatefulWidget {
 class _OfflineState extends State<OfflineLibraryPage> {
   late final queue =
       widget.sharedQueue ?? OfflineQueue(widget.remote, widget.books);
+  bool _saving = false;
+  Future<void> _toggle(String id, {bool group = false}) async {
+    final device = widget.storage!;
+    if (_saving || queue.running) return;
+    setState(() => _saving = true);
+    try {
+      await device.save(device.rules.toggle(id, group: group));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save offline settings.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _storage() async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StoragePage(
+          storage: widget.storage!,
+          books: widget.books,
+          playing: widget.playing,
+          appearance: widget.appearance!,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (changed == true) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(() {});
+  }
+
   final _sizes = <String, Future<int>>{};
   Future<int> _installedSize(String path) async {
     var bytes = 0;
@@ -244,12 +299,17 @@ class _OfflineState extends State<OfflineLibraryPage> {
     final visible = widget.books
         .where(
           (b) => switch (group.kind) {
-            'Series' => b.details.series == group.label,
+            'Series' =>
+              b.details.series.toLowerCase() == group.label.toLowerCase(),
             'Collection' => b.details.contains(group.label),
             _ => true,
           },
         )
         .toList();
+    final rules = widget.storage?.rules;
+    final groupKey = group == all
+        ? OfflineRules.all
+        : OfflineRules.groupId(group.kind, group.label);
     final choices = visible.where(queue.eligible).toList();
     final allSelected = choices.every(queue.selected.contains);
     final available = visible.where(queue.ready).length;
@@ -282,7 +342,17 @@ class _OfflineState extends State<OfflineLibraryPage> {
       },
       child: Scaffold(
         bottomNavigationBar: widget.miniPlayer,
-        appBar: AppBar(title: const Text('Offline library')),
+        appBar: AppBar(
+          title: const Text('Offline library'),
+          actions: [
+            if (rules != null && widget.appearance != null)
+              IconButton(
+                tooltip: 'Storage and downloads',
+                onPressed: running || _saving ? null : _storage,
+                icon: const Icon(Icons.tune_rounded),
+              ),
+          ],
+        ),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -412,6 +482,50 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                     ),
                                 ],
                               ),
+                              if (rules != null) ...[
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    if (visible.any((b) => b.source != null))
+                                      TextButton.icon(
+                                        onPressed:
+                                            running ||
+                                                _saving ||
+                                                widget.storage!.invalid
+                                            ? null
+                                            : () => _toggle(
+                                                groupKey,
+                                                group: true,
+                                              ),
+                                        icon: Icon(
+                                          rules.groups.contains(groupKey)
+                                              ? Icons.push_pin
+                                              : Icons.push_pin_outlined,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          rules.groups.contains(groupKey)
+                                              ? 'Unpin ${group == all ? "library" : group.kind.toLowerCase()}'
+                                              : 'Keep ${group == all ? "library" : group.kind.toLowerCase()} offline',
+                                        ),
+                                      ),
+                                    TextButton.icon(
+                                      onPressed: running || _saving
+                                          ? null
+                                          : _storage,
+                                      icon: const Icon(
+                                        Icons.storage_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Storage'),
+                                    ),
+                                  ],
+                                ),
+                                if (rules.groups.contains(groupKey))
+                                  const Text(
+                                    'New books in this group will download automatically.',
+                                  ),
+                              ],
                               const SizedBox(height: 8),
                             ],
                           );
@@ -472,20 +586,52 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                            trailing: ready
-                                ? Icon(
-                                    Icons.offline_pin_rounded,
-                                    color: colors.primary,
-                                  )
-                                : allowed
-                                ? Checkbox(
-                                    value: selected,
-                                    onChanged: running
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (rules != null &&
+                                    b.source != null &&
+                                    !b.ambiguous &&
+                                    !b.differentEdition)
+                                  IconButton(
+                                    tooltip: rules.matchesGroup(b)
+                                        ? 'Kept by group'
+                                        : rules.pinned(b)
+                                        ? 'Unpin book'
+                                        : 'Keep offline',
+                                    onPressed:
+                                        running ||
+                                            _saving ||
+                                            rules.matchesGroup(b) ||
+                                            widget.storage!.invalid
                                         ? null
-                                        : (v) => queue.toggle([b], v == true),
-                                  )
-                                : const Icon(Icons.info_outline_rounded),
-                            onTap: allowed && !running
+                                        : () => _toggle(downloadId(b)),
+                                    icon: Icon(
+                                      rules.pinned(b)
+                                          ? Icons.push_pin_rounded
+                                          : Icons.push_pin_outlined,
+                                      color: rules.pinned(b)
+                                          ? colors.primary
+                                          : null,
+                                    ),
+                                  ),
+                                ready
+                                    ? Icon(
+                                        Icons.offline_pin_rounded,
+                                        color: colors.primary,
+                                      )
+                                    : allowed
+                                    ? Checkbox(
+                                        value: selected,
+                                        onChanged: running
+                                            ? null
+                                            : (v) =>
+                                                  queue.toggle([b], v == true),
+                                      )
+                                    : const Icon(Icons.info_outline_rounded),
+                              ],
+                            ),
+                            onTap: allowed && !running && !_saving
                                 ? () => queue.toggle([b], !selected)
                                 : null,
                           ),

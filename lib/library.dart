@@ -11,6 +11,7 @@ import 'package:file_picker/file_picker.dart' show PlatformFile;
 import 'package:flutter/services.dart';
 
 import 'book.dart';
+import 'download_info.dart';
 import 'package_bounds.dart';
 
 const importReserveBytes = 64 * 1024 * 1024;
@@ -91,6 +92,7 @@ class BookLibrary {
   Future<ReaderBook> importPackage(
     String path, {
     String? expectedBookId,
+    String? downloadKey,
     int? maximumExpandedBytes,
     bool Function()? isCancelled,
   }) {
@@ -98,6 +100,7 @@ class BookLibrary {
       (_) => _importWithSpaceCheck(
         path,
         expectedBookId,
+        downloadKey,
         maximumExpandedBytes,
         isCancelled,
       ),
@@ -112,6 +115,7 @@ class BookLibrary {
   Future<ReaderBook> _importWithSpaceCheck(
     String path,
     String? expectedBookId,
+    String? downloadKey,
     int? maximumExpandedBytes,
     bool Function()? isCancelled,
   ) async {
@@ -128,6 +132,7 @@ class BookLibrary {
         root.path,
         requests.sendPort,
         expectedBookId,
+        downloadKey,
         maximumExpandedBytes,
       ).run,
     );
@@ -314,6 +319,22 @@ class BookLibrary {
         return result;
       });
 
+  Future<bool> removeVerifiedDownload(
+    String id,
+    String key,
+    bool Function() idle,
+  ) => _progressOperation(() async {
+    _progressFile(id);
+    final folder = Directory(p.join(root.path, id));
+    if (!idle() || !await DownloadInfo.matches(folder, key) || !idle()) {
+      return false;
+    }
+    // Device progress and annotations live outside this directory. Older
+    // folders without a matching receipt never reach this point.
+    await folder.delete(recursive: true);
+    return true;
+  });
+
   /// Remove only the local copy, preserving source-independent playback state.
   Future<void> removeBook(String id) => _progressOperation(() async {
     await _migrateProgress(id);
@@ -328,13 +349,14 @@ class BookLibrary {
 class _PackageImportJob {
   final String source, root;
   final SendPort requests;
-  final String? expectedBookId;
+  final String? expectedBookId, downloadKey;
   final int? maximumExpandedBytes;
   const _PackageImportJob(
     this.source,
     this.root,
     this.requests,
     this.expectedBookId,
+    this.downloadKey,
     this.maximumExpandedBytes,
   );
   Future<ReaderBook> run() => _importPackage(
@@ -342,6 +364,7 @@ class _PackageImportJob {
     root,
     requests,
     expectedBookId,
+    downloadKey,
     maximumExpandedBytes,
   );
 }
@@ -362,6 +385,7 @@ Future<ReaderBook> _importPackage(
   String root,
   SendPort requests,
   String? expectedBookId,
+  String? downloadKey,
   int? maximumExpandedBytes,
 ) async {
   final staging = await Directory(root).createTemp('.import-');
@@ -421,7 +445,8 @@ Future<ReaderBook> _importPackage(
       if (name == 'book.json' && zip.uncompressedSize > 64 * 1024 * 1024) {
         throw const FormatException('Book manifest exceeds 64 MiB.');
       }
-      if (name.toLowerCase() == 'progress.json' ||
+      if (name.toLowerCase().split('/').first == DownloadInfo.marker ||
+          name.toLowerCase() == 'progress.json' ||
           name.toLowerCase() == 'progress.json.tmp' ||
           name.toLowerCase() == '.device-import-cancel' ||
           name.toLowerCase().startsWith('.device-import-cancel/')) {
@@ -510,6 +535,12 @@ Future<ReaderBook> _importPackage(
       return saved;
     }
     await _importBoundary(requests, -1);
+    if (await cancellation.exists()) {
+      throw const FileSystemException('Book import cancelled.');
+    }
+    if (downloadKey != null) {
+      await DownloadInfo.stamp(staging, downloadKey);
+    }
     if (await cancellation.exists()) {
       throw const FileSystemException('Book import cancelled.');
     }

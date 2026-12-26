@@ -16,12 +16,15 @@ import 'bookshelf.dart';
 import 'book_details.dart';
 import 'book_page.dart';
 import 'catalog_search.dart';
+import 'catalog_page.dart';
+import 'shelf_catalog.dart';
 import 'detail_editor.dart';
 import 'branding.dart';
 import 'library.dart';
 import 'listening.dart';
 import 'listening_panel.dart';
 import 'offline_library.dart';
+import 'offline_rules.dart';
 import 'shelf_activity.dart';
 import 'preparation.dart';
 import 'reader.dart';
@@ -267,8 +270,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (remote == null) return;
     if (_shelf.refreshing) return;
     await _shelf.refresh(remote, _books, _changed);
+    unawaited(_dates.observe(_shelf.items));
     _syncListening();
-    unawaited(_cacheNext());
+    unawaited(_cacheNext(cleanup: true));
   }
 
   void _syncListening() {
@@ -324,6 +328,10 @@ class _LibraryScreenState extends State<LibraryScreen>
     setState(() => _busy = true);
     await _refresh();
     if (!mounted) return;
+    if (queue.automatic && queue.error == null) {
+      unawaited(_sync());
+      return;
+    }
     _message(
       queue.error ??
           (queue.selected.isEmpty
@@ -333,7 +341,11 @@ class _LibraryScreenState extends State<LibraryScreen>
     unawaited(_sync());
   }
 
-  Future<void> _offlineLibrary() async {
+  Future<void> _offlineLibrary({
+    String? withSeries,
+    bool selectGroup = false,
+    String? withCollection,
+  }) async {
     if (!_canManageQueue) return;
     setState(() => _managing = true);
     try {
@@ -345,7 +357,17 @@ class _LibraryScreenState extends State<LibraryScreen>
         _message('Could not open the offline library.');
         return;
       }
+      await _storage.load();
+      if (!mounted) return;
       final queue = _queue(remote);
+      if (selectGroup && withSeries != null) {
+        queue.toggle(
+          queue.books.where(
+            (b) => b.details.series.toLowerCase() == withSeries.toLowerCase(),
+          ),
+          true,
+        );
+      }
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
@@ -354,8 +376,13 @@ class _LibraryScreenState extends State<LibraryScreen>
             miniPlayer: _playerForPage(page),
             books: queue.books,
             remote: remote,
-            collection: _collection,
-            series: _series,
+            storage: _storage,
+            appearance: widget.appearance,
+            playing: _session?.item.id,
+            collection: withSeries == null
+                ? (withCollection ?? _collection)
+                : null,
+            series: withCollection == null ? (withSeries ?? _series) : null,
           ),
         ),
       );
@@ -380,6 +407,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       final books = await widget.library.books();
       if (!mounted) return;
       await _shelf.merge(books, _remote, reload: true);
+      unawaited(_dates.observe(_shelf.items));
       if (mounted) {
         setState(() {
           _books = books;
@@ -402,55 +430,119 @@ class _LibraryScreenState extends State<LibraryScreen>
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String? _prefetched;
+  late final _storage = DeviceStorage(widget.library);
   bool _prefetching = false;
-  Future<void> _cacheNext() async {
-    if (!mounted ||
-        !_foreground ||
-        _busy ||
-        _managing ||
-        _transfer ||
-        _batch ||
-        _prefetching ||
-        !widget.appearance.value.downloadNext ||
-        _downloads?.selected.isNotEmpty == true) {
-      return;
-    }
-    final current =
-        _session?.item ??
-        _shelf.items
-            .where((b) => b.key == _shelf.recent && b.started)
-            .firstOrNull;
-    final target = current == null
-        ? _shelf.queue.where(_shelf.eligibleNext).firstOrNull
-        : _shelf.following(current);
-    final source = target?.source;
-    if (source == null ||
-        target == null ||
-        target.local != null ||
-        source.entry.revision == _prefetched) {
+  DateTime? _pauseAutomatic;
+  Future<void> _cacheNext({bool cleanup = false}) async {
+    bool ready() =>
+        mounted &&
+        _foreground &&
+        !_busy &&
+        !_managing &&
+        !_transfer &&
+        !_batch &&
+        _remote != null;
+    if (_prefetching || !ready() || _downloads?.selected.isNotEmpty == true) {
       return;
     }
     _prefetching = true;
     try {
-      if (!await widget.library.suitableForDownload()) return;
-      if (!mounted ||
-          !_foreground ||
-          _busy ||
-          _managing ||
-          _transfer ||
-          _batch ||
-          !widget.appearance.value.downloadNext ||
-          !_shelf.items.contains(target) ||
-          _remote == null) {
+      await _storage.load();
+      if (!ready() || _storage.invalid) return;
+      final rules = _storage.rules;
+      final smart = widget.appearance.value.downloadNext;
+      final playing = _session?.item;
+      final current = playing == null
+          ? _shelf.items
+                .where((b) => b.key == _shelf.recent && b.started)
+                .firstOrNull
+          : _shelf.live(playing);
+      if (cleanup &&
+          rules.cleanupDays > 0 &&
+          !_shelf.offline &&
+          !_opening &&
+          !_shelf.refreshing) {
+        final now = DateTime.now();
+        final candidates = _shelf.items
+            .where(
+              (b) => b.reconciled && rules.expired(b, now) && _storage.clean(b),
+            )
+            .toList();
+        if (candidates.isNotEmpty) {
+          setState(() => _busy = true);
+          var removed = 0;
+          try {
+            for (final b in candidates) {
+              if (await _storage.release(
+                b,
+                () =>
+                    mounted &&
+                    _foreground &&
+                    !_opening &&
+                    !_managing &&
+                    !_transfer &&
+                    !_shelf.refreshing &&
+                    _shelf.items.contains(b),
+              )) {
+                removed++;
+              }
+            }
+          } finally {
+            if (mounted && removed > 0) {
+              await _refresh();
+              _message(
+                'Cleared $removed finished ${removed == 1 ? "download" : "downloads"}.',
+              );
+            } else if (mounted) {
+              setState(() => _busy = false);
+            }
+          }
+        }
+      }
+      if (!ready() ||
+          _pauseAutomatic?.isAfter(DateTime.now()) == true ||
+          (!smart && rules.pins.isEmpty && rules.groups.isEmpty)) {
         return;
       }
-      _prefetched = source.entry.revision;
+      final targets = rules.targets(_shelf, current, smart: smart);
+      if (targets.isEmpty || !await _storage.automaticNetwork()) return;
+      var room = rules.limit;
+      if (room != 0) {
+        final stats = await StorageSnapshot.scan(widget.library, _shelf.items);
+        if (!stats.complete) return;
+        room -= stats.used;
+      }
+      if (!ready() ||
+          _downloads?.selected.isNotEmpty == true ||
+          _storage.rules != rules) {
+        return;
+      }
+      final wanted = <ShelfItem>[];
+      for (final item in targets) {
+        if (!_shelf.items.contains(item)) return;
+        final bytes = item.source!.entry.expandedBytes;
+        if (rules.limit > 0 && room < bytes) continue;
+        room -= bytes;
+        wanted.add(item);
+      }
+      if (wanted.isEmpty) return;
       final q = _queue(_remote!);
-      q.toggle([target], true);
-      await q.run();
+      q.toggle(wanted, true);
+      await q.run(
+        allowAutomatic: (book) async =>
+            mounted &&
+            _foreground &&
+            _storage.rules == rules &&
+            (rules.pinned(book) || widget.appearance.value.downloadNext) &&
+            await _storage.automaticNetwork(),
+      );
+      if (q.finished < q.total) {
+        _pauseAutomatic = DateTime.now().add(
+          Duration(minutes: q.error == null ? 30 : 5),
+        );
+      }
     } catch (_) {
-      // Automatic transfers are optional. Manual download is always available.
+      _pauseAutomatic = DateTime.now().add(const Duration(minutes: 5));
     } finally {
       _prefetching = false;
     }
@@ -936,10 +1028,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       await _connect();
       await _shelf.suspend();
       if (!mounted) return;
+      await _storage.load();
+      if (!mounted) return;
       final chosen = await Navigator.push<SyncSource>(
         context,
         MaterialPageRoute(
           builder: (page) => RemoteLibrariesScreen(
+            pinned: (String id) =>
+                _storage.invalid ||
+                _shelf.items.any((b) => b.id == id && _storage.rules.pinned(b)),
             selectBook: (server, entry) =>
                 Navigator.pop<SyncSource>(page, (server: server, entry: entry)),
             library: widget.library,
@@ -1083,6 +1180,54 @@ class _LibraryScreenState extends State<LibraryScreen>
     _changed();
   }
 
+  double? _deskWidth;
+  bool get _sideNavigation =>
+      useReadingDesk(context) &&
+      !_hideRail &&
+      MediaQuery.sizeOf(context).width >= 960 &&
+      MediaQuery.sizeOf(context).height >= 650 &&
+      MediaQuery.textScalerOf(context).scale(14) <= 17;
+  Widget _deskLinks() {
+    final colors = Theme.of(context).colorScheme;
+    Widget link(String title, IconData icon, VoidCallback? open) =>
+        TextButton.icon(
+          onPressed: open,
+          icon: Icon(icon, size: 19),
+          label: Text(title),
+          style: TextButton.styleFrom(
+            alignment: Alignment.centerLeft,
+            foregroundColor: colors.onSurfaceVariant,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        link(
+          'Series',
+          Icons.library_books_outlined,
+          () => _explore(BrowseKind.series),
+        ),
+        link(
+          'Authors',
+          Icons.person_outline,
+          () => _explore(BrowseKind.author),
+        ),
+        link(
+          'Narrators',
+          Icons.mic_none_rounded,
+          () => _explore(BrowseKind.narrator),
+        ),
+        link(
+          'Downloads',
+          Icons.offline_pin_outlined,
+          _canManageQueue ? _offlineLibrary : null,
+        ),
+        const Divider(height: 22),
+      ],
+    );
+  }
+
   bool _hideRail = false;
   String? _collection, _series;
 
@@ -1118,12 +1263,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (!_shelf.items.contains(item)) {
         throw const FormatException('The shelf changed. Open this book again.');
       }
+      await _storage.load();
+      if (!mounted) return;
       while (mounted) {
         final current = item;
         final target = await Navigator.push<DetailTarget>(
           context,
           MaterialPageRoute(
             builder: (page) => BookPage(
+              storage: _storage,
               miniPlayer: _playerForPage(page),
               book: current,
               onPlan: current.canPlan ? () => _status(page, current) : null,
@@ -1158,7 +1306,11 @@ class _LibraryScreenState extends State<LibraryScreen>
       case DetailAction.collection:
         _showGroup(collection: target.group);
       case DetailAction.series:
-        _showGroup(series: target.group);
+        await _explore(BrowseKind.series, name: target.group);
+      case DetailAction.author:
+        await _explore(BrowseKind.author, name: target.book.author);
+      case DetailAction.narrator:
+        await _explore(BrowseKind.narrator, name: target.book.details.narrator);
       case DetailAction.compare:
         break;
     }
@@ -1208,7 +1360,51 @@ class _LibraryScreenState extends State<LibraryScreen>
     });
   }
 
-  void _browse(bool series) => _organize(() async {
+  late final _dates = ShelfDates(widget.library.root);
+  Future<void> _explore(BrowseKind kind, {String? name}) async {
+    BrowsePick? result;
+    await _organize(() async {
+      await _dates.observe(_shelf.items);
+      if (!mounted) return;
+      final group = name == null
+          ? null
+          : catalog(_shelf, kind)
+                .where((g) => g.name.toLowerCase() == name.toLowerCase())
+                .firstOrNull;
+      result = await Navigator.push<BrowsePick>(
+        context,
+        MaterialPageRoute(
+          builder: (page) => group == null
+              ? CatalogPage(
+                  shelf: _shelf,
+                  kind: kind,
+                  mini: _playerForPage(page),
+                )
+              : GroupPage(
+                  shelf: _shelf,
+                  group: group,
+                  mini: _playerForPage(page),
+                ),
+        ),
+      );
+    });
+    final choice = result;
+    if (!mounted || choice == null) return;
+    final b = _shelf.live(choice.book);
+    if (b == null) return;
+    switch (choice.action) {
+      case BrowseAction.read:
+        await _readItem(b);
+      case BrowseAction.details:
+        await _details(b);
+      case BrowseAction.filterSeries:
+        _showGroup(series: choice.group);
+      case BrowseAction.downloadSeries:
+        await _offlineLibrary(withSeries: choice.group, selectGroup: true);
+    }
+  }
+
+  void _collections() => _organize(() async {
     final books = ShelfItem.filter(
       _shelf.items,
       '',
@@ -1218,14 +1414,17 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
     final result = await showDialog<GroupChoice>(
       context: context,
-      builder: (_) => ShelfGroups(books: books, series: series),
+      builder: (_) => ShelfGroups(books: books, series: false),
     );
     if (result == null || !mounted) return;
     if (!result.edit) {
-      _showGroup(
-        collection: series ? null : result.name,
-        series: series ? result.name : null,
-      );
+      if (result.name == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_explore(BrowseKind.smart));
+        });
+      } else {
+        _showGroup(collection: result.name);
+      }
       return;
     }
     final update = await showDialog<CollectionChange>(
@@ -1284,7 +1483,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 12),
         textStyle: Theme.of(context).textTheme.labelLarge,
       );
-      if (text == 'Favorites' && narrow) {
+      if (text == 'Favorites' &&
+          (narrow || MediaQuery.sizeOf(context).width < 600)) {
         return IconButton(
           tooltip: text,
           onPressed: action,
@@ -1316,15 +1516,33 @@ class _LibraryScreenState extends State<LibraryScreen>
           button(
             Icons.collections_bookmark_outlined,
             'Collections',
-            () => _browse(false),
+            _collections,
             active: _collection != null,
           ),
+          if (!_sideNavigation)
+            button(
+              Icons.library_books_outlined,
+              'Series',
+              () => _explore(BrowseKind.series),
+              active: _series != null,
+            ),
+          if (!_sideNavigation)
+            button(
+              Icons.person_outline_rounded,
+              'Authors',
+              () => _explore(BrowseKind.author),
+            ),
           button(
-            Icons.library_books_outlined,
-            'Series',
-            () => _browse(true),
-            active: _series != null,
+            Icons.auto_awesome_outlined,
+            'Smart collections',
+            () => _explore(BrowseKind.smart),
           ),
+          if (!_sideNavigation)
+            button(
+              Icons.mic_none_rounded,
+              'Narrators',
+              () => _explore(BrowseKind.narrator),
+            ),
         ],
       ),
     );
@@ -1363,7 +1581,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     final possible = ShelfItem.duplicateItems(_shelf.items).length;
     final inlineGroups =
         desk &&
-        MediaQuery.sizeOf(context).width >= 820 &&
+        (_sideNavigation || MediaQuery.sizeOf(context).width >= 1150) &&
         MediaQuery.textScalerOf(context).scale(14) <= 17;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1514,7 +1732,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
               ],
             ),
-            if (inlineGroups) ...[const SizedBox(width: 12), _groups()],
+            if (inlineGroups) ...[
+              const SizedBox(width: 12),
+              Flexible(flex: 2, child: _groups()),
+            ],
           ],
         ),
         if (!inlineGroups) ...[const SizedBox(height: 6), _groups()],
@@ -1661,6 +1882,17 @@ class _LibraryScreenState extends State<LibraryScreen>
         visible.firstOrNull;
     final others = visible.where((b) => b != current).toList();
     final showGrid = widget.appearance.value.coverGrid;
+    final smallGrid = widget.appearance.value.compactCovers;
+    final screen = MediaQuery.sizeOf(context).width;
+    final columns =
+        (screen >= 540 ? 3 : 2) +
+        (smallGrid &&
+                screen >= 360 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 17
+            ? 1
+            : 0);
+    final maxRail = (screen * .33).clamp(210.0, 385.0);
+    final deskWidth = (_deskWidth ?? screen * .25).clamp(205.0, maxRail);
     final ordered = _shelf.queue;
     final suggestion = current != null && ordered.isEmpty
         ? _shelf.nextVolume(current)
@@ -1970,14 +2202,49 @@ class _LibraryScreenState extends State<LibraryScreen>
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (!_hideRail)
+                              if (!_hideRail) ...[
                                 DeskRail(
+                                  width: deskWidth,
+                                  navigation: _sideNavigation
+                                      ? _deskLinks()
+                                      : null,
                                   books: visible,
                                   selected: current,
                                   onSelect: (value) {
                                     setState(() => _selected = value.key);
                                   },
                                 ),
+                                if (screen >= 920)
+                                  MouseRegion(
+                                    cursor: SystemMouseCursors.resizeColumn,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onDoubleTap: () =>
+                                          setState(() => _deskWidth = null),
+                                      onHorizontalDragUpdate: (e) => setState(
+                                        () => _deskWidth =
+                                            (deskWidth + e.delta.dx).clamp(
+                                              205.0,
+                                              maxRail,
+                                            ),
+                                      ),
+                                      child: SizedBox(
+                                        width: 10,
+                                        child: Center(
+                                          child: Container(
+                                            height: 38,
+                                            width: 3,
+                                            decoration: BoxDecoration(
+                                              color: colors.outlineVariant,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                               Expanded(
                                 child: SingleChildScrollView(
                                   padding: EdgeInsets.all(rail ? 16 : 22),
@@ -2000,8 +2267,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                         : () => _edit(current, star: true),
                                     onCollection: (name) =>
                                         _showGroup(collection: name),
-                                    onSeries: () => _showGroup(
-                                      series: current.details.series,
+                                    onSeries: () => _explore(
+                                      BrowseKind.series,
+                                      name: current.details.series,
                                     ),
                                     onOpen: !_canRead
                                         ? null
@@ -2033,8 +2301,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   : () => _edit(current, star: true),
                               onCollection: (name) =>
                                   _showGroup(collection: name),
-                              onSeries: () =>
-                                  _showGroup(series: current.details.series),
+                              onSeries: () => _explore(
+                                BrowseKind.series,
+                                name: current.details.series,
+                              ),
                               onOpen: !_canRead
                                   ? null
                                   : () => _readItem(current),
@@ -2050,9 +2320,42 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   Expanded(
                                     child: Text(
                                       'On your shelf',
-                                      style: theme.textTheme.titleLarge,
+                                      style: theme.textTheme.titleLarge
+                                          ?.copyWith(
+                                            fontFamily: 'ReaderSerif',
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                     ),
                                   ),
+                                  if (showGrid &&
+                                      screen >= 360 &&
+                                      MediaQuery.textScalerOf(context)
+                                              .scale(14) <=
+                                          17)
+                                    IconButton(
+                                      tooltip: smallGrid
+                                          ? 'Larger covers'
+                                          : 'Smaller covers',
+                                      icon: Icon(
+                                        smallGrid
+                                            ? Icons.zoom_in
+                                            : Icons.zoom_out,
+                                      ),
+                                      onPressed: () async {
+                                        try {
+                                          await widget.appearance.update(
+                                            widget.appearance.value.copyWith(
+                                              compactCovers: !smallGrid,
+                                            ),
+                                          );
+                                          _changed();
+                                        } catch (_) {
+                                          _message(
+                                            'Could not save the cover size.',
+                                          );
+                                        }
+                                      },
+                                    ),
                                   IconButton(
                                     tooltip: showGrid
                                         ? 'List view'
@@ -2087,13 +2390,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                             sliver: SliverGrid.builder(
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: width >= 540 ? 3 : 2,
+                                    crossAxisCount: columns,
                                     crossAxisSpacing: 18,
                                     mainAxisSpacing: 20,
                                     mainAxisExtent:
-                                        (width - 58) /
-                                            (width >= 540 ? 3 : 2) *
-                                            1.25 +
+                                        (width - 40 - 18 * (columns - 1)) /
+                                            columns *
+                                            1.37 +
                                         MediaQuery.textScalerOf(context)
                                             .scale(100),
                                   ),

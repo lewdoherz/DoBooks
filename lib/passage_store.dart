@@ -206,7 +206,18 @@ class PassageStore extends ChangeNotifier {
         final incoming = Annotations.parse(result);
         await _commit((data) => data.merge(incoming), local: false);
       } while (_dirty);
-      status = PassageStatus.connected;
+      final synced = jsonEncode(_data);
+      if (_data.records.isNotEmpty) {
+        try {
+          await File('${_file.path}.synced').writeAsString(
+            sha256.convert(utf8.encode(synced)).toString(),
+            flush: true,
+          );
+        } on FileSystemException {
+          // Cleanup remains disabled for this edition without a receipt.
+        }
+      }
+      status = _dirty ? PassageStatus.pending : PassageStatus.connected;
     } catch (_) {
       status = PassageStatus.pending;
     } finally {

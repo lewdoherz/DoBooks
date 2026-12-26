@@ -311,12 +311,20 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                         Builder(
                           builder: (context) {
                             final selected = preferences.palette == option;
+                            final night =
+                                option == ReadingPalette.midnight ||
+                                option == ReadingPalette.oled;
                             final swatch = preferences
                                 .copyWith(palette: option)
-                                .theme(theme.brightness)
+                                .theme(
+                                  night ? Brightness.dark : theme.brightness,
+                                )
                                 .colorScheme;
                             final label = switch (option) {
-                              ReadingPalette.classic => 'Classic',
+                              ReadingPalette.classic => 'Parchment',
+                              ReadingPalette.midnight => 'Midnight',
+                              ReadingPalette.monochrome => 'Monochrome',
+                              ReadingPalette.oled => 'OLED',
                               ReadingPalette.sepia => 'Sepia',
                               ReadingPalette.ocean => 'Ocean',
                             };
@@ -337,7 +345,12 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                                 ),
                                 child: InkWell(
                                   onTap: () => _change(
-                                    preferences.copyWith(palette: option),
+                                    preferences.copyWith(
+                                      palette: option,
+                                      themeMode: night
+                                          ? ThemeMode.dark
+                                          : preferences.themeMode,
+                                    ),
                                   ),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(

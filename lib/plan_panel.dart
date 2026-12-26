@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
@@ -328,10 +326,8 @@ class _QueuePageState extends State<QueuePage> {
                             ),
                             SwitchListTile(
                               title: const Text('Download the next book'),
-                              subtitle: Text(
-                                Platform.isAndroid
-                                    ? 'On Wi-Fi while DoBooks is open.'
-                                    : 'While DoBooks is open on this PC.',
+                              subtitle: const Text(
+                                'Choose how many books to keep ahead in Offline library → Storage.',
                               ),
                               value: settings.downloadNext,
                               onChanged: busy

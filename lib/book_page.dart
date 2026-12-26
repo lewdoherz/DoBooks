@@ -2,12 +2,21 @@ import 'package:flutter/material.dart';
 
 import 'book_details.dart';
 import 'bookshelf.dart';
+import 'offline_rules.dart';
 import 'catalog_panel.dart';
 import 'catalog_search.dart';
 import 'timeline.dart';
 import 'unified_shelf.dart';
 
-enum DetailAction { read, download, compare, collection, series }
+enum DetailAction {
+  read,
+  download,
+  compare,
+  collection,
+  series,
+  author,
+  narrator,
+}
 
 typedef DetailTarget = ({DetailAction action, ShelfItem book, String? group});
 
@@ -29,8 +38,10 @@ class BookPage extends StatefulWidget {
     this.miniPlayer,
     this.onPlan,
     this.onQueue,
+    this.storage,
   });
   final Widget? miniPlayer;
+  final DeviceStorage? storage;
   final Future<void> Function()? onPlan, onQueue;
   final ShelfItem book;
   final List<ShelfItem> books;
@@ -151,20 +162,31 @@ class _BookPageState extends State<BookPage> {
           ),
         ),
         if (book.author.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 7),
-            child: Text(
-              book.author,
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: colors.onSurfaceVariant,
+          InkWell(
+            onTap: busy ? null : () => _go(DetailAction.author),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                book.author,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: colors.primary,
+                  decoration: TextDecoration.underline,
+                  decorationColor: colors.primary.withValues(alpha: .25),
+                ),
               ),
             ),
           ),
         if (d.narrator.isNotEmpty)
-          Text(
-            'Read by ${d.narrator}',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
+          InkWell(
+            onTap: busy ? null : () => _go(DetailAction.narrator),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Text(
+                'Read by ${d.narrator}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.primary,
+                ),
+              ),
             ),
           ),
       ],
@@ -214,6 +236,40 @@ class _BookPageState extends State<BookPage> {
                 onPressed: busy ? null : () => _go(DetailAction.download),
                 icon: const Icon(Icons.download_rounded),
                 label: const Text('Download'),
+              ),
+            if (widget.storage case final device?
+                when book.source != null && book.canPlan && !device.invalid)
+              OutlinedButton.icon(
+                icon: Icon(
+                  device.rules.pinned(book)
+                      ? Icons.push_pin
+                      : Icons.push_pin_outlined,
+                ),
+                label: Text(
+                  device.rules.matchesGroup(book)
+                      ? 'Kept by group'
+                      : device.rules.pinned(book)
+                      ? 'Unpin book'
+                      : 'Keep offline',
+                ),
+                onPressed: busy || device.rules.matchesGroup(book)
+                    ? null
+                    : () => _changePlan(() async {
+                        await device.save(
+                          device.rules.toggle(downloadId(book)),
+                        );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                device.rules.pinned(book)
+                                    ? 'Pinned on this device. Downloads follow your storage settings.'
+                                    : 'Pin removed. Existing downloads are kept.',
+                              ),
+                            ),
+                          );
+                        }
+                      }),
               ),
           ],
         ),

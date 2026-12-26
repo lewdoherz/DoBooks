@@ -27,9 +27,11 @@ class RemoteLibrariesScreen extends StatefulWidget {
     this.selectBook,
     this.openSavedLibrary = false,
     this.connection,
+    this.pinned,
   });
 
   final bool openSavedLibrary;
+  final bool Function(String id)? pinned;
   final RemoteLibrary? connection;
   final BookLibrary library;
   final AppearanceController appearance;
@@ -415,6 +417,16 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
           await _remote!.downloadBook(server, entry);
         }, success: 'Download complete. This book is available offline.');
       case 'remove':
+        if (widget.pinned?.call(entry.id) == true) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'This copy is protected. Check your pins in Offline library first.',
+              ),
+            ),
+          );
+          return;
+        }
         if (await _confirm(
           'Remove local copy?',
           'The downloaded book is deleted from this device. Reading position is kept. The server copy is not changed.',

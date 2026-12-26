@@ -38,7 +38,9 @@ class ShelfItem {
   final RemoteLibrary? remote;
   ReadingProgress progress;
   SyncState? status;
+  bool reconciled = false;
   String? lastDevice;
+  int addedAt = 0;
   int savedAt = 0;
   List<int>? durations;
   late final Future<File?> artwork = source == null || local != null
@@ -553,6 +555,7 @@ class UnifiedShelf {
         item.progress = old.progress;
         item.status = old.status;
         item.lastDevice = old.lastDevice;
+        item.addedAt = old.addedAt;
         item.savedAt = old.savedAt;
         item.durations ??= old.durations;
       } else {
@@ -674,6 +677,7 @@ class UnifiedShelf {
         await sync.flush();
         if (!current()) return;
         item.status = sync.status.value;
+        item.reconciled = item.status == SyncState.synced;
         item.lastDevice = sync.lastDevice;
         item.savedAt = sync.savedAt;
         if (item.status == SyncState.offline) failed = true;

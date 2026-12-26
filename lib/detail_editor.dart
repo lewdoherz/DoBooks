@@ -592,7 +592,18 @@ class ShelfGroups extends StatelessWidget {
     }
     return AlertDialog(
       insetPadding: const EdgeInsets.all(12),
-      title: Text(series ? 'Series' : 'Collections'),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(series ? 'Series' : 'Collections'),
+          if (!series)
+            TextButton.icon(
+              onPressed: () => choose(null),
+              icon: const Icon(Icons.auto_awesome_outlined),
+              label: const Text('Smart collections'),
+            ),
+        ],
+      ),
       content: groups.isEmpty
           ? Text(
               series

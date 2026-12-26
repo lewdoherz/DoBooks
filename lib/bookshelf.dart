@@ -502,7 +502,11 @@ class DeskRail extends StatelessWidget {
     required this.books,
     required this.selected,
     required this.onSelect,
+    this.width,
+    this.navigation,
   });
+  final double? width;
+  final Widget? navigation;
   final List<ShelfItem> books;
   final ShelfItem selected;
   final ValueChanged<ShelfItem> onSelect;
@@ -516,18 +520,42 @@ class DeskRail extends StatelessWidget {
       color: colors.surfaceContainerLow,
       child: SafeArea(
         child: SizedBox(
-          width: (MediaQuery.sizeOf(context).width * .29).clamp(213.0, 312.0),
+          width:
+              width ??
+              (MediaQuery.sizeOf(context).width * .29).clamp(213.0, 312.0),
           child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(10, 16, 10, 22),
             itemCount: items.length + 1,
             itemBuilder: (context, i) {
               if (i == 0) {
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(13, 8, 8, 18),
-                  child: Text(
-                    'My library',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ?navigation,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 8, 14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'My library',
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontFamily: 'ReaderSerif',
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 19,
+                                  ),
+                            ),
+                          ),
+                          Text(
+                            '${items.length}',
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(color: colors.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 );
               }
               final book = items[i - 1];
@@ -773,13 +801,13 @@ class ContinueBook extends StatelessWidget {
                     Row(
                       children: [
                         Transform.rotate(
-                          angle: -.04,
+                          angle: wide ? -.027 : -.04,
                           child: SizedBox(
                             width: compact
                                 ? 64
                                 : wide
-                                ? 108
-                                : 86,
+                                ? 116
+                                : 95,
                             child: FittedBox(child: ShelfCover(book: book)),
                           ),
                         ),

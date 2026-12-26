@@ -176,6 +176,26 @@ class CoverTile extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
                     child: FittedBox(child: ShelfCover(book: book)),
                   ),
+                  if (book.local != null)
+                    Positioned(
+                      left: 2,
+                      bottom: 5,
+                      child: Tooltip(
+                        message: 'Available offline',
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: colors.surface,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.offline_pin_rounded,
+                            size: 15,
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                    ),
                   Positioned(
                     right: 0,
                     top: 0,

@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'book.dart';
 import 'branding.dart';
 import 'library.dart';
+import 'download_info.dart';
 import 'remote_cover.dart';
 import 'remote_media.dart';
 import 'remote_models.dart';
@@ -770,6 +771,12 @@ class RemoteLibrary extends ChangeNotifier {
           'An incomplete local copy already exists. Remove that copy before downloading again.',
         );
       }
+      if (!await DownloadInfo.fits(library.root, entry.expandedBytes)) {
+        throw const RemoteLibraryException(
+          'storage',
+          'This book exceeds your device limit. Open Offline library → Storage to change it.',
+        );
+      }
       await _identity(client, server);
       _checkCancelled();
       await partial.parent.create(recursive: true);
@@ -927,6 +934,11 @@ class RemoteLibrary extends ChangeNotifier {
       final book = await library.importPackage(
         partial.path,
         expectedBookId: entry.id,
+        downloadKey: DownloadInfo.key(
+          server.serverId,
+          entry.id,
+          entry.revision,
+        ),
         maximumExpandedBytes: entry.expandedBytes,
         isCancelled: () => _cancelled || _closed,
       );

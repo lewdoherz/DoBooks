@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.19.0 Preview** adds a shared Up Next queue, optional automatic series playback and reading statuses. See the [0.19.0 notes](RELEASE_0.19.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.20.0 Preview** adds device-specific offline rules, series, author and narrator pages, smart collections and more shelf layouts and palettes. See the [0.20.0 notes](RELEASE_0.20.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.19.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.20.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -37,6 +37,16 @@ On a phone, use the pencil on a book. On a tablet or PC, select a book in **Read
 - **Choose cover** imports an image from your device. **Use original cover** and **Reset text to original** work independently. Save changes to apply your edits.
 
 These changes stay separate from the original book, audio, timing and reading position. Use **Library tools → Back up reading data** to include book details and custom covers in the portable JSON file. Keep this file private. A matching 0.14.0 library server with progress sync enabled shares edits with paired devices. See [library organization and sync](REMOTE_LIBRARY.md#book-details-and-collections).
+
+## Browse your library
+
+Select **Series**, **Authors** or **Narrators**. On a phone scroll the shortcuts under search sideways. On wide desks look in the left sidebar. Tap the author or narrator in book details to go directly to their page. Book titles open details and the play buttons open the reader.
+
+A series page shows the proportion of finished books, numbers, offline copies and remaining recorded time when known. Check any gaps between whole volumes or repeated numbers in **Edit book details**. **Download series** selects eligible missing volumes in Offline library so you can review the size and confirm. **Show on shelf** filters the main library to that series.
+
+Open **Collections → Smart collections** for eight live views. Continue reading, Want to read and Available offline use your current library state. Unfinished series shows remaining titles in series you have started. Highly rated collects four and five star books. Short listens uses a known duration up to four hours. Recently finished uses recorded finish dates from the last 30 days. Recently added uses the first time this device saw an edition, with the local manifest date as a starting point for local books.
+
+Use the grid and list icons on the phone shelf. At supported widths the magnifying glass switches between large and compact covers. On larger desks drag the library divider to resize or double-click to reset. Use the sidebar button beside **Reading desk** to collapse the library.
 
 ## Workflow
 
@@ -74,7 +84,7 @@ At the end of the last recording, DoBooks offers the first eligible queued title
 
 Tap a book's status to choose **Follow progress**, **Want to read**, **Currently reading**, **On hold**, **Finished** or **Abandoned**. You can also rate the book from one to five stars and see finish dates. Changing status preserves your position. Mark a book **Currently reading** for a reread to record another finish. Matching editions share these changes and queue order on a 0.19.0 server with progress sync. If edits conflict, open the status and choose which version to keep.
 
-**Download the next book** in **Up Next** can fetch the next eligible title while DoBooks is open. Android checks for Wi-Fi before starting a download. Windows uses the current connection. Both automatic options start off and are set separately on each device.
+**Download the next book** in **Up Next** and **Keep Up Next offline** under Storage control the same option. Automatic downloads and autoplay start off. Set them separately on each device.
 
 ### Mini-player and device handoff
 
@@ -96,7 +106,17 @@ Offline changes stay on this device until the library reconnects. Open the shelf
 
 Open **Offline library** on the shelf or in **Library tools**. Pick individual books or choose a collection or series and **Select all**. To download the whole library, select all under **All books**. Selections carry over between groups. Review the total size and press **Download**. Choose **Keep downloading on shelf** to browse or read. Downloads continue while DoBooks is running. A network failure gets one automatic retry.
 
-The queue checks space, verifies each package and installs the book before moving on. Installed books and ambiguous editions are skipped. **Stop downloads** leaves completed books in place. If interrupted, retry the remaining selection. After a restart, reopen Offline library to review and resume the remaining selection. It also shows the disk space used by your installed copies. Finishing a book keeps its download. Go to **Filter and sort → On device** to read without a connection. The audio, ebook and illustrations are saved together.
+The queue checks space, verifies each package and installs the book before moving on. Installed books and ambiguous editions are skipped. **Stop downloads** leaves completed books in place. If interrupted, retry the remaining selection. After a restart, reopen Offline library to review and resume the remaining selection. It also shows the disk space used by your installed copies. By default finishing a book keeps its download. Go to **Filter and sort → On device** to read without a connection. The audio, ebook and illustrations are saved together.
+
+### Offline settings for each device
+
+Pin a title with **Keep offline** in book details or the pin icon in Offline library. Choose any series, collection or **All books** and select **Keep series offline**, **Keep collection offline** or **Keep library offline** to include future additions. Group pins follow the group name across your paired libraries on this device. If you rename a group, update its pin. Individual pins follow the selected server edition. Unpinning keeps installed books.
+
+Under **Offline library → Storage**, set **Books ahead** to one, two or three. Turn on **Keep Up Next offline** to fill those slots from the queue, then from the last title's numbered series. An installed title counts as one slot. Pinned groups download independently. Keep DoBooks in the foreground. On Android **Start only on Wi-Fi** is on by default and checks the network at the start of each automatic transfer and retry. It does not interrupt a running transfer if the network changes. Manual downloads and Windows use the current connection.
+
+**Installed book limit** includes imported books when deciding whether another download fits. The app checks free space separately for downloading and unpacking. Reducing the limit keeps existing books. Storage lists installed books by size. Verified downloads can be removed individually when unpinned, closed and synchronized.
+
+**Remove finished downloads** defaults to Never. Choose a delay from one to 30 days to release verified copies after a successful shelf sync. DoBooks checks each download against its installation receipt. It excludes original imports, older downloads without a receipt, altered folders, pinned and queued titles, active playback and editions with unresolved reading changes. The online copy and personal reading data stay in place. No server upgrade is needed from 0.19.0.
 
 ### Find and revisit a passage
 
@@ -128,7 +148,7 @@ The [Fast implementation notes](worker/fast/README.md) describe build tools, ups
 
 Tap **Aa** in the library or reader. The **Page** tab controls the theme, typography and audio timeline. The **Highlight** tab previews the highlight range, style and color. Changes apply immediately and are saved on this device.
 
-- **Classic**, **Sepia** or **Ocean** palette with **System**, **Light** or **Dark** theme.
+- Choose **Parchment** (formerly Classic), **Sepia**, **Ocean**, **Midnight**, **Monochrome** or **OLED**. Midnight and OLED select Dark mode. You can still switch to **System**, **Light** or **Dark**.
 - System font, PT Serif, PT Sans, or IBM Plex Mono, with a **14–40** font-size range and compact, regular or relaxed line spacing. New installations start with PT Serif and a honey-colored word highlight. Existing saved fonts and colors are preserved.
 - **Reading width:** **Standard** keeps the existing centered column and margins, **Wide** expands the column, and **Full width** uses the available window width with small edge padding. This applies in both windowed and fullscreen reading; narrow screens retain their existing padding.
 - **Highlight style:** Background, Underline, Text color, or No color. Color styles offer presets or a custom `#RRGGBB` color, with contrast adjustment where necessary. Dark mode shades the chosen background color to keep the spoken words white. Switching back to light mode restores the original highlight color.
@@ -181,9 +201,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.19.0/DoBooks-0.19.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.20.0/DoBooks-0.20.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.19.0/DoBooks-Preview-0.19.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.20.0/DoBooks-Preview-0.20.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
