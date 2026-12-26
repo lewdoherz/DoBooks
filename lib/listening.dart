@@ -4,6 +4,14 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+
+import 'listening_data.dart';
+import 'remote_library.dart';
+import 'remote_media.dart';
+import 'unified_shelf.dart';
+
+part 'listening_sync.dart';
 
 /// Reconcile monotonic elapsed time with actual audio movement. Count time
 /// spent listening, even on a replay, but never the distance of a seek.
@@ -72,9 +80,9 @@ String listeningDuration(int ms) {
   return '${minutes ~/ 60} hr ${minutes % 60} min';
 }
 
-/// One device, local calendar days, hashed IDs. Never derive usage from a
+/// Local counters and other devices' totals stay separate. Never derive usage from a
 /// synced resume point or copy personal listening history into a book.
-class ListeningLog {
+class ListeningLog extends ChangeNotifier {
   ListeningLog(Directory library)
     : file = File('${library.parent.path}/listening-v1.json');
   final File file;
@@ -83,6 +91,36 @@ class ListeningLog {
   Future<void> _writes = Future.value();
   int _version = 0, _saved = 0;
   bool failed = false;
+  final _others = <String, Map<String, int>>{};
+  final _scopes = <String, String>{};
+  String? _device, _goalScope;
+  int _goal = 0, _goalVersion = 0;
+  bool _pendingGoal = false, _busy = false;
+  int get goal => _goal;
+  bool get pendingGoal => _pendingGoal;
+  bool goalConflict = false;
+  ListeningStatus status = ListeningStatus.local;
+  void Function()? onGoalChanged;
+
+  Future<void> setGoal(int minutes) async {
+    await load();
+    _goal = listeningNumber(minutes, 1440);
+    _pendingGoal = true;
+    goalConflict = false;
+    _version++;
+    notifyListeners();
+    await flush();
+    onGoalChanged?.call();
+  }
+
+  int goalDays(DateTime now) => goal == 0
+      ? 0
+      : List.generate(
+          7,
+          (i) => calendarDay(now, i),
+        ).where((date) => day(date) >= goal * 60000).length;
+
+  void _syncChanged() => notifyListeners();
 
   Future<void> load() => _ready ??= _read();
 
@@ -95,6 +133,22 @@ class ListeningLog {
           raw['schema'] != 1 ||
           raw['days'] is! Map) {
         throw const FormatException();
+      }
+      if (raw['device'] != null) _device = listeningDevice(raw['device']);
+      _goal = listeningNumber(raw['goal'] ?? 0, 1440);
+      _goalVersion = listeningNumber(raw['goalVersion'] ?? 0);
+      _pendingGoal = raw['pendingGoal'] == true;
+      _goalScope = raw['goalScope'] as String?;
+      if (raw['otherDevices'] != null) {
+        for (final row in listeningMap(raw['otherDevices']).entries) {
+          if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(row.key)) {
+            throw const FormatException();
+          }
+          final record = listeningMap(row.value);
+          _scopes[row.key] = record['scope'] as String;
+          _others[row.key] = listeningDays(record['days'], combined: true);
+        }
+        if (_others.isNotEmpty) status = ListeningStatus.cached;
       }
       final loaded = <String, Map<String, int>>{};
       for (final day in (raw['days'] as Map).entries) {
@@ -139,16 +193,21 @@ class ListeningLog {
       group[key] = (group[key] ?? 0) + amount;
     }
 
+    final before = _days[dayKey(end)]?[key] ?? 0;
     append(end, today);
     append(calendarDay(end, 1), ms - today);
     _version++;
+    if (before ~/ 1000 != (before + today) ~/ 1000 || ms != today) {
+      notifyListeners();
+    }
   }
 
   int day(DateTime time, {String? key}) {
-    final data = _days[dayKey(time)];
-    if (data == null) return 0;
-    if (key != null) return data[key] ?? 0;
-    return data.values.fold<int>(0, (a, b) => a + b);
+    final date = dayKey(time);
+    final data = _days[date];
+    if (key != null) return (data?[key] ?? 0) + (_others[key]?[date] ?? 0);
+    return (data?.values.fold<int>(0, (a, b) => a + b) ?? 0) +
+        _others.values.fold<int>(0, (sum, days) => sum + (days[date] ?? 0));
   }
 
   Map<String, int> totals() {
@@ -157,6 +216,11 @@ class ListeningLog {
       for (final e in d.entries) {
         result[e.key] = (result[e.key] ?? 0) + e.value;
       }
+    }
+    for (final entry in _others.entries) {
+      result[entry.key] =
+          (result[entry.key] ?? 0) +
+          entry.value.values.fold<int>(0, (a, b) => a + b);
     }
     return result;
   }
@@ -179,7 +243,19 @@ class ListeningLog {
       try {
         await file.parent.create(recursive: true);
         final temp = File('${file.path}.tmp');
-        final raw = jsonEncode({'schema': 1, 'days': _days});
+        final raw = jsonEncode({
+          'schema': 1,
+          'days': _days,
+          'device': _device,
+          'goal': goal,
+          'goalScope': _goalScope,
+          'goalVersion': _goalVersion,
+          'pendingGoal': _pendingGoal,
+          'otherDevices': {
+            for (final e in _others.entries)
+              e.key: {'scope': _scopes[e.key], 'days': e.value},
+          },
+        });
         if (raw.length > 16 * 1024 * 1024) throw const FormatException();
         await temp.writeAsString(raw, flush: true);
         await temp.rename(file.path);

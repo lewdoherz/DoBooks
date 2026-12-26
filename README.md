@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.16.0 Preview** adds a full-screen listening view, Android lock-screen controls, Windows media keys, flexible sleep timers and device-local listening statistics. See the [0.16.0 notes](RELEASE_0.16.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.17.0 Preview** shares listening statistics and daily goals across paired devices. Bookshelf and Reading desk now show today's progress and let you download books by collection, series or library. See the [0.17.0 notes](RELEASE_0.17.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.16.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.17.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -66,7 +66,19 @@ Open **More reader options → Now listening** or tap the headphones on larger s
 
 Open **Listening statistics** from **Library tools**, **More reader options** or the chart in **Now listening**. See today, the past seven days, your streak, all-time totals and time by book. Replaying a passage counts again. A minute of playback at double speed counts as one minute. Pauses, buffering and skipped audio add no time.
 
-History starts with this version. Daily listening totals use the device calendar and hashed book IDs in `listening-v1.json` beside the books folder. They stay on this device and are separate from portable book backups and VPS reading position sync.
+### Daily goals and listening history
+
+Tap **Today** or **Daily goal** on Bookshelf or Reading desk. In **Listening statistics**, use the plus or pencil button to choose a preset, enter a custom target of 1–1440 minutes or turn it off. The ring shows today's progress. The seven-day view counts days that met the current target. Your streak counts consecutive days with listening activity, including a streak through yesterday if you have yet to listen today.
+
+DoBooks keeps the original 0.16.0 journal. With a 0.17.0 personal server running `--sync-progress`, each paired device automatically shares its daily totals for matched editions and its goal. This includes earlier recorded time for those book IDs. Books unique to this device stay local. If you pair several servers, the first saved library handles the goal. Each device groups listening by its own calendar date. Two devices playing at the same time each contribute listening time.
+
+Offline changes stay on this device until the library reconnects. Open the shelf or tap its connection status to refresh. If a goal was changed on another device while you were offline, DoBooks shows the newer server goal and lets you edit it again. Older servers still support local goals and history. Portable reading-data exports exclude the device's listening journal.
+
+### Download an offline library
+
+Open **Offline library** on the shelf or in **Library tools**. Pick individual books or choose a collection or series and **Select all**. To download the whole library, select all under **All books**. Selections carry over between groups. Review the total size and press **Download**. Keep the page open while downloading.
+
+The queue checks space, verifies each package and installs the book before moving on. Installed books and ambiguous editions are skipped. **Stop downloads** leaves completed books in place. If interrupted, retry the remaining selection. After reopening, select the group again to pick up the missing books. Go to **Filter and sort → On device** to read without a connection. The audio, ebook and illustrations are saved together.
 
 ### Find and revisit a passage
 
@@ -151,9 +163,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.16.0/DoBooks-0.16.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.17.0/DoBooks-0.17.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.16.0/DoBooks-Preview-0.16.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.17.0/DoBooks-Preview-0.17.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

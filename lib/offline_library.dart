@@ -1,0 +1,459 @@
+import 'package:flutter/material.dart';
+
+import 'bookshelf.dart';
+import 'remote_library.dart';
+import 'unified_shelf.dart';
+
+/// Downloads are installs, one at a time. Never remove earlier installs if
+/// the device runs out of space or the next book is interrupted.
+class OfflineQueue extends ChangeNotifier {
+  OfflineQueue(this.remote, this.books);
+  final RemoteLibrary remote;
+  final List<ShelfItem> books;
+  final completed = <ShelfItem>{};
+  final selected = <ShelfItem>{};
+  ShelfItem? active;
+  String? error;
+  bool _cancelled = false, _disposed = false;
+  int total = 0, finished = 0;
+  bool get running => active != null;
+  bool ready(ShelfItem b) => b.local != null || completed.contains(b);
+  bool eligible(ShelfItem b) =>
+      !ready(b) && b.source != null && !b.differentEdition && !b.ambiguous;
+  int get packageBytes =>
+      selected.fold(0, (n, b) => n + b.source!.entry.packageBytes);
+  int get expandedBytes =>
+      selected.fold(0, (n, b) => n + b.source!.entry.expandedBytes);
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void toggle(Iterable<ShelfItem> items, bool include) {
+    if (running) return;
+    error = null;
+    total = 0;
+    if (include) {
+      selected.addAll(items.where(eligible));
+    } else {
+      selected.removeAll(items);
+    }
+    _changed();
+  }
+
+  Future<void> run() async {
+    if (running || _disposed || selected.isEmpty) return;
+    final pending = selected.where(eligible).toList();
+    total = pending.length;
+    finished = 0;
+    _cancelled = false;
+    error = null;
+    try {
+      for (final book in pending) {
+        if (_cancelled || _disposed) break;
+        active = book;
+        _changed();
+        if (_cancelled || _disposed) break;
+        final src = book.source!;
+        // Cancellation can arrive while the library is still checking
+        // for a local copy, before it exposes the transfer handle.
+        void cancelPending() {
+          if (_cancelled && remote.download?.bookId == book.id) {
+            remote.cancelDownload();
+          }
+        }
+
+        remote.addListener(cancelPending);
+        try {
+          await remote.downloadBook(src.server, src.entry);
+        } finally {
+          remote.removeListener(cancelPending);
+        }
+        completed.add(book);
+        selected.remove(book);
+        finished++;
+      }
+    } on RemoteLibraryException catch (e) {
+      if (!_cancelled) error = '${active!.title} · ${e.message}';
+    } catch (_) {
+      error = 'Download stopped. Check the connection and available storage.';
+    } finally {
+      active = null;
+      _changed();
+    }
+  }
+
+  void stop() {
+    if (!running || _cancelled) return;
+    _cancelled = true;
+    remote.cancelDownload();
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    stop();
+    super.dispose();
+  }
+}
+
+String _size(int bytes) {
+  if (bytes < 1048576) return '${(bytes / 1024).ceil()} KB';
+  if (bytes >= 1073741824) {
+    return '${(bytes / 1073741824).toStringAsFixed(1)} GB';
+  }
+  return '${(bytes / 1048576).ceil()} MB';
+}
+
+typedef _Group = ({String label, String kind});
+
+class OfflineLibraryPage extends StatefulWidget {
+  const OfflineLibraryPage({
+    super.key,
+    required this.remote,
+    required this.books,
+    this.collection,
+    this.series,
+  });
+  final RemoteLibrary remote;
+  final List<ShelfItem> books;
+  final String? collection, series;
+  @override
+  State<OfflineLibraryPage> createState() => _OfflineState();
+}
+
+class _OfflineState extends State<OfflineLibraryPage> {
+  late final queue = OfflineQueue(widget.remote, widget.books);
+  static const all = (label: 'All books', kind: '');
+  late _Group group = widget.collection != null
+      ? (label: widget.collection!, kind: 'Collection')
+      : widget.series != null
+      ? (label: widget.series!, kind: 'Series')
+      : all;
+  late final groups = <_Group>{
+    all,
+    for (final book in widget.books) ...[
+      for (final c in book.details.collections) (label: c, kind: 'Collection'),
+      if (book.details.series.isNotEmpty)
+        (label: book.details.series, kind: 'Series'),
+    ],
+  };
+
+  @override
+  void dispose() {
+    queue.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([queue, widget.remote]),
+    builder: (context, _) => _page(context),
+  );
+
+  Widget _page(BuildContext context) {
+    final theme = Theme.of(context), colors = theme.colorScheme;
+    final running = queue.running;
+    final visible = widget.books
+        .where(
+          (b) => switch (group.kind) {
+            'Series' => b.details.series == group.label,
+            'Collection' => b.details.contains(group.label),
+            _ => true,
+          },
+        )
+        .toList();
+    final choices = visible.where(queue.eligible).toList();
+    final allSelected = choices.every(queue.selected.contains);
+    final available = visible.where(queue.ready).length;
+    final n = queue.selected.length;
+    final transfer = widget.remote.download;
+    final fraction = transfer == null || transfer.totalBytes == 0
+        ? 0.0
+        : transfer.receivedBytes / transfer.totalBytes;
+    final status = switch (transfer?.phase) {
+      'checking' => 'Checking space',
+      'verifying' => 'Verifying',
+      'importing' => 'Installing',
+      _ => 'Downloading',
+    };
+    final done = queue.total > 0 && queue.finished == queue.total;
+    return PopScope(
+      canPop: !running,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && running) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Stop the downloads before leaving. Completed books will stay on this device.',
+              ),
+            ),
+          );
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Offline library')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 800),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+                      itemCount: visible.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: colors.primary.withValues(alpha: .09),
+                                  borderRadius: BorderRadius.circular(22),
+                                ),
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.offline_pin_outlined,
+                                          color: colors.primary,
+                                          size: 30,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            '$available of ${visible.length} offline',
+                                            style: const TextStyle(
+                                              fontFamily: 'ReaderSerif',
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 23,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    LinearProgressIndicator(
+                                      value: visible.isEmpty
+                                          ? 0
+                                          : available / visible.length,
+                                      minHeight: 6,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      choices.isEmpty &&
+                                              available == visible.length
+                                          ? 'All these books are ready to open without a connection.'
+                                          : 'Choose individual books or select the whole group. Downloads include the text, audio and illustrations.',
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (groups.length > 1)
+                                    PopupMenuButton<_Group>(
+                                      enabled: !running,
+                                      tooltip: 'Choose collection or series',
+                                      onSelected: (g) =>
+                                          setState(() => group = g),
+                                      itemBuilder: (_) => [
+                                        for (final g in groups)
+                                          PopupMenuItem(
+                                            value: g,
+                                            child: Text(
+                                              g == all
+                                                  ? g.label
+                                                  : '${g.kind} · ${g.label}',
+                                            ),
+                                          ),
+                                      ],
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 14,
+                                          horizontal: 4,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                group.label,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style:
+                                                    theme.textTheme.titleMedium,
+                                              ),
+                                            ),
+                                            const Icon(
+                                              Icons.expand_more_rounded,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Text(
+                                      'All books',
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                  if (choices.isNotEmpty)
+                                    TextButton(
+                                      onPressed: running
+                                          ? null
+                                          : () => queue.toggle(
+                                              choices,
+                                              !allSelected,
+                                            ),
+                                      child: Text(
+                                        allSelected
+                                            ? 'Clear selection'
+                                            : 'Select all',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                          );
+                        }
+                        final b = visible[index - 1],
+                            ready = queue.ready(b),
+                            allowed = queue.eligible(b);
+                        final selected = queue.selected.contains(b);
+                        return Card(
+                          elevation: 0,
+                          color: selected
+                              ? colors.primary.withValues(alpha: .09)
+                              : colors.surfaceContainerLow,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            leading: SizedBox(
+                              width: 37,
+                              child: FittedBox(child: ShelfCover(book: b)),
+                            ),
+                            title: Text(
+                              b.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'ReaderSerif',
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            subtitle: Text(
+                              ready
+                                  ? 'Available offline'
+                                  : allowed
+                                  ? '${_size(b.source!.entry.packageBytes)} · ${b.author}'
+                                  : 'Check for a different edition or duplicate',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: ready
+                                ? Icon(
+                                    Icons.offline_pin_rounded,
+                                    color: colors.primary,
+                                  )
+                                : allowed
+                                ? Checkbox(
+                                    value: selected,
+                                    onChanged: running
+                                        ? null
+                                        : (v) => queue.toggle([b], v == true),
+                                  )
+                                : const Icon(Icons.info_outline_rounded),
+                            onTap: allowed && !running
+                                ? () => queue.toggle([b], !selected)
+                                : null,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (running) ...[
+                          Text(
+                            '$status ${queue.finished + 1} of ${queue.total} · ${queue.active!.title}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 8),
+                          LinearProgressIndicator(
+                            value: (queue.finished + fraction) / queue.total,
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton(
+                            onPressed: queue.stop,
+                            child: const Text('Stop downloads'),
+                          ),
+                        ] else ...[
+                          if (queue.error != null)
+                            Text(
+                              queue.error!,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: colors.error),
+                            ),
+                          if (n > 0)
+                            Text(
+                              '${_size(queue.packageBytes)} to download · ${_size(queue.expandedBytes)} installed',
+                              style: theme.textTheme.bodySmall,
+                              textAlign: TextAlign.center,
+                            ),
+                          if (done)
+                            const Text(
+                              'Download complete',
+                              textAlign: TextAlign.center,
+                            ),
+                          if (!done && queue.total > 0 && queue.error == null)
+                            Text(
+                              'Stopped · ${queue.finished} of ${queue.total} saved',
+                              textAlign: TextAlign.center,
+                            ),
+                          const SizedBox(height: 6),
+                          if (n > 0 || choices.isNotEmpty)
+                            FilledButton.icon(
+                              onPressed: n == 0 ? null : queue.run,
+                              icon: const Icon(Icons.download_rounded),
+                              label: Text(
+                                n == 0
+                                    ? 'Download selected'
+                                    : 'Download $n ${n == 1 ? "book" : "books"}',
+                              ),
+                            ),
+                          if (n == 0 && choices.isEmpty)
+                            FilledButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('Done'),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

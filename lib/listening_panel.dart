@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'bookshelf.dart';
 import 'listening.dart';
+import 'listening_goal.dart';
 import 'unified_shelf.dart';
 
 Future<void> showListening(
@@ -32,7 +33,12 @@ class ListeningPage extends StatelessWidget {
   final ShelfItem? current;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: log,
+    builder: (context, _) => _content(context),
+  );
+
+  Widget _content(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
     final now = DateTime.now();
     final days = List.generate(7, (i) => calendarDay(now, 6 - i));
@@ -152,6 +158,7 @@ class ListeningPage extends StatelessWidget {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      GoalSummary(log),
                       if (log.failed)
                         Text(
                           'Could not read or save listening time. Check your device storage.',
@@ -234,7 +241,7 @@ class ListeningPage extends StatelessWidget {
                   return Padding(
                     padding: const EdgeInsets.only(top: 18),
                     child: Text(
-                      'Time spent listening on this device since 0.16.0. Pauses and skipped audio are excluded. Replaying a passage counts again.',
+                      'Listening time includes replays and excludes pauses and skips. Synced totals include matching books on paired devices.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),

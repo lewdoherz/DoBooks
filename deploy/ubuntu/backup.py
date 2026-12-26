@@ -56,11 +56,15 @@ def read_state(private):
     check(private.is_dir() and not private.is_symlink(), 'Missing private state')
     data = {}
     for path in sorted(private.iterdir()):
-        if path.name == 'identity.json' or RECORD.fullmatch(path.name):
+        if path.name == 'listening-v1.json':
+            check(0 < regular(path)[2] <= 8388608, 'Invalid listening history size')
+        elif path.name == 'identity.json' or RECORD.fullmatch(path.name):
             check(0 < regular(path)[2] <= (524288 if path.name.startswith(("passages-", "details-")) else 65536), 'Invalid private record size')
-            raw = path.read_bytes()
-            check(isinstance(json.loads(raw), dict), 'Invalid private record')
-            data[path.name] = base64.b64encode(raw).decode('ascii')
+        else:
+            continue
+        raw = path.read_bytes()
+        check(isinstance(json.loads(raw), dict), 'Invalid private record')
+        data[path.name] = base64.b64encode(raw).decode('ascii')
     check('identity.json' in data, 'No identity available to back up')
     return data
 
@@ -162,7 +166,7 @@ def restore(snapshot, dest, identity, age='age'):
             folder.mkdir(mode=0o700)
         check('identity.json' in metadata['state'], 'Missing identity')
         for filename, data in metadata['state'].items():
-            check(filename == 'identity.json' or RECORD.fullmatch(filename), 'Invalid state name')
+            check(filename in ('identity.json', 'listening-v1.json') or RECORD.fullmatch(filename), 'Invalid state name')
             raw = base64.b64decode(data, validate=True)
             check(isinstance(json.loads(raw), dict), 'Invalid state record')
             (private/filename).write_bytes(raw)

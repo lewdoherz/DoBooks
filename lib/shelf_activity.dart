@@ -1,0 +1,166 @@
+import 'package:flutter/material.dart';
+
+import 'listening.dart';
+import 'listening_goal.dart';
+import 'unified_shelf.dart';
+
+/// Compact shortcuts shared by Bookshelf and Reading desk.
+class ShelfActivity extends StatelessWidget {
+  const ShelfActivity({
+    super.key,
+    required this.books,
+    required this.log,
+    required this.onHistory,
+    required this.onOffline,
+  });
+  final List<ShelfItem> books;
+  final ListeningLog log;
+  final VoidCallback? onHistory, onOffline;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: log,
+    builder: (context, _) {
+      final theme = Theme.of(context), colors = theme.colorScheme;
+      final now = DateTime.now(), ms = log.day(DateTime.now());
+      final ready = books.where((b) => b.local != null).length;
+      final done = log.goal > 0 && ms >= log.goal * 60000;
+      final large = MediaQuery.sizeOf(context).width >= 740;
+      final ink = colors.primary;
+      final active = log.goal > 0;
+      final goalText = active
+          ? '${ms ~/ 60000} / ${log.goal} min'
+          : listeningDuration(ms);
+      final week = List.generate(7, (i) => log.day(calendarDay(now, 6 - i)));
+      final peak = week.fold<int>(1, (a, b) => a > b ? a : b);
+      Widget cell({
+        required String title,
+        required String caption,
+        required Widget leading,
+        required VoidCallback? action,
+        Widget? tail,
+      }) => Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: action,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: large ? 20 : 10,
+              vertical: large ? 15 : 10,
+            ),
+            child: Row(
+              children: [
+                leading,
+                SizedBox(width: large ? 16 : 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        caption,
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: large ? 20 : 15,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: 'ReaderSerif',
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                ?tail,
+                if (large) ...[
+                  const SizedBox(width: 16),
+                  Icon(Icons.chevron_right_rounded, color: ink, size: 20),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+      final today = cell(
+        title: done
+            ? 'Goal reached'
+            : active
+            ? 'Daily goal'
+            : 'Today',
+        caption: goalText,
+        leading: GoalRing(log, size: large ? 40 : 29),
+        action: onHistory,
+        tail: large
+            ? ExcludeSemantics(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final (index, time) in week.indexed)
+                      Container(
+                        width: 7,
+                        height: 4 + 30 * time / peak,
+                        margin: const EdgeInsets.only(left: 4),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(4),
+                          color: ink.withValues(
+                            alpha: index == 6
+                                ? 1
+                                : time == 0
+                                ? .13
+                                : .45,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            : null,
+      );
+      final offline = cell(
+        title: 'Offline library',
+        caption: '$ready of ${books.length} ready',
+        leading: Icon(
+          Icons.offline_pin_outlined,
+          size: large ? 36 : 27,
+          color: ink,
+        ),
+        action: onOffline,
+      );
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(ink.withValues(alpha: .055), colors.surface),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: ink.withValues(alpha: .12)),
+        ),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            if (c.maxWidth < 270 ||
+                MediaQuery.textScalerOf(context).scale(14) > 19) {
+              return Column(children: [today, offline]);
+            }
+            return Row(
+              children: [
+                Expanded(child: today),
+                Container(
+                  height: large ? 44 : 34,
+                  width: 1,
+                  color: ink.withValues(alpha: .19),
+                ),
+                Expanded(child: offline),
+              ],
+            );
+          },
+        ),
+      );
+    },
+  );
+}

@@ -25,6 +25,9 @@ class RemoteLibrary extends ChangeNotifier {
   Future<void> _changing = Future.value();
   RemoteUpload? _upload;
   RemoteUpload? get upload => _upload;
+  final _listening = <String>{};
+  bool canSyncListening(RemoteServerConfig server) =>
+      _listening.contains(server.serverId);
   final _writable = <String>{};
   bool canUpload(RemoteServerConfig server) => _writable.contains(server.id);
   RemoteDownloadStatus? _download;
@@ -438,6 +441,11 @@ class RemoteLibrary extends ChangeNotifier {
       ]);
       final entries = _decodeCatalog(response['books']);
       if (current != null && !current()) return cachedBooks(server.id);
+      if (response['listening'] == 1) {
+        _listening.add(server.serverId);
+      } else {
+        _listening.remove(server.serverId);
+      }
       if (response['uploads'] == 1) {
         _writable.add(server.id);
       } else {

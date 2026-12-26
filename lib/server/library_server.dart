@@ -8,6 +8,8 @@ import '../annotations.dart';
 import '../book_details.dart';
 import '../book.dart';
 import '../branding.dart';
+import '../listening_data.dart';
+import 'listening_store.dart';
 import 'auth.dart';
 import 'library_index.dart';
 import 'uploads.dart';
@@ -333,6 +335,44 @@ class LibraryServer {
         await _error(response, 401, 'Authentication required.');
         return;
       }
+      if (options.syncProgress &&
+          parts.length == 2 &&
+          parts[0] == 'v1' &&
+          parts[1] == 'listening') {
+        if (request.method != 'POST') {
+          await _method(response, 'POST');
+          return;
+        }
+        if (request.contentLength > listeningRequestLimit) {
+          throw const _BodyTooLarge();
+        }
+        bodyReader = StreamIterator<List<int>>(request);
+        final raw = await _smallBody(bodyReader, limit: listeningRequestLimit);
+        bodyComplete = true;
+        final update = jsonDecode(utf8.decode(raw));
+        final epoch = _authEpoch;
+        final task = _progressWrites.then(
+          (_) => exchangeListening(
+            File(p.join(privateDirectory.path, 'listening-v1.json')),
+            _index,
+            update,
+            () =>
+                !_stopping &&
+                epoch == _authEpoch &&
+                _auth.accepts(
+                  _header(request, HttpHeaders.authorizationHeader),
+                ),
+          ),
+        );
+        _progressWrites = task.then<void>((_) {}, onError: (Object _) {});
+        final result = await task;
+        if (result == null) {
+          await _error(response, 409, 'Refresh the catalog.');
+        } else {
+          await _json(response, result);
+        }
+        return;
+      }
       if (_uploads != null &&
           parts.length == 3 &&
           parts[0] == 'v1' &&
@@ -369,6 +409,7 @@ class LibraryServer {
           ],
           'warnings': _index.warnings,
           if (_uploads != null) 'uploads': 1,
+          if (options.syncProgress) 'listening': 1,
         });
         return;
       }

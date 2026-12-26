@@ -89,6 +89,10 @@ void main() {
       await tester.pumpAndSettle();
       Future<void> tap(Finder finder) async {
         await tester.ensureVisible(finder.first);
+        // Let both the horizontal group row and the shelf finish scrolling
+        // after the layout switches from Bookshelf to Reading desk.
+        await tester.pumpAndSettle();
+        expect(finder.first.hitTestable(), findsOneWidget);
         await tester.tap(finder.first);
         await tester.pumpAndSettle();
       }

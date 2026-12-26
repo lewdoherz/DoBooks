@@ -91,7 +91,7 @@ Copy the entire line into **Online library → Library invite** and tap **Connec
 
 ## Progress sync
 
-The unit enables `--sync-progress`. Readers exchange track and position on book open and save. Changes made offline are checked against the server when the book reconnects. If two readers changed position independently, choose which place to keep on reopening. Back up /var/lib/dobooks securely to preserve positions and registrations. Replacing a book package creates a separate server position for the new revision. The original .abook files stay read-only.
+The unit enables `--sync-progress`. Starting with 0.17, paired devices also exchange cumulative daily listening time for shared books and a versioned daily goal. The server keeps these in `/var/lib/dobooks/private/listening-v1.json`. Update the server and `backup.py` together. The 0.17 encrypted snapshot and restore tools include this file when present and can still restore older backups. Readers exchange track and position on book open and save. Changes made offline are checked against the server when the book reconnects. If two readers changed position independently, choose which place to keep on reopening. Back up /var/lib/dobooks securely to preserve positions and registrations. Replacing a book package creates a separate server position for the new revision. The original .abook files stay read-only.
 
 On 0.12 and later, the same flag also shares bookmarks, highlights and notes with all devices paired to this library. Update both the server and the installed `backup.py` to include `passages-<revision>.json` in encrypted snapshots. Keep the existing configuration and registration directories. An older client can keep using progress sync.
 

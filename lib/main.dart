@@ -21,6 +21,8 @@ import 'branding.dart';
 import 'library.dart';
 import 'listening.dart';
 import 'listening_panel.dart';
+import 'offline_library.dart';
+import 'shelf_activity.dart';
 import 'preparation.dart';
 import 'reader.dart';
 import 'reading_sync.dart';
@@ -131,6 +133,8 @@ class _LibraryScreenState extends State<LibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _listening.onGoalChanged = _syncListening;
+    unawaited(_listening.load().then((_) => _changed()));
     _initialize();
   }
 
@@ -138,6 +142,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _listening.onGoalChanged = null;
     _search.dispose();
     unawaited(_shelf.suspend());
     _remote?.removeListener(_changed);
@@ -218,7 +223,47 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (!mounted || !_foreground || _locked) return;
     final remote = _remote;
     if (remote == null) return;
+    if (_shelf.refreshing) return;
     await _shelf.refresh(remote, _books, _changed);
+    _syncListening();
+  }
+
+  void _syncListening() {
+    final remote = _remote;
+    if (mounted && remote != null && !_managing) {
+      unawaited(_listening.sync(remote, _shelf.items));
+    }
+  }
+
+  Future<void> _offlineLibrary() async {
+    if (_locked) return;
+    setState(() => _managing = true);
+    try {
+      await _connect();
+      await _shelf.suspend();
+      if (!mounted) return;
+      final remote = _remote;
+      if (remote == null) {
+        _message('Could not open the offline library.');
+        return;
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => OfflineLibraryPage(
+            books: _shelf.items,
+            remote: remote,
+            collection: _collection,
+            series: _series,
+          ),
+        ),
+      );
+      if (mounted) await _refresh();
+    } finally {
+      _managing = false;
+      _changed();
+      if (mounted) unawaited(_sync());
+    }
   }
 
   Future<void> _refresh() async {
@@ -514,7 +559,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     unawaited(passages?.sync());
     Timer? retry;
     if (sync != null) {
+      _syncListening();
       retry = Timer.periodic(const Duration(seconds: 30), (_) {
+        _syncListening();
         unawaited(passages?.sync());
         if (sync.status.value == SyncState.offline) {
           sync.schedule(item.progress);
@@ -959,6 +1006,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       'Possible duplicates',
     ];
     final possible = ShelfItem.duplicateItems(_shelf.items).length;
+    final inlineGroups =
+        desk &&
+        MediaQuery.sizeOf(context).width >= 820 &&
+        MediaQuery.textScalerOf(context).scale(14) <= 17;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -996,6 +1047,15 @@ class _LibraryScreenState extends State<LibraryScreen>
             else
               Text(status, style: theme.textTheme.bodyMedium),
           ],
+        ),
+        const SizedBox(height: 10),
+        ShelfActivity(
+          books: _shelf.items,
+          log: _listening,
+          onHistory: _locked
+              ? null
+              : () => showListening(context, _listening, _shelf.items),
+          onOffline: _locked ? null : _offlineLibrary,
         ),
         const SizedBox(height: 12),
         Row(
@@ -1065,10 +1125,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
               ],
             ),
+            if (inlineGroups) ...[const SizedBox(width: 12), _groups()],
           ],
         ),
-        const SizedBox(height: 6),
-        _groups(),
+        if (!inlineGroups) ...[const SizedBox(height: 6), _groups()],
         if (possible > 0 &&
             _filter == ShelfFilter.all &&
             _collection == null &&
@@ -1114,7 +1174,7 @@ class _LibraryScreenState extends State<LibraryScreen>
               onDeleted: () => setState(() => _filter = ShelfFilter.all),
             ),
           ),
-        const SizedBox(height: 14),
+        SizedBox(height: desk ? 10 : 6),
       ],
     );
   }
@@ -1263,6 +1323,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 case 'restore':
                 case 'export':
                   _backup(action);
+                case 'offline':
+                  unawaited(_offlineLibrary());
                 case 'listening':
                   unawaited(showListening(context, _listening, _shelf.items));
                 case 'host':
@@ -1290,6 +1352,19 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ],
                 ),
               ),
+              if (_shelf.items.isNotEmpty)
+                PopupMenuItem(
+                  value: 'offline',
+                  enabled: !_locked,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.offline_pin_outlined),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Offline library')),
+                    ],
+                  ),
+                ),
               if (compactWindows)
                 PopupMenuItem(
                   value: 'prepare',
