@@ -26,6 +26,8 @@ import 'shelf_catalog.dart';
 import 'detail_editor.dart';
 import 'branding.dart';
 import 'add_books.dart';
+import 'import_queue.dart';
+import 'imports_page.dart';
 import 'standalone.dart';
 import 'library.dart';
 import 'listening.dart';
@@ -141,6 +143,45 @@ class _LibraryScreenState extends State<LibraryScreen>
   bool _busy = true, _managing = false, _foreground = true;
   String? _selected, _error, _uploadTo;
   bool _includeStandalone = false;
+  late final _imports = ImportQueue(
+    widget.library,
+    onImported: _importsChanged,
+  );
+  Timer? _importRefresh;
+  void _importsChanged() {
+    if (!mounted) return;
+    _importRefresh?.cancel();
+    if (_locked || _opening || !_foreground) {
+      _importRefresh = Timer(const Duration(seconds: 2), _importsChanged);
+    } else {
+      setState(() => _busy = true);
+      unawaited(_refresh());
+    }
+  }
+
+  Future<void> _showImports([List<String>? paths]) async {
+    await _imports.load();
+    if (!mounted) return;
+    if (paths != null) unawaited(_imports.addPaths(paths));
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => ImportsPage(_imports)),
+    );
+  }
+
+  Future<void> _toggleDensity() async {
+    try {
+      await widget.appearance.update(
+        widget.appearance.value.copyWith(
+          compactCovers: !widget.appearance.value.compactCovers,
+        ),
+      );
+      _changed();
+    } catch (_) {
+      _message('Could not save the cover size.');
+    }
+  }
+
   File get _preference =>
       File('${widget.library.root.parent.path}/upload-after-preparation.json');
   bool get _transfer => _remote?.download != null || _remote?.upload != null;
@@ -183,6 +224,8 @@ class _LibraryScreenState extends State<LibraryScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _importRefresh?.cancel();
+    _imports.dispose();
     _downloads?.dispose();
     _session?.finish();
     if (Platform.isWindows) _drop.setMethodCallHandler(null);
@@ -210,6 +253,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     } else {
       await _refresh();
     }
+    if (mounted) unawaited(_imports.load());
     if (mounted) await _connect();
   }
 
@@ -682,27 +726,20 @@ class _LibraryScreenState extends State<LibraryScreen>
       return;
     }
     final paths = (call.arguments as List).cast<String>();
-    final files = paths.map(BookInput.drop).toList();
-    final ebooks = files.where((f) => f.extension == '.epub').toList();
-    final audio = files
-        .where((f) => audioExtensions.any((ext) => f.extension == '.$ext'))
-        .toList();
-    if (files.length == 1 && files.first.extension == '.abook') {
+    if (paths.length > 1 ||
+        (paths.isNotEmpty && await Directory(paths.single).exists())) {
+      if (mounted) await _showImports(paths);
+      return;
+    }
+    if (paths.isEmpty) return;
+    final input = BookInput.drop(paths.single);
+    if (input.extension == '.abook') {
       await _import(() => widget.library.importPackage(paths.single));
-    } else if (ebooks.length == 1 &&
-        audio.isNotEmpty &&
-        audio.length + 1 == files.length) {
-      final recordings = audio.map((f) => f.path!).toList()
-        ..sort(naturalFileOrder);
-      await _prepare(ebook: ebooks.single.path, recordings: recordings);
-    } else if (files.isNotEmpty &&
-        (audio.length == files.length ||
-            (ebooks.length == 1 && files.length == 1))) {
-      await _standalone(files);
+    } else if (input.extension == '.epub' ||
+        audioExtensions.any((ext) => input.extension == '.$ext')) {
+      await _standalone([input]);
     } else {
-      _message(
-        'Drop one EPUB, a set of recordings, a pair, or one .abook file.',
-      );
+      _message('Drop EPUB, audio or .abook files, or a book folder.');
     }
   }
 
@@ -726,6 +763,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _addBooks() async {
     final choice = await showAddBooks(context);
     if (!mounted || choice == null) return;
+    if (choice == AddChoice.bulk) return _showImports();
     if (choice == AddChoice.prepared) return _choosePackage();
     if (choice == AddChoice.pair) return _prepare();
     final audio = choice == AddChoice.audio;
@@ -2064,6 +2102,18 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ),
                   ),
                 ),
+                if (desk && _coverDesk)
+                  IconButton(
+                    tooltip: widget.appearance.value.compactCovers
+                        ? 'Larger covers'
+                        : 'Smaller covers',
+                    icon: Icon(
+                      widget.appearance.value.compactCovers
+                          ? Icons.zoom_in
+                          : Icons.zoom_out,
+                    ),
+                    onPressed: _toggleDensity,
+                  ),
                 if (desk)
                   IconButton.filledTonal(
                     tooltip: _coverDesk ? 'Reading desk' : 'Browse covers',
@@ -2548,6 +2598,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 return;
               }
               switch (action) {
+                case 'imports':
+                  unawaited(_showImports());
                 case 'discover':
                 case 'notebook':
                   unawaited(_discover(action == 'notebook'));
@@ -2574,6 +2626,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'imports',
+                enabled: !_locked,
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.playlist_add_rounded),
+                    SizedBox(width: 10),
+                    Flexible(child: Text('Imports')),
+                  ],
+                ),
+              ),
               if (_shelf.items.isNotEmpty) ...[
                 PopupMenuItem(
                   value: 'discover',
@@ -2699,6 +2763,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                         : 'bookshelf',
                   ),
                   slivers: [
+                    SliverToBoxAdapter(
+                      child: ImportPulse(
+                        _imports,
+                        _locked ? null : _showImports,
+                      ),
+                    ),
                     if (_transfer ||
                         _batch ||
                         (_opening && _activeReader == null))
@@ -2794,11 +2864,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                           sliver: SliverGrid.builder(
                             gridDelegate:
                                 SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 204,
-                                  mainAxisSpacing: 24,
-                                  crossAxisSpacing: 28,
+                                  maxCrossAxisExtent: smallGrid ? 166 : 204,
+                                  mainAxisSpacing: smallGrid ? 16 : 24,
+                                  crossAxisSpacing: smallGrid ? 18 : 28,
                                   mainAxisExtent:
-                                      246 +
+                                      (smallGrid ? 202 : 246) +
                                       MediaQuery.textScalerOf(context)
                                           .scale(100),
                                 ),
@@ -3003,20 +3073,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                             ? Icons.zoom_in
                                             : Icons.zoom_out,
                                       ),
-                                      onPressed: () async {
-                                        try {
-                                          await widget.appearance.update(
-                                            widget.appearance.value.copyWith(
-                                              compactCovers: !smallGrid,
-                                            ),
-                                          );
-                                          _changed();
-                                        } catch (_) {
-                                          _message(
-                                            'Could not save the cover size.',
-                                          );
-                                        }
-                                      },
+                                      onPressed: _toggleDensity,
                                     ),
                                   IconButton(
                                     tooltip: showGrid

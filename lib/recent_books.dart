@@ -284,7 +284,42 @@ class CoverShelf extends StatelessWidget {
                         SizedBox(
                           height: 136,
                           width: 96,
-                          child: FittedBox(child: ShelfCover(book: b)),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              FittedBox(child: ShelfCover(book: b)),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Tooltip(
+                                  message: b.format.label,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: t.colorScheme.surface,
+                                      borderRadius: BorderRadius.circular(9),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: t.colorScheme.shadow
+                                              .withValues(alpha: .14),
+                                          blurRadius: 5,
+                                        ),
+                                      ],
+                                    ),
+                                    padding: const EdgeInsets.all(5),
+                                    child: Icon(
+                                      !b.format.audio
+                                          ? Icons.auto_stories_rounded
+                                          : !b.format.text
+                                          ? Icons.headphones_rounded
+                                          : Icons.library_music_outlined,
+                                      color: t.colorScheme.primary,
+                                      size: 15,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 7),
                         Flexible(

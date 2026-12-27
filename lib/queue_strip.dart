@@ -218,6 +218,7 @@ class CoverTile extends StatelessWidget {
                 ],
               ),
             ),
+            SizedBox(height: 10, child: Center(child: ShelfMeter(book))),
             SizedBox(
               height: MediaQuery.textScalerOf(context).scale(16) * 2.4,
               child: Text(

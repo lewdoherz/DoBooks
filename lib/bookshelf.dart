@@ -576,8 +576,73 @@ class _JacketArt extends CustomPainter {
     }
     c.save();
     c.clipRect(const Rect.fromLTRB(8, 48, 72, 86));
-    final motif = (seed ~/ 7) % 4;
-    if (motif == 1) {
+    final motif = (seed ~/ 59) % 5;
+    if (motif == 3) {
+      // Gilt botanical plate with mirrored fronds and a small flower.
+      c.save();
+      c.translate(40, 68);
+      for (final side in [-1.0, 1.0]) {
+        c.save();
+        c.scale(side, 1);
+        c.drawPath(
+          Path()
+            ..moveTo(-4, 16)
+            ..quadraticBezierTo(18, 10, 25, -13),
+          fine,
+        );
+        for (var i = 0; i < 5; i++) {
+          final x = 5.0 + i * 4.5;
+          final y = 12.0 - i * 3.1 - i * i * .48;
+          for (final outer in [false, true]) {
+            c.save();
+            c.translate(x, y);
+            c.rotate(outer ? 0.97 - i * .1 : -.38 + i * .1);
+            final leaf = Path()
+              ..moveTo(0, 0)
+              ..quadraticBezierTo(-4, -5, 0, -10)
+              ..quadraticBezierTo(4, -5, 0, 0);
+            c.drawPath(leaf, outer ? fine : gold);
+            c.restore();
+          }
+        }
+        c.restore();
+      }
+      c.translate(0, -6);
+      for (var i = 0; i < 8; i++) {
+        c.drawOval(const Rect.fromLTWH(-1.9, -10, 3.8, 7), fine);
+        c.rotate(.7853981634);
+      }
+      c.drawCircle(Offset.zero, 2, gold);
+      c.restore();
+    } else if (motif == 4) {
+      // An orrery in fine gold lines.
+      c.save();
+      c.translate(40, 67);
+      c.rotate(-.28);
+      c.drawCircle(Offset.zero, 7, gold);
+      for (var i = 0; i < 4; i++) {
+        final r = 12.0 + i * 6;
+        c.drawOval(
+          Rect.fromCenter(center: Offset.zero, width: r * 2, height: r + 2),
+          fine,
+        );
+        c.drawCircle(Offset(i.isEven ? -r : r, 0), i == 3 ? 2.5 : 1.5, gold);
+      }
+      c.restore();
+      for (final pos in [
+        const Offset(15, 55),
+        const Offset(25, 51),
+        const Offset(64, 78),
+        const Offset(56, 81),
+      ]) {
+        c.drawLine(pos - const Offset(0, 2), pos + const Offset(0, 2), fine);
+        c.drawLine(
+          pos - const Offset(1.6, 0),
+          pos + const Offset(1.6, 0),
+          fine,
+        );
+      }
+    } else if (motif == 1) {
       // A brass compass rose, centered within the jacket frame.
       c.save();
       c.translate(40, 67);
@@ -756,6 +821,41 @@ bool useReadingDesk(BuildContext context) {
 }
 
 /// The same selection rail is used on the shelf and next to the active reader.
+class ShelfMeter extends StatelessWidget {
+  const ShelfMeter(this.book, {super.key});
+  final ShelfItem book;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).colorScheme;
+    final saved = book.progress;
+    final timeline = BookTimeline(book.durations ?? []);
+    final total = timeline.totalMs;
+    final position = timeline.positionMs(saved.track, saved.positionMs);
+    final text = book.plan.textPlace;
+    final audio = book.started && position != null && total != null && total > 0
+        ? (position / total).clamp(0.0, 1.0)
+        : null;
+    Widget meter(double value, Color color, String label) =>
+        LinearProgressIndicator(
+          semanticsLabel: label,
+          value: value,
+          minHeight: 3,
+          color: color,
+          backgroundColor: color.withValues(alpha: .13),
+          borderRadius: BorderRadius.circular(4),
+        );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (text != null)
+          meter(text.percent / 100, theme.tertiary, 'Reading progress'),
+        if (text != null && audio != null) const SizedBox(height: 3),
+        if (audio != null) meter(audio, theme.primary, 'Listening progress'),
+      ],
+    );
+  }
+}
+
 class DeskRail extends StatelessWidget {
   const DeskRail({
     super.key,
@@ -824,7 +924,14 @@ class DeskRail extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Material(
                   color: active ? colors.primaryContainer : Colors.transparent,
-                  borderRadius: BorderRadius.circular(13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                    side: active
+                        ? BorderSide(
+                            color: colors.primary.withValues(alpha: .3),
+                          )
+                        : BorderSide.none,
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: Semantics(
                     selected: active,
@@ -889,6 +996,11 @@ class DeskRail extends StatelessWidget {
                                     ),
                                   const SizedBox(height: 4),
                                   _Availability(book),
+                                  if (book.started &&
+                                      book.plan.textPlace == null) ...[
+                                    const SizedBox(height: 7),
+                                    ShelfMeter(book),
+                                  ],
                                   if (book.plan.textPlace
                                       case final place?) ...[
                                     const SizedBox(height: 7),

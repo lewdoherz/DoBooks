@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'standalone.dart';
 
-enum AddChoice { ebook, audio, pair, prepared }
+enum AddChoice { ebook, audio, pair, prepared, bulk }
 
 Future<AddChoice?> showAddBooks(BuildContext context) =>
     showModalBottomSheet<AddChoice>(
@@ -109,6 +109,16 @@ Future<AddChoice?> showAddBooks(BuildContext context) =>
                   colors.surfaceContainerHighest,
                   colors.onSurface,
                 ),
+                option(
+                  AddChoice.bulk,
+                  Icons.playlist_add_rounded,
+                  'Bulk import',
+                  Platform.isWindows
+                      ? 'Files, folders and import queue'
+                      : 'Select multiple books and review imports',
+                  colors.primaryContainer,
+                  colors.onPrimaryContainer,
+                ),
                 const SizedBox(height: 8),
                 Text(
                   Platform.isWindows
@@ -128,10 +138,12 @@ Future<AddChoice?> showAddBooks(BuildContext context) =>
 
 Future<List<BookInput>?> reviewTracks(
   BuildContext context,
-  List<BookInput> selection,
-) {
-  final tracks = List<BookInput>.of(selection)
-    ..sort((a, b) => naturalFileOrder(a.name, b.name));
+  List<BookInput> selection, {
+  bool sorted = false,
+  String action = 'Add audiobook',
+}) {
+  final tracks = List<BookInput>.of(selection);
+  if (!sorted) tracks.sort((a, b) => naturalFileOrder(a.name, b.name));
   return showDialog<List<BookInput>>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -186,7 +198,7 @@ Future<List<BookInput>?> reviewTracks(
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, tracks),
-              child: const Text('Add audiobook'),
+              child: Text(action),
             ),
           ],
         );

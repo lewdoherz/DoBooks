@@ -95,6 +95,7 @@ class BookLibrary {
     String? downloadKey,
     int? maximumExpandedBytes,
     bool Function()? isCancelled,
+    Future<void> Function()? beforeCommit,
   }) {
     final operation = _importing.then(
       (_) => _importWithSpaceCheck(
@@ -103,6 +104,7 @@ class BookLibrary {
         downloadKey,
         maximumExpandedBytes,
         isCancelled,
+        beforeCommit,
       ),
     );
     _importing = operation.then<void>(
@@ -118,6 +120,7 @@ class BookLibrary {
     String? downloadKey,
     int? maximumExpandedBytes,
     bool Function()? isCancelled,
+    Future<void> Function()? beforeCommit,
   ) async {
     if (Uri.tryParse(path)?.scheme == 'content') {
       throw const FormatException(
@@ -163,8 +166,18 @@ class BookLibrary {
           } else if (isCancelled?.call() == true) {
             response.send('Book import cancelled.');
           } else if (values[0] == -1) {
+            if (beforeCommit != null) {
+              try {
+                await beforeCommit();
+              } catch (error) {
+                response.send(error.toString());
+                continue;
+              }
+            }
             cancellationTimer?.cancel();
-            response.send(null);
+            response.send(
+              isCancelled?.call() == true ? 'Book import cancelled.' : null,
+            );
           } else if (values[0] != null &&
               await freeBytes() < (values[0] as int) + importReserveBytes) {
             response.send(

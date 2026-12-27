@@ -187,8 +187,11 @@ Future<ReaderBook> importStandalone(
   BookLibrary library,
   List<BookInput> selection, {
   Future<void> Function(String path)? publish,
+  bool Function()? isCancelled,
+  Future<void> Function()? beforeInstall,
 }) async {
-  final temp = await library.root.parent.createTemp('.adding-');
+  // Startup recovery already owns the .import- namespace under books.
+  final temp = await library.root.createTemp('.import-add-');
   try {
     final files = <SourceFile>[];
     var bytes = 0;
@@ -217,8 +220,15 @@ Future<ReaderBook> importStandalone(
       files.add((name: p.basename(item.name), path: path));
     }
     final target = File(p.join(temp.path, 'standalone.abook'));
+    if (isCancelled?.call() == true) {
+      throw const FileSystemException('Book import cancelled.');
+    }
     await Isolate.run(() => createStandalone(files, temp, target));
-    final book = await library.importPackage(target.path);
+    final book = await library.importPackage(
+      target.path,
+      isCancelled: isCancelled,
+      beforeCommit: beforeInstall,
+    );
     await publish?.call(target.path);
     return book;
   } finally {

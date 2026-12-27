@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.25.0 Preview** adds standalone EPUBs and audiobooks, a unified Add books menu and a cover grid on Reading desk. See the [0.25.0 notes](RELEASE_0.25.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.26.0 Preview** adds bulk imports, suggested audio groups, a persistent queue and optional Windows folder watching. See the [0.26.0 notes](RELEASE_0.26.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.25.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.26.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -78,9 +78,22 @@ Use the grid and list icons on the phone shelf. At supported widths the magnifyi
 
 Choose **Add books** on Windows or the **+** button on Android. **Ebook** imports one DRM-free reflowable EPUB. **Audiobook** imports one or more MP3, M4B, M4A or WAV files. Review multi-file order before adding the audiobook. DoBooks uses the album, artist and track tags where available. M4B files play as one recording each. Individual embedded chapter markers are not imported.
 
-You can also drop files onto the Windows library. A single EPUB opens as text. Recordings together make one audiobook. Drop an EPUB and its recordings together to begin pairing them on this PC. Original files stay in place. Allow free space for the temporary package, the installed book and any picker copies. Unsupported or damaged files can be rejected before import. DoBooks follows EPUB reading order, headings, basic inline formatting and supported raster illustrations. Publisher CSS, fixed-layout reproduction and DRM removal are outside the importer.
+You can also drop files onto the Windows library. A single EPUB opens as text. Drop several files or a folder to review them in Imports. To add a set of tracks as a single book directly, choose **Add books → Audiobook**. Original files stay in place. Allow free space for the temporary package, the installed book and any picker copies. Unsupported or damaged files can be rejected before import. DoBooks follows EPUB reading order, headings, basic inline formatting and supported raster illustrations. Publisher CSS, fixed-layout reproduction and DRM removal are outside the importer.
 
-Standalone ebooks open in Read. Audiobooks open in Now listening. Use **Filter and sort** to filter by format or **Browse covers** on the desk to select a book visually. Use **Details → Upload to …** for a local standalone book after refreshing a paired library with uploads enabled. On Windows choose **Include standalone imports** after selecting an automatic upload target to include new standalone imports. This option starts off.
+Standalone ebooks open in Read. Audiobooks open in Now listening. Use **Filter and sort** to filter by format or **Browse covers** on the desk to select a book visually. Use **Details → Upload to …** for a local standalone book after refreshing a paired library with uploads enabled. On Windows choose **Include standalone imports** after selecting an automatic upload target to include new single-book imports. This option starts off. Bulk imports and watched folders are local even when automatic upload is enabled.
+
+### Bulk import and watched folders
+
+Use **Add books → Bulk import** or **Library tools → Imports**. Choose **Files** for a mixed selection. On Windows, **Folder** scans a tree once. The importer accepts EPUB, MP3, M4B, M4A, WAV and prepared `.abook` files. It skips dot-prefixed entries inside folders, symbolic links and unrelated extensions. Choose up to 10,000 supported files per scan and up to 5,000 recordings per audiobook.
+
+1. Check the proposed books. Audio grouping uses folders, album and artist tags, CD or disc folders and chapter numbers. Ordering uses disc and track information with natural filename order as a fallback. Open the information icon for the source list.
+2. Use **Split** to separate tracks. To make one book from separate recordings, **Select** at least two audio entries and choose **Combine**. Use **Track order** to adjust the sequence. Confirming **Import audiobook** starts that book.
+3. For a possible pair, choose **Keep separate** to create two independent entries, or **Prepare pair** on Windows to open the alignment workflow. Pair preparation creates a new edition. It runs interactively and is separate from queue recovery.
+4. Choose **Import ready** to start ready entries across the queue. Items marked for review wait for your decision. The queue works one book at a time. Pause after the current book, resume, cancel an item or retry a failure. **Clear finished** removes completed and cancelled entries from history. Installed books are kept.
+
+Imports are device-local. Android copies selected documents into private staging, so allow space for both staging and installation. Leave Windows sources available until import finishes. After a restart the queue retries an interrupted book from the beginning and checks for an existing installation. A failed item does not block the rest. If files have changed, cancel the stale entry and select the updated source again.
+
+On Windows, **Watch folder** opts a folder and its subfolders into automatic local import. DoBooks checks at startup and about every 15 seconds while running. Two matching scans at least 15 seconds apart are required before files enter the queue. For slow or interrupted copies, finish copying outside the watched folder and move the complete set in together. New tracks in a known group or changes to a known source require review. **Stop watching** stops future scans. It leaves queued items and installed books in place. Clearing history preserves the record of observed file paths, sizes and modification times so subsequent scans skip unchanged sources.
 
 ## Prepare a synchronized pair
 
@@ -283,9 +296,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.25.0/DoBooks-0.25.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.26.0/DoBooks-0.25.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.25.0/DoBooks-Preview-0.25.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.26.0/DoBooks-Preview-0.25.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
