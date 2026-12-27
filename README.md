@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.32.0 Preview** adds [timing corrections](#timing-corrections), chapter reprocessing and comparisons on a shared timeline. It includes the [synchronization workspace](#synchronization-workspace) and [alignment review](#alignment-review) from 0.31.0. See the [0.32.0 notes](RELEASE_0.32.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.32.1 Preview** keeps phrase and sentence highlighting steady through pauses between words. It includes [timing corrections](#timing-corrections) and [chapter reprocessing](#reprocess-one-chapter-on-windows) from 0.32.0. See the [0.32.1 notes](RELEASE_0.32.1.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.32.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.32.1/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -212,6 +212,8 @@ Choose a mode from the featured book on **Bookshelf** or **Reading desk**. Insid
 - **Read & Listen** follows the spoken words. Turning a page by hand or dragging the text pauses following. **Resume following** returns to the narration. Browsing here leaves the separate Read position alone. Open **Reading mode → Read** and choose **Read from narration** at an aligned word, or **Read from this page** while browsing, to set a new reading position.
 - **Listen** opens the cover and audio controls. The down arrow returns to the synchronized text. Existing playback, handoff and sleep settings still apply.
 
+In **Aa**, choose **Phrase** or **Sentence** to keep a passage highlighted during pauses between its words. A comma ends a phrase but can stay inside a sentence. The highlight clears between separate passages, paragraphs and tracks. **Word** keeps the original start and end time of each spoken word. These display settings work with existing books and require no reprocessing.
+
 Choose **Scroll**, **Pages** or **Two pages** separately for Read and Read & Listen. The last option shows a spread when the reading area is at least 720 logical pixels wide. Hide the sidebar for more room. Adjust margins, paragraph spacing and justification in **Reading mode**, and font, line spacing and palette in **Aa**.
 
 Swipe horizontally, tap an outer edge, or use the page buttons. On Windows, use Page Up, Page Down or the arrow keys. Space turns a page in paginated Read mode. Shift + Space goes back. Page numbers count from the start of the current chapter and adapt to type size and screen width. DoBooks saves a paragraph and character offset so that another device can display the correct passage even if page numbers differ. The remaining reading time starts at 1,200 text characters per minute and adapts to your measured reading pace.
@@ -401,9 +403,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.32.0/DoBooks-0.32.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.32.1/DoBooks-0.32.1-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.32.0/DoBooks-Preview-0.32.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.32.1/DoBooks-Preview-0.32.1-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

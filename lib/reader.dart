@@ -84,6 +84,44 @@ TextRange readerHighlightRange(
   return TextRange(start: left, end: right);
 }
 
+/// Visual anchor for Read & Listen. Resolve a pause from the two timings
+/// around it so seeking into a gap works just like playing through it.
+/// The audio clock, navigation and original word intervals stay exact.
+class NarrationHighlight {
+  NarrationHighlight(this.book, this.blocks);
+  final ReaderBook book;
+  final Map<String, int> blocks;
+  int _gap = -1;
+  HighlightRangeMode? _mode;
+  BookCue? _bridge;
+
+  BookCue? at(int track, int ms, HighlightRangeMode mode) {
+    final i = book.cueIndexAtOrBefore(track, ms);
+    if (i < 0) return null;
+    final word = book.cues[i];
+    if (ms < word.endMs) return word;
+    if (mode == HighlightRangeMode.word || i + 1 >= book.cues.length) {
+      return null;
+    }
+    // The player can report the same silence every frame. Expand the two
+    // visual ranges only once for this gap and highlighting preference.
+    if (_gap == i && _mode == mode) return _bridge;
+    _gap = i;
+    _mode = mode;
+    _bridge = null;
+    final next = book.cues[i + 1];
+    if (next.track != track || next.blockId != word.blockId) return null;
+    final block = blocks[word.blockId];
+    if (block == null) return null;
+    final text = book.blocks[block].text;
+    final left = readerHighlightRange(text, word.start, word.end, mode);
+    if (next.start >= left.end || next.end <= left.start) return null;
+    final right = readerHighlightRange(text, next.start, next.end, mode);
+    if (left == right) _bridge = word;
+    return _bridge;
+  }
+}
+
 class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
     super.key,
@@ -866,6 +904,9 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool _disposed = false;
   int _scrollRequest = 0;
   BookCue? _cue;
+  late final _narrationHighlight = NarrationHighlight(_book, _blockIndices);
+  BookCue? _visualCueAt(int ms) =>
+      _narrationHighlight.at(_track, ms, _preferences.highlightRange);
   String? _error;
   bool _remoteTransportFailed = false;
   ReadingProgress? _lastSaved;
@@ -1198,7 +1239,12 @@ class _ReaderScreenState extends State<ReaderScreen>
         _dragMs = null;
         _dragRange = null;
       }
+      final rangeChanged = next.highlightRange != _preferences.highlightRange;
       _preferences = next;
+      if (rangeChanged && _hasAudio && !_remoteTransportFailed) {
+        _cue = _visualCueAt(_positionMs);
+        if (_follow) _cursor = _locations.forCue(_cue) ?? _cursor;
+      }
     });
     if (layoutChanged && _follow) _followCue(jump: true);
     if (layoutChanged && !_follow && !_paged) _restoreText(_anchor);
@@ -1264,7 +1310,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     _speed = widget.progress.speed.isFinite
         ? widget.progress.speed.clamp(0.5, 3.0)
         : 1.0;
-    _cue = _hasAudio ? _book.cueAt(_track, _positionMs) : null;
+    _cue = _hasAudio ? _visualCueAt(_positionMs) : null;
     final initial = widget.initialMode ?? _preferences.readerMode;
     _silent =
         !_hasAudio ||
@@ -1559,7 +1605,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       _dragMs = null;
       _dragRange = null;
       _error = null;
-      _cue = _book.cueAt(_track, _positionMs);
+      _cue = _visualCueAt(_positionMs);
       if (_follow) _cursor = _locations.forCue(_cue) ?? _cursor;
     });
     if (!_audioInitialized) {
@@ -1619,7 +1665,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final position = _durationMs > 0
         ? positionMs.clamp(0, _durationMs)
         : math.max(0, positionMs);
-    final cue = _book.cueAt(_track, position);
+    final cue = _visualCueAt(position);
     final changedCue = !identical(cue, _cue);
     // The player reports positions every frame. Keep precise save/seek times,
     // repaint immediately on word changes, and throttle the timeline otherwise.

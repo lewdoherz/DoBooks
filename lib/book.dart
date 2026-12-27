@@ -324,7 +324,9 @@ class ReaderBook {
   String resolve(String relative) =>
       p.joinAll([directory, ...safeBookPath(relative).split('/')]);
 
-  BookCue? cueAt(int track, int positionMs) {
+  // Index of the last word that has started in this recording, even if it
+  // has already ended. Does not cross a track boundary.
+  int cueIndexAtOrBefore(int track, int positionMs) {
     var low = 0;
     var high = cues.length;
     while (low < high) {
@@ -337,9 +339,14 @@ class ReaderBook {
         high = middle;
       }
     }
-    if (low == 0) return null;
-    final cue = cues[low - 1];
-    return cue.track == track && positionMs < cue.endMs ? cue : null;
+    return low > 0 && cues[low - 1].track == track ? low - 1 : -1;
+  }
+
+  BookCue? cueAt(int track, int positionMs) {
+    final index = cueIndexAtOrBefore(track, positionMs);
+    if (index < 0) return null;
+    final cue = cues[index];
+    return positionMs < cue.endMs ? cue : null;
   }
 }
 
