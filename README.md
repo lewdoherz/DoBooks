@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.24.0 Preview** adds compact VPS search indexes, offline ebooks without narration and side-by-side Notebook previews. See the [0.24.0 notes](RELEASE_0.24.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.25.0 Preview** adds standalone EPUBs and audiobooks, a unified Add books menu and a cover grid on Reading desk. See the [0.25.0 notes](RELEASE_0.25.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.24.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.25.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android APKs are for playback.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -74,13 +74,23 @@ Open **Collections → Smart collections** for eight live views. Continue readin
 
 Use the grid and list icons on the phone shelf. At supported widths the magnifying glass switches between large and compact covers. On larger desks drag the library divider to resize or double-click to reset. Use the sidebar button beside **Reading desk** to collapse the library.
 
-## Workflow
+## Add books
 
-1. **Windows:** choose **Prepare on this PC**, a DRM-free EPUB, and its audiobook files. Files are naturally sorted when added; use **Move earlier** to correct their order.
+Choose **Add books** on Windows or the **+** button on Android. **Ebook** imports one DRM-free reflowable EPUB. **Audiobook** imports one or more MP3, M4B, M4A or WAV files. Review multi-file order before adding the audiobook. DoBooks uses the album, artist and track tags where available. M4B files play as one recording each. Individual embedded chapter markers are not imported.
+
+You can also drop files onto the Windows library. A single EPUB opens as text. Recordings together make one audiobook. Drop an EPUB and its recordings together to begin pairing them on this PC. Original files stay in place. Allow free space for the temporary package, the installed book and any picker copies. Unsupported or damaged files can be rejected before import. DoBooks follows EPUB reading order, headings, basic inline formatting and supported raster illustrations. Publisher CSS, fixed-layout reproduction and DRM removal are outside the importer.
+
+Standalone ebooks open in Read. Audiobooks open in Now listening. Use **Filter and sort** to filter by format or **Browse covers** on the desk to select a book visually. Use **Details → Upload to …** for a local standalone book after refreshing a paired library with uploads enabled. On Windows choose **Include standalone imports** after selecting an automatic upload target to include new standalone imports. This option starts off.
+
+## Prepare a synchronized pair
+
+Use the original sources. Preparation creates a separate edition with its own saved positions and notes.
+
+1. **Windows:** choose **Add books → Ebook + audiobook**, a DRM-free EPUB, and its audiobook files. Files are naturally sorted when added; use **Move earlier** to correct their order.
 2. Choose **Precision** (default), **Fast** or **Hybrid** (experimental). Fast works offline without a model download or a GPU. It uses the EPUB language for `auto` and accepts an explicit narration language. For Precision in English leave **small.en + English word timing** selected and the language on `auto`. If the models are missing, use **Download selected model** once. The app selects **CUDA** and **float16** on detected compatible NVIDIA systems with the required runtime, otherwise **CPU** and **int8**. For other languages use a multilingual model.
 3. Press **Create reading book** and choose an output folder. Preparation writes a new `.abook` file, with a numbered name if necessary; original inputs and existing packages are not overwritten.
 4. Press **Import and read**. The package contains the ebook text, illustrations, encoded audio and timing. Source files are left intact. Copy the package to another computer or Android device for playback.
-5. **Android:** transfer the `.abook`, press **Open reading book**, and select it with the document picker. Android imports and plays prepared books only; it contains no Python, transcription worker, speech models, translation, or secondary subtitle controls.
+5. **Android** can open the result from the online library or through **Add books → Prepared book**. Standalone files can also be imported directly on Android. Alignment runs on Windows.
 
 ## Reading modes and pages
 
@@ -273,9 +283,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.24.0/DoBooks-0.24.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.25.0/DoBooks-0.25.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.24.0/DoBooks-Preview-0.24.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.25.0/DoBooks-Preview-0.25.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

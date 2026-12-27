@@ -14,6 +14,7 @@ enum DetailAction {
   download,
   notebook,
   readEbook,
+  upload,
   compare,
   collection,
   series,
@@ -42,9 +43,11 @@ class BookPage extends StatefulWidget {
     this.onPlan,
     this.onQueue,
     this.storage,
+    this.destinations = const [],
   });
   final Widget? miniPlayer;
   final DeviceStorage? storage;
+  final List<RemoteServerConfig> destinations;
   final Future<void> Function()? onPlan, onQueue;
   final ShelfItem book;
   final List<ShelfItem> books;
@@ -151,7 +154,9 @@ class _BookPageState extends State<BookPage> {
               ? 'Finished'
               : book.started
               ? 'In progress'
-              : 'Ready to read',
+              : book.format.text
+              ? 'Ready to read'
+              : 'Ready to listen',
         ),
         const SizedBox(height: 8),
         Text(
@@ -255,10 +260,18 @@ class _BookPageState extends State<BookPage> {
           children: [
             FilledButton.icon(
               onPressed: busy ? null : () => _go(DetailAction.read),
-              icon: const Icon(Icons.play_arrow_rounded),
+              icon: Icon(
+                book.format.audio
+                    ? Icons.play_arrow_rounded
+                    : Icons.auto_stories_rounded,
+              ),
               label: Text(
-                book.started
+                book.started || book.plan.textPlace != null
                     ? 'Resume'
+                    : !book.format.text
+                    ? 'Listen'
+                    : !book.format.audio
+                    ? 'Read'
                     : book.local == null
                     ? 'Stream'
                     : 'Read',
@@ -269,7 +282,8 @@ class _BookPageState extends State<BookPage> {
               label: const Text('Notebook'),
               onPressed: busy ? null : () => _go(DetailAction.notebook),
             ),
-            if (book.local == null &&
+            if (book.format.text &&
+                book.local == null &&
                 !book.ambiguous &&
                 !book.differentEdition &&
                 book.source != null &&
@@ -291,6 +305,14 @@ class _BookPageState extends State<BookPage> {
                           book.source!.entry,
                         );
                       }),
+              ),
+            for (final server in widget.destinations)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.cloud_upload_outlined),
+                label: Text('Upload to ${server.name}'),
+                onPressed: busy
+                    ? null
+                    : () => _go(DetailAction.upload, group: server.id),
               ),
             if (book.local == null && !book.differentEdition)
               OutlinedButton.icon(
@@ -478,7 +500,14 @@ class _BookPageState extends State<BookPage> {
                 source.server.name,
             ].join(' · '),
           ),
-          if (facts.isNotEmpty)
+          _row(
+            book.format.audio
+                ? Icons.headphones_outlined
+                : Icons.menu_book_rounded,
+            'Format',
+            book.format.label,
+          ),
+          if (facts.isNotEmpty && book.format.audio)
             _row(Icons.headphones_outlined, 'Audiobook', facts.join(' · ')),
           if (book.started && track != null && track.isNotEmpty)
             _row(Icons.bookmark_outline, 'Current recording', track),

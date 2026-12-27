@@ -424,16 +424,19 @@ class LibraryServer {
         await _json(response, {
           'books': [
             for (final book in _index.books)
-              {
-                ...book.toJson(),
-                if (options.syncProgress) 'syncManifest': book.manifestDigest,
-                if (options.syncProgress) 'textPlaces': 1,
-                if (options.syncProgress) 'passages': 1,
-                if (options.syncProgress)
-                  'detailsVersion': await _detailVersion(book.revision),
-                if (options.syncProgress)
-                  'planVersion': await _planVersion(book.revision),
-              },
+              if ((book.durations.isNotEmpty && book.blockLengths.isNotEmpty) ||
+                  request.headers.value('X-DoBooks-Standalone') == '1')
+                {
+                  ...book.toJson(),
+                  if (options.syncProgress) 'syncManifest': book.manifestDigest,
+                  if (options.syncProgress && book.blockLengths.isNotEmpty)
+                    'textPlaces': 1,
+                  if (options.syncProgress) 'passages': 1,
+                  if (options.syncProgress)
+                    'detailsVersion': await _detailVersion(book.revision),
+                  if (options.syncProgress)
+                    'planVersion': await _planVersion(book.revision),
+                },
           ],
           'warnings': _index.warnings,
           if (_uploads != null) 'uploads': 1,
@@ -598,6 +601,16 @@ class LibraryServer {
           bodyComplete = true;
           changes = Annotations.parse(jsonDecode(utf8.decode(bytes)));
           for (final mark in changes.records.values.whereType<Passage>()) {
+            // A text-only bookmark carries a block range and no media time.
+            if (!book.format.audio) {
+              if (!mark.highlight || mark.track != 0 || mark.ms != 0) {
+                throw const FormatException('Invalid ebook location');
+              }
+              continue;
+            }
+            if (!book.format.text && mark.highlight) {
+              throw const FormatException('Audiobooks have no text ranges');
+            }
             if (mark.track >= book.durations.length ||
                 (book.durations[mark.track] > 0 &&
                     mark.ms > book.durations[mark.track] + 2000)) {

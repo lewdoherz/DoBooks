@@ -1,3 +1,5 @@
+import 'standalone.dart' show naturalFileOrder;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -10,7 +12,9 @@ import 'package:path_provider/path_provider.dart';
 import 'preparation_models.dart';
 
 class PreparationScreen extends StatefulWidget {
-  const PreparationScreen({super.key});
+  final String? ebook;
+  final List<String> recordings;
+  const PreparationScreen({super.key, this.ebook, this.recordings = const []});
   @override
   State<PreparationScreen> createState() => _PreparationScreenState();
 }
@@ -38,6 +42,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
   @override
   void initState() {
     super.initState();
+    _ebook = widget.ebook;
+    _audio.addAll(widget.recordings);
     _initialize();
   }
 
@@ -126,7 +132,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
               .whereType<String>()
               .where((path) => !_audio.contains(path))
               .toList()
-            ..sort((a, b) => _naturalCompare(p.basename(a), p.basename(b)));
+            ..sort((a, b) => naturalFileOrder(p.basename(a), p.basename(b)));
       setState(() => _audio.addAll(additions));
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -637,25 +643,4 @@ class _PreparationScreenState extends State<PreparationScreen> {
       ),
     ),
   );
-}
-
-int _naturalCompare(String a, String b) {
-  final pattern = RegExp(r'\d+|\D+');
-  final left = pattern
-      .allMatches(a.toLowerCase())
-      .map((match) => match.group(0)!)
-      .toList();
-  final right = pattern
-      .allMatches(b.toLowerCase())
-      .map((match) => match.group(0)!)
-      .toList();
-  for (var i = 0; i < left.length && i < right.length; i++) {
-    final x = int.tryParse(left[i]);
-    final y = int.tryParse(right[i]);
-    final result = x != null && y != null
-        ? x.compareTo(y)
-        : left[i].compareTo(right[i]);
-    if (result != 0) return result;
-  }
-  return left.length.compareTo(right.length);
 }

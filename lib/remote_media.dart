@@ -120,6 +120,9 @@ class RemoteTransport {
           .timeout(const Duration(seconds: 15));
       onRequest?.call(request);
       request.followRedirects = false;
+      if (path.length == 2 && path.last == 'books') {
+        request.headers.set('X-DoBooks-Standalone', '1');
+      }
       request.headers.set(
         HttpHeaders.acceptEncodingHeader,
         client.autoUncompress && path.lastOrNull == 'manifest'

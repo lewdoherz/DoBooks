@@ -50,6 +50,8 @@ class FlutterWindow : public Win32Window {
       display_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       storage_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      drop_channel_;
   MediaControls media_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       media_channel_;

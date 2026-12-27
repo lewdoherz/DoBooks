@@ -1,4 +1,7 @@
 #include "flutter_window.h"
+#include "utils.h"
+#include <shellapi.h>
+#include <vector>
 
 #include <flutter/standard_method_codec.h>
 
@@ -106,6 +109,11 @@ bool FlutterWindow::OnCreate() {
     }
   });
 
+  drop_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "dobooks/drop",
+      &flutter::StandardMethodCodec::GetInstance());
+  DragAcceptFiles(GetHandle(), TRUE);
+
   storage_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
@@ -175,6 +183,7 @@ void FlutterWindow::OnDestroy() {
     media_channel_->SetMethodCallHandler(nullptr);
     media_channel_.reset();
   }
+  drop_channel_.reset();
   if (storage_channel_) {
     storage_channel_->SetMethodCallHandler(nullptr);
     storage_channel_.reset();
@@ -359,6 +368,28 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_DROPFILES) {
+    auto drop = reinterpret_cast<HDROP>(wparam);
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    flutter::EncodableList files;
+    if (count <= 5001) {
+      for (UINT i = 0; i < count; ++i) {
+        const UINT size = DragQueryFileW(drop, i, nullptr, 0);
+        std::vector<wchar_t> path(size + 1);
+        if (!size || !DragQueryFileW(drop, i, path.data(), size + 1)) {
+          files.clear();
+          break;
+        }
+        files.emplace_back(Utf8FromUtf16(path.data()));
+      }
+    }
+    DragFinish(drop);
+    if (drop_channel_) {
+      drop_channel_->InvokeMethod("files",
+          std::make_unique<flutter::EncodableValue>(files));
+    }
+    return 0;
+  }
   if (message == MediaControls::kMessage && media_channel_ &&
       media_.owner() != 0 && static_cast<int>(wparam) == media_.owner()) {
     media_channel_->InvokeMethod("button", std::make_unique<flutter::EncodableValue>(

@@ -176,7 +176,7 @@ class CoverTile extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
                     child: FittedBox(child: ShelfCover(book: book)),
                   ),
-                  if (book.local != null)
+                  if (book.readableOffline)
                     Positioned(
                       left: 2,
                       bottom: 5,
@@ -218,15 +218,18 @@ class CoverTile extends StatelessWidget {
                 ],
               ),
             ),
-            Text(
-              book.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'ReaderSerif',
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-                height: 1.14,
+            SizedBox(
+              height: MediaQuery.textScalerOf(context).scale(16) * 2.4,
+              child: Text(
+                book.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'ReaderSerif',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  height: 1.14,
+                ),
               ),
             ),
             const SizedBox(height: 3),
@@ -241,6 +244,19 @@ class CoverTile extends StatelessWidget {
             const SizedBox(height: 4),
             Row(
               children: [
+                Tooltip(
+                  message: book.format.label,
+                  child: Icon(
+                    !book.format.audio
+                        ? Icons.auto_stories_rounded
+                        : !book.format.text
+                        ? Icons.headphones_rounded
+                        : Icons.library_music_outlined,
+                    size: 15,
+                    color: colors.primary,
+                  ),
+                ),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     book.readingLabel,

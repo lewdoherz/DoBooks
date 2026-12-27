@@ -22,7 +22,7 @@ Images are limited to 16 MiB, 32 megapixels and 16,384 pixels per side. The app 
 
 The Ubuntu service advertises `uploads: 1` only in its authenticated catalog when `--allow-uploads` is enabled. Every device paired to that personal library can add books. Windows exposes the file picker. Other active shelves from version 0.11 onward pick up additions automatically. One paired device at a time can upload an .abook up to 8 GiB. Selecting an unchanged file resumes its incomplete transfer within 30 minutes. A server restart clears incomplete data. Books already published cannot be removed or overwritten through this interface. A new edition needs a new book ID.
 
-On Windows, **Library tools → Upload new preparations to …** selects one upload-enabled server. The preference starts off and is tied to that connection, server identity and address. Only newly prepared packages are sent automatically. Existing books and manual imports stay local until explicitly uploaded. If an automatic transfer fails, use **Online library → Upload book** to retry with the saved package.
+On Windows, **Library tools → Upload new preparations to …** selects one upload-enabled server. The preference starts off and is tied to that connection, server identity and address. Only newly prepared pairs are sent automatically unless you also select **Include standalone imports**. Existing titles and manually imported prepared packages stay local until explicitly uploaded. If an automatic transfer fails, use **Online library → Upload book** to retry with the saved package.
 
 Existing SFTP sources stay read-only. Completed uploads are stored under the private server state. The [nightly backup instructions](deploy/ubuntu/README.md#encrypted-nightly-backups) cover both locations.
 
@@ -217,3 +217,9 @@ While the app is open, the shelf prepares missing compact indexes after refreshi
 Ebooks are scoped to the server pairing and edition. They are excluded from automatic search-cache eviction and removed with their pairing. Removing an eligible full download can retain the ebook without downloading it again. Playback opens a local media bridge. The first stream from an offline ebook checks the paired server identity and requests the original edition’s audio over the existing authorized asset route.
 
 Pin and favourite markers live in the existing passage identifier format. The server continues treating these as opaque identifiers. Toggling either flag uses the normal edit and deletion merge rules and preserves the creation time for dated entries.
+
+## Standalone books in 0.25
+
+The authenticated reader sends `X-DoBooks-Standalone: 1` on the catalog request. Preserve this header at the reverse proxy. Without it the server lists only paired books for compatibility. Standalone packages use the same bounded ZIP container with an explicit `format` of `ebook` or `audiobook` in book.json and the catalog. Omitted format still means a paired book. Ebook locations travel through reading plans and saved passages. Audio-only books use recording positions and audio bookmarks. The reading index includes the edition format.
+
+Raw media and EPUB files are imported by the reader. The VPS continues to take only prepared .abook packages. Upgrade the server before uploading standalone titles. On Windows or Android use **Details → Upload to …** for a local standalone edition. If uploads are disabled or the connection is offline, refresh after enabling uploads and reconnecting. A new pairing of previously independent sources is a separate edition.

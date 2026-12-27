@@ -151,7 +151,7 @@ enum _DeskTab { chapters, find, saved, books }
 
 class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
-  final _player = ReaderAudio();
+  late final _player = ReaderAudio(enabled: _hasAudio);
   final _meter = ListeningMeter();
   final _clockSource = Stopwatch()..start();
   late final _listeningKey = listeningKey(_book.id);
@@ -983,6 +983,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       return false;
     }
     if (_listeningMode &&
+        _book.format.text &&
         (event.logicalKey == LogicalKeyboardKey.escape ||
             event.logicalKey == LogicalKeyboardKey.f11)) {
       _listen(false);
@@ -998,7 +999,8 @@ class _ReaderScreenState extends State<ReaderScreen>
       return true;
     }
     final keyboard = HardwareKeyboard.instance;
-    if (keyboard.isControlPressed &&
+    if (_book.format.text &&
+        keyboard.isControlPressed &&
         event.logicalKey == LogicalKeyboardKey.keyF) {
       if (_listeningMode) _listen(false);
       unawaited(_withControls(_showSearch));
@@ -1124,7 +1126,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _back() async {
-    if (_listeningMode) {
+    if (_listeningMode && _book.format.text) {
       _listen(false);
       return;
     }
@@ -3328,6 +3330,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _listen(bool enabled) {
+    if (!_book.format.text || !_hasAudio) return;
     _searchFocus.unfocus();
     if (_silent) {
       unawaited(
@@ -3409,7 +3412,8 @@ class _ReaderScreenState extends State<ReaderScreen>
           ),
         const SizedBox(height: 18),
         TextButton.icon(
-          onPressed: () => _withControls(_showChapters),
+          onPressed: () =>
+              _withControls(_book.format.text ? _showChapters : _showTracks),
           icon: const Icon(Icons.toc_rounded, size: 20),
           label: Text(
             chapter,
@@ -3446,13 +3450,13 @@ class _ReaderScreenState extends State<ReaderScreen>
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: 'Return to reader',
-          onPressed: () => _listen(false),
+          tooltip: _book.format.text ? 'Return to reader' : 'Back to library',
+          onPressed: () => _back(),
           icon: const Icon(Icons.keyboard_arrow_down_rounded),
         ),
         title: const Text('Now listening'),
         actions: [
-          _modeButton(),
+          if (_book.format.text) _modeButton(),
           if (widget.listening != null)
             IconButton(
               onPressed: _showListening,
@@ -3589,118 +3593,127 @@ class _ReaderScreenState extends State<ReaderScreen>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Offstage(
-            offstage: _listeningMode,
-            child: ExcludeFocus(
-              excluding: _listeningMode,
-              child: Row(
-                children: [
-                  if (showDesk) _desk(context),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => MediaQuery(
-                        data: MediaQuery.of(context)
-                            .copyWith(size: constraints.biggest),
-                        child: Scaffold(
-                          appBar: _fullscreen || _focusMode
-                              ? null
-                              : _buildToolbar(context),
-                          body: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Column(
-                                children: [
-                                  if (!_fullscreen && _origin != null)
-                                    _previewBar(context),
-                                  if (!_fullscreen && _silent && _offer != null)
-                                    TextHandoff(
-                                      plan: _offer!,
-                                      onChoose: _answerText,
-                                    ),
-                                  if (!_fullscreen && _visibleError != null)
-                                    _buildError(context),
-                                  Expanded(
-                                    key: const ValueKey('reader-page'),
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        _buildPage(context),
-                                        for (final top in [true, false])
-                                          Align(
-                                            alignment: top
-                                                ? Alignment.topCenter
-                                                : Alignment.bottomCenter,
-                                            child: IgnorePointer(
-                                              child: Container(
-                                                height: 14,
-                                                decoration: BoxDecoration(
-                                                  gradient: LinearGradient(
-                                                    begin: top
-                                                        ? Alignment.topCenter
-                                                        : Alignment
-                                                              .bottomCenter,
-                                                    end: top
-                                                        ? Alignment.bottomCenter
-                                                        : Alignment.topCenter,
-                                                    colors: [
-                                                      Theme.of(context)
-                                                          .colorScheme
-                                                          .surface,
-                                                      Theme.of(context)
-                                                          .colorScheme
-                                                          .surface
-                                                          .withValues(alpha: 0),
-                                                    ],
+          if (_book.format.text)
+            Offstage(
+              offstage: _listeningMode,
+              child: ExcludeFocus(
+                excluding: _listeningMode,
+                child: Row(
+                  children: [
+                    if (showDesk) _desk(context),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) => MediaQuery(
+                          data: MediaQuery.of(context)
+                              .copyWith(size: constraints.biggest),
+                          child: Scaffold(
+                            appBar: _fullscreen || _focusMode
+                                ? null
+                                : _buildToolbar(context),
+                            body: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Column(
+                                  children: [
+                                    if (!_fullscreen && _origin != null)
+                                      _previewBar(context),
+                                    if (!_fullscreen &&
+                                        _silent &&
+                                        _offer != null)
+                                      TextHandoff(
+                                        plan: _offer!,
+                                        onChoose: _answerText,
+                                      ),
+                                    if (!_fullscreen && _visibleError != null)
+                                      _buildError(context),
+                                    Expanded(
+                                      key: const ValueKey('reader-page'),
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          _buildPage(context),
+                                          for (final top in [true, false])
+                                            Align(
+                                              alignment: top
+                                                  ? Alignment.topCenter
+                                                  : Alignment.bottomCenter,
+                                              child: IgnorePointer(
+                                                child: Container(
+                                                  height: 14,
+                                                  decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      begin: top
+                                                          ? Alignment.topCenter
+                                                          : Alignment
+                                                                .bottomCenter,
+                                                      end: top
+                                                          ? Alignment
+                                                                .bottomCenter
+                                                          : Alignment.topCenter,
+                                                      colors: [
+                                                        Theme.of(context)
+                                                            .colorScheme
+                                                            .surface,
+                                                        Theme.of(context)
+                                                            .colorScheme
+                                                            .surface
+                                                            .withValues(
+                                                              alpha: 0,
+                                                            ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  if (!_fullscreen)
-                                    _controlRegion(
-                                      _playbackFocus,
-                                      _silent
-                                          ? _readBar(context)
-                                          : _focusMode
-                                          ? _compactPlayer(context)
-                                          : _buildControls(context),
-                                    ),
-                                ],
-                              ),
-                              if (_fullscreen) _buildFullscreenOverlay(context),
-                              if (_fullscreen && _fullscreenHint)
-                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: Align(
-                                      alignment: Alignment.bottomCenter,
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(24),
-                                        child: Semantics(
-                                          liveRegion: true,
-                                          child: Material(
-                                            elevation: 6,
-                                            borderRadius: BorderRadius.circular(
-                                              12,
-                                            ),
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .inverseSurface,
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(16),
-                                              child: Text(
-                                                Platform.isAndroid
-                                                    ? 'Tap the page to reveal controls.\n'
-                                                          'Press Back to leave fullscreen.'
-                                                    : 'Click the page to reveal controls.\n'
-                                                          'Press Esc or F11 to leave fullscreen.',
-                                                textAlign: TextAlign.center,
-                                                style: TextStyle(
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .onInverseSurface,
+                                    if (!_fullscreen)
+                                      _controlRegion(
+                                        _playbackFocus,
+                                        _silent
+                                            ? _readBar(context)
+                                            : _focusMode
+                                            ? _compactPlayer(context)
+                                            : _buildControls(context),
+                                      ),
+                                  ],
+                                ),
+                                if (_fullscreen)
+                                  _buildFullscreenOverlay(context),
+                                if (_fullscreen && _fullscreenHint)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: Align(
+                                        alignment: Alignment.bottomCenter,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(24),
+                                          child: Semantics(
+                                            liveRegion: true,
+                                            child: Material(
+                                              elevation: 6,
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .inverseSurface,
+                                              child: Padding(
+                                                padding: const EdgeInsets.all(
+                                                  16,
+                                                ),
+                                                child: Text(
+                                                  Platform.isAndroid
+                                                      ? 'Tap the page to reveal controls.\n'
+                                                            'Press Back to leave fullscreen.'
+                                                      : 'Click the page to reveal controls.\n'
+                                                            'Press Esc or F11 to leave fullscreen.',
+                                                  textAlign: TextAlign.center,
+                                                  style: TextStyle(
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .onInverseSurface,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -3709,17 +3722,16 @@ class _ReaderScreenState extends State<ReaderScreen>
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
           if (_listeningMode) _nowListening(context),
         ],
       ),
@@ -4928,6 +4940,24 @@ class _ReaderScreenState extends State<ReaderScreen>
     return ValueListenableBuilder(
       valueListenable: _positions.itemPositions,
       builder: (context, _, child) {
+        if (!_book.format.text) {
+          final track = _track + (forward ? 1 : -1);
+          return IconButton(
+            tooltip: forward ? 'Next recording' : 'Previous recording',
+            onPressed:
+                !_ready ||
+                    _loading ||
+                    _closing ||
+                    track < 0 ||
+                    track >= _book.tracks.length
+                ? null
+                : () => _changeTrack(track),
+            icon: Icon(
+              forward ? Icons.skip_next_rounded : Icons.skip_previous_rounded,
+              size: 27,
+            ),
+          );
+        }
         final dest = _currentChapter + (forward ? 1 : -1);
         return IconButton(
           tooltip: forward ? 'Next chapter' : 'Previous chapter',

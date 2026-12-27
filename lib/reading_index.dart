@@ -40,6 +40,7 @@ abstract final class ReadingIndex {
     }
     final json = <String, dynamic>{
       'schemaVersion': 1,
+      if (book.format != BookFormat.paired) 'format': book.format.name,
       'id': book.id,
       'title': book.title,
       'author': book.author,

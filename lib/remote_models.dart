@@ -146,6 +146,7 @@ class RemoteServerConfig {
 }
 
 class RemoteBookEntry {
+  final BookFormat format;
   final String id, title, author, revision, sha256;
   final int packageBytes, expandedBytes;
   final int indexBytes;
@@ -154,6 +155,7 @@ class RemoteBookEntry {
   final bool passages, textPlaces;
   final int? detailsVersion, planVersion;
   const RemoteBookEntry({
+    this.format = BookFormat.paired,
     required this.id,
     required this.title,
     required this.author,
@@ -227,6 +229,7 @@ class RemoteBookEntry {
       }
     }
     return RemoteBookEntry(
+      format: BookFormat.parse(json['format']),
       id: remoteBookId(json['id']),
       title: title,
       author: author,
@@ -261,6 +264,7 @@ class RemoteBookEntry {
     'author': author,
     'revision': revision,
     'sha256': sha256,
+    if (format != BookFormat.paired) 'format': format.name,
     'packageBytes': packageBytes,
     if (indexHash != null) ...{
       'indexVersion': 1,

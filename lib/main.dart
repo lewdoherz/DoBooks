@@ -25,6 +25,8 @@ import 'catalog_page.dart';
 import 'shelf_catalog.dart';
 import 'detail_editor.dart';
 import 'branding.dart';
+import 'add_books.dart';
+import 'standalone.dart';
 import 'library.dart';
 import 'listening.dart';
 import 'listening_panel.dart';
@@ -138,6 +140,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   ShelfSort _sort = ShelfSort.recent;
   bool _busy = true, _managing = false, _foreground = true;
   String? _selected, _error, _uploadTo;
+  bool _includeStandalone = false;
   File get _preference =>
       File('${widget.library.root.parent.path}/upload-after-preparation.json');
   bool get _transfer => _remote?.download != null || _remote?.upload != null;
@@ -170,6 +173,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (Platform.isWindows) _drop.setMethodCallHandler(_onFiles);
     _listening.onGoalChanged = _syncListening;
     unawaited(_listening.load().then((_) => _changed()));
     _initialize();
@@ -181,6 +185,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     _timer?.cancel();
     _downloads?.dispose();
     _session?.finish();
+    if (Platform.isWindows) _drop.setMethodCallHandler(null);
     _listening.onGoalChanged = null;
     _search.dispose();
     unawaited(_shelf.suspend());
@@ -222,6 +227,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (Platform.isWindows && await _preference.exists()) {
         try {
           final data = jsonDecode(await _preference.readAsString());
+          _includeStandalone = data['standalone'] == true;
           _uploadTo = remote.servers
               .where(
                 (s) =>
@@ -505,7 +511,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           var removed = 0;
           try {
             for (final b in candidates) {
-              if (_remote!.keepEbooks && !b.ebookOffline) {
+              if (b.format.text && _remote!.keepEbooks && !b.ebookOffline) {
                 final source = b.source!;
                 await _remote!.saveEbook(
                   source.server,
@@ -607,7 +613,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     await queue.run();
   }
 
-  Future<void> _setUploadTarget(String id) async {
+  Future<void> _setUploadTarget(String id, {bool standalone = false}) async {
     final selected = _remote?.servers.where((s) => s.id == id).firstOrNull;
     try {
       if (selected == null) {
@@ -618,29 +624,38 @@ class _LibraryScreenState extends State<LibraryScreen>
             'id': id,
             'serverId': selected.serverId,
             'origin': selected.baseUrl,
+            'standalone': standalone,
           }),
           flush: true,
         );
       }
-      if (mounted) setState(() => _uploadTo = selected?.id);
+      if (mounted) {
+        setState(() {
+          _uploadTo = selected?.id;
+          _includeStandalone = standalone;
+        });
+      }
       _message(
         selected == null
             ? 'Automatic uploads off.'
-            : 'Newly prepared books will upload to ${selected.name}.',
+            : standalone
+            ? 'New preparations and standalone imports will upload to ${selected.name}.'
+            : 'Only new preparations will upload to ${selected.name}.',
       );
     } catch (_) {
       _message('Could not save your upload preference.');
     }
   }
 
-  Future<void> _publish(String path) async {
+  Future<void> _publish(String path, {bool standalone = false}) async {
     final remote = _remote;
     if (remote == null || _uploadTo == null) return;
     final server = remote.servers.where((s) => s.id == _uploadTo).firstOrNull;
     if (server == null) return;
     try {
       final preference = jsonDecode(await _preference.readAsString());
-      if (preference['serverId'] != server.serverId ||
+      if ((standalone && preference['standalone'] != true) ||
+          preference['serverId'] != server.serverId ||
           preference['origin'] != server.baseUrl ||
           preference['id'] != server.id) {
         return;
@@ -651,7 +666,102 @@ class _LibraryScreenState extends State<LibraryScreen>
         added ? 'Added to ${server.name}.' : 'Already in ${server.name}.',
       );
     } catch (_) {
-      _message('Saved locally. Choose Upload book in Online library to retry.');
+      _message(
+        'Saved locally. Retry from Details for standalone books or Online library for a prepared package.',
+      );
+    }
+  }
+
+  static const _drop = MethodChannel('dobooks/drop');
+
+  Future<void> _onFiles(MethodCall call) async {
+    if (call.method != 'files' ||
+        !mounted ||
+        _locked ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final paths = (call.arguments as List).cast<String>();
+    final files = paths.map(BookInput.drop).toList();
+    final ebooks = files.where((f) => f.extension == '.epub').toList();
+    final audio = files
+        .where((f) => audioExtensions.any((ext) => f.extension == '.$ext'))
+        .toList();
+    if (files.length == 1 && files.first.extension == '.abook') {
+      await _import(() => widget.library.importPackage(paths.single));
+    } else if (ebooks.length == 1 &&
+        audio.isNotEmpty &&
+        audio.length + 1 == files.length) {
+      final recordings = audio.map((f) => f.path!).toList()
+        ..sort(naturalFileOrder);
+      await _prepare(ebook: ebooks.single.path, recordings: recordings);
+    } else if (files.isNotEmpty &&
+        (audio.length == files.length ||
+            (ebooks.length == 1 && files.length == 1))) {
+      await _standalone(files);
+    } else {
+      _message(
+        'Drop one EPUB, a set of recordings, a pair, or one .abook file.',
+      );
+    }
+  }
+
+  Future<void> _standalone(List<BookInput> files) async {
+    if (files.isEmpty || !mounted) return;
+    final sources = files.length == 1
+        ? files
+        : await reviewTracks(context, files);
+    if (!mounted || sources == null) return;
+    await _import(
+      () => importStandalone(
+        widget.library,
+        sources,
+        publish: Platform.isWindows && _uploadTo != null && _includeStandalone
+            ? (path) => _publish(path, standalone: true)
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _addBooks() async {
+    final choice = await showAddBooks(context);
+    if (!mounted || choice == null) return;
+    if (choice == AddChoice.prepared) return _choosePackage();
+    if (choice == AddChoice.pair) return _prepare();
+    final audio = choice == AddChoice.audio;
+    try {
+      final settings = Platform.isAndroid ? FileType.any : FileType.custom;
+      final extensions = Platform.isAndroid
+          ? null
+          : audio
+          ? audioExtensions
+          : ['epub'];
+      final files = audio
+          ? await FilePicker.pickFiles(
+              type: settings,
+              allowedExtensions: extensions,
+            )
+          : [
+              ?await FilePicker.pickFile(
+                type: settings,
+                allowedExtensions: extensions,
+              ),
+            ];
+      if (!mounted || files.isEmpty) return;
+      final inputs = files.map(BookInput.pick).toList();
+      if (inputs.any(
+        (f) => audio
+            ? !audioExtensions.any((ext) => f.extension == '.$ext')
+            : f.extension != '.epub',
+      )) {
+        _message(
+          audio ? 'Choose MP3, M4B, M4A or WAV files.' : 'Choose an EPUB file.',
+        );
+        return;
+      }
+      await _standalone(inputs);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     }
   }
 
@@ -966,7 +1076,10 @@ class _LibraryScreenState extends State<LibraryScreen>
     ReaderMode mode,
   ) async {
     final local = await widget.library.progress(book);
-    final sync = await ReadingSync.find(widget.library, book);
+    if (!book.format.audio) mode = ReaderMode.read;
+    if (!book.format.text) mode = ReaderMode.listen;
+    final binding = await ReadingSync.find(widget.library, book);
+    final sync = book.format.audio ? binding : null;
     final offlineRead =
         mode == ReaderMode.read && item.readableOffline && _shelf.offline;
     final progress = sync == null
@@ -979,7 +1092,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     item.durations = book.tracks.map((t) => t.durationMs).toList();
     PassageStore? passages;
     try {
-      passages = await PassageStore.open(widget.library, book, sync?.source);
+      passages = await PassageStore.open(widget.library, book, binding?.source);
     } catch (_) {
       _message(
         'Saved passages could not be loaded. You can still read this book.',
@@ -1084,6 +1197,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         onStarted: () => unawaited(_playingBook(item)),
         onFinished: () => _finishedBook(item),
         onProgress: (value) async {
+          if (!book.format.audio) return;
           await widget.library.saveProgress(book, value);
           item.progress = value;
           // A completed download replaces an online row with its local edition.
@@ -1309,10 +1423,15 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  Future<void> _prepare() async {
+  Future<void> _prepare({
+    String? ebook,
+    List<String> recordings = const [],
+  }) async {
     final output = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => const PreparationScreen()),
+      MaterialPageRoute(
+        builder: (_) => PreparationScreen(ebook: ebook, recordings: recordings),
+      ),
     );
     if (output != null && mounted) {
       await _import(
@@ -1408,8 +1527,10 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   double? _deskWidth;
+  bool _coverDesk = false;
   bool get _sideNavigation =>
       useReadingDesk(context) &&
+      !_coverDesk &&
       !_hideRail &&
       MediaQuery.sizeOf(context).width >= 960 &&
       MediaQuery.sizeOf(context).height >= 650 &&
@@ -1537,6 +1658,13 @@ class _LibraryScreenState extends State<LibraryScreen>
           MaterialPageRoute(
             builder: (page) => BookPage(
               storage: _storage,
+              destinations:
+                  current.local != null &&
+                      current.source == null &&
+                      current.format != BookFormat.paired &&
+                      _remote != null
+                  ? _remote!.servers.where(_remote!.canUpload).toList()
+                  : const [],
               miniPlayer: _playerForPage(page),
               book: current,
               onPlan: current.canPlan ? () => _status(page, current) : null,
@@ -1566,6 +1694,35 @@ class _LibraryScreenState extends State<LibraryScreen>
     switch (target.action) {
       case DetailAction.read:
         await _readItem(target.book);
+      case DetailAction.upload:
+        final remote = _remote;
+        final server = remote?.servers
+            .where((s) => s.id == target.group)
+            .firstOrNull;
+        final book = target.book.local;
+        if (remote == null ||
+            server == null ||
+            book == null ||
+            !remote.canUpload(server)) {
+          return;
+        }
+        await _organize(() async {
+          final staging = await widget.library.root.parent.createTemp(
+            '.upload-',
+          );
+          try {
+            final package = File('${staging.path}/standalone.abook');
+            await exportStandalone(book, package);
+            final added = await remote.uploadBook(server, package);
+            _message(
+              added ? 'Added to ${server.name}.' : 'Already in ${server.name}.',
+            );
+          } on RemoteLibraryException catch (e) {
+            _message(e.message);
+          } finally {
+            await staging.delete(recursive: true);
+          }
+        });
       case DetailAction.notebook:
         await _discover(true, only: target.book);
       case DetailAction.readEbook:
@@ -1846,6 +2003,9 @@ class _LibraryScreenState extends State<LibraryScreen>
       'On hold',
       'Abandoned',
       'Up Next',
+      'Ebooks only',
+      'Audiobooks only',
+      'Paired books',
     ];
     final possible = ShelfItem.duplicateItems(_shelf.items).length;
     final inlineGroups =
@@ -1862,7 +2022,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (desk)
+                if (desk && !_coverDesk)
                   IconButton(
                     tooltip: _hideRail ? 'Show library' : 'Hide library',
                     onPressed: () => setState(() => _hideRail = !_hideRail),
@@ -1874,7 +2034,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
                 Flexible(
                   child: Text(
-                    desk ? 'Reading desk' : 'Bookshelf',
+                    desk
+                        ? _coverDesk
+                              ? 'Library covers'
+                              : 'Reading desk'
+                        : 'Bookshelf',
                     style: const TextStyle(
                       fontFamily: 'ReaderSerif',
                       fontSize: 32,
@@ -1900,6 +2064,16 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ),
                   ),
                 ),
+                if (desk)
+                  IconButton.filledTonal(
+                    tooltip: _coverDesk ? 'Reading desk' : 'Browse covers',
+                    onPressed: () => setState(() => _coverDesk = !_coverDesk),
+                    icon: Icon(
+                      _coverDesk
+                          ? Icons.view_sidebar_outlined
+                          : Icons.grid_view_rounded,
+                    ),
+                  ),
                 if (desk && !_sideNavigation) ...[
                   IconButton(
                     tooltip: 'Discover',
@@ -1912,7 +2086,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                     icon: const Icon(Icons.bookmarks_outlined),
                   ),
                 ],
-                if (_roomForActivity)
+                if (_roomForActivity && !_coverDesk)
                   IconButton(
                     tooltip: _hideActivity
                         ? 'Show activity panel'
@@ -2276,11 +2450,18 @@ class _LibraryScreenState extends State<LibraryScreen>
             _filter == ShelfFilter.all &&
             _search.text.isEmpty &&
             _series == null &&
-            _collection == null)
-          FavoriteShelf(
+            _collection == null) ...[
+          if (others.length >= 4)
+            CoverShelf(
+              books: others,
+              recent: true,
+              select: _canRead ? (b) => _selectBookOnShelf(b) : null,
+            ),
+          CoverShelf(
             books: others,
             select: _canRead ? (b) => _selectBookOnShelf(b) : null,
           ),
+        ],
       ],
     );
     final labels =
@@ -2305,12 +2486,9 @@ class _LibraryScreenState extends State<LibraryScreen>
       return IconButton(tooltip: name, onPressed: callback, icon: Icon(icon));
     }
 
-    final compactWindows = Platform.isWindows && width < 440 && !empty;
     final actions = [
-      action('Import book', Icons.add_rounded, _choosePackage),
+      action('Add books', Icons.add_rounded, _addBooks),
       action('Online library', Icons.cloud_outlined, _remoteLibraries),
-      if (Platform.isWindows && !compactWindows)
-        action('Prepare on this PC', Icons.auto_awesome, _prepare),
     ];
     return Scaffold(
       bottomNavigationBar: Column(
@@ -2361,6 +2539,10 @@ class _LibraryScreenState extends State<LibraryScreen>
           PopupMenuButton<String>(
             tooltip: 'Library tools',
             onSelected: (action) {
+              if (action == 'upload-standalone' && _uploadTo != null) {
+                _setUploadTarget(_uploadTo!, standalone: !_includeStandalone);
+                return;
+              }
               if (action.startsWith('publish:')) {
                 _setUploadTarget(action.substring(8));
                 return;
@@ -2441,7 +2623,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ],
                   ),
                 ),
-              if (compactWindows)
+              if (Platform.isWindows)
                 PopupMenuItem(
                   value: 'prepare',
                   enabled: !_locked,
@@ -2454,6 +2636,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                     checked: _uploadTo == server.id,
                     enabled: !_locked,
                     child: Text('Upload new preparations to ${server.name}'),
+                  ),
+                if (_uploadTo != null)
+                  CheckedPopupMenuItem(
+                    value: 'upload-standalone',
+                    checked: _includeStandalone,
+                    enabled: !_locked,
+                    child: const Text('Include standalone imports'),
                   ),
                 if (_uploadTo != null)
                   PopupMenuItem(
@@ -2503,7 +2692,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                   // The phone's outer scroll offset can hide the entire desk
                   // header after rotation. Each layout owns its scroll state.
                   key: PageStorageKey<String>(
-                    desk ? 'reading-desk' : 'bookshelf',
+                    desk
+                        ? _coverDesk
+                              ? 'cover-desk'
+                              : 'reading-desk'
+                        : 'bookshelf',
                   ),
                   slivers: [
                     if (_transfer ||
@@ -2537,7 +2730,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 const LibraryIllustration(),
                                 const SizedBox(height: 24),
                                 const Text(
-                                  'Read along',
+                                  'Your library',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontFamily: 'ReaderSerif',
@@ -2549,8 +2742,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 const SizedBox(height: 12),
                                 Text(
                                   Platform.isWindows
-                                      ? 'Pair an EPUB with its audiobook, or open a prepared .abook file to follow the narration.'
-                                      : 'Open an .abook file to listen and follow each word as it’s read aloud.',
+                                      ? 'Add or drop an EPUB, audiobook or prepared book. Pair both formats to follow the narration.'
+                                      : 'Add an EPUB, an audiobook or a prepared book. Connect your online library to continue across devices.',
                                   textAlign: TextAlign.center,
                                   style: theme.textTheme.bodyLarge?.copyWith(
                                     color: colors.onSurfaceVariant,
@@ -2593,6 +2786,37 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 ),
                               ],
                             ),
+                          ),
+                        )
+                      else if (desk && _coverDesk)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(28, 0, 28, 34),
+                          sliver: SliverGrid.builder(
+                            gridDelegate:
+                                SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 204,
+                                  mainAxisSpacing: 24,
+                                  crossAxisSpacing: 28,
+                                  mainAxisExtent:
+                                      246 +
+                                      MediaQuery.textScalerOf(context)
+                                          .scale(100),
+                                ),
+                            itemCount: visible.length,
+                            itemBuilder: (ctx, i) {
+                              final b = visible[i];
+                              return CoverTile(
+                                book: b,
+                                open: _canRead
+                                    ? () => setState(() {
+                                        _selected = b.key;
+                                        _coverDesk = false;
+                                      })
+                                    : null,
+                                details: _locked ? null : () => _details(b),
+                                queue: enqueue(b),
+                              );
+                            },
                           ),
                         )
                       else if (desk)

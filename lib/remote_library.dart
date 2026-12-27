@@ -662,6 +662,7 @@ class RemoteLibrary extends ChangeNotifier {
 
   static ReaderBook _checkBook(ReaderBook book, RemoteBookEntry entry) {
     if (book.id != entry.id ||
+        book.format != entry.format ||
         book.title != entry.title ||
         book.author != entry.author) {
       throw const RemoteLibraryException(
@@ -906,6 +907,10 @@ class RemoteLibrary extends ChangeNotifier {
       await previous.close();
     }
     _bridges.clear();
+    if (!book.format.audio &&
+        (pinned || !book.blocks.any((b) => b.image != null))) {
+      return book;
+    }
     final bridge = await RemoteMediaBridge.open(
       server,
       entry,

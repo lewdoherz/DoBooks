@@ -232,13 +232,24 @@ class DeskWeek extends StatelessWidget {
   );
 }
 
-class FavoriteShelf extends StatelessWidget {
-  const FavoriteShelf({super.key, required this.books, required this.select});
+class CoverShelf extends StatelessWidget {
+  const CoverShelf({
+    super.key,
+    required this.books,
+    required this.select,
+    this.recent = false,
+  });
+  final bool recent;
   final List<ShelfItem> books;
   final ValueChanged<ShelfItem>? select;
   @override
   Widget build(BuildContext context) {
-    final items = books.where((b) => b.details.favorite).toList();
+    final items = recent
+        ? (books.where((b) => b.addedAt > 0).toList()
+                ..sort((a, b) => b.addedAt.compareTo(a.addedAt)))
+              .take(8)
+              .toList()
+        : books.where((b) => b.details.favorite).toList();
     if (items.isEmpty) return const SizedBox.shrink();
     final t = Theme.of(context);
     return Padding(
@@ -247,7 +258,7 @@ class FavoriteShelf extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Favorite books',
+            recent ? 'Recently added' : 'Favorite books',
             style: t.textTheme.titleLarge?.copyWith(
               fontFamily: 'ReaderSerif',
               fontWeight: FontWeight.bold,

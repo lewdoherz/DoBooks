@@ -1,0 +1,227 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:archive/archive_io.dart';
+import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:crypto/crypto.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
+
+import 'book.dart';
+import 'epub.dart';
+import 'library.dart';
+
+const audioExtensions = ['mp3', 'm4b', 'm4a', 'wav'];
+
+int naturalFileOrder(String a, String b) {
+  final pattern = RegExp(r'\d+|\D+');
+  final left = pattern.allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
+  final right = pattern.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+  for (var i = 0; i < left.length && i < right.length; i++) {
+    final x = int.tryParse(left[i]), y = int.tryParse(right[i]);
+    final result = x != null && y != null
+        ? x.compareTo(y)
+        : left[i].compareTo(right[i]);
+    if (result != 0) return result;
+  }
+  return left.length != right.length
+      ? left.length.compareTo(right.length)
+      : a.compareTo(b);
+}
+
+typedef SourceFile = ({String name, String path});
+
+String _clean(String? value) =>
+    (value ?? '').replaceAll(RegExp(r'[\x00-\x20\x7f]+'), ' ').trim();
+
+/// Encode only referenced media and book.json. Device progress, picker paths
+/// and the original EPUB container are never sent to a library.
+Future<void> writePortableBook(
+  File target,
+  Map<String, dynamic> doc,
+  Map<String, File> assets,
+) async {
+  ReaderBook.fromJson(doc, '');
+  final manifest = utf8.encode(jsonEncode(doc));
+  if (manifest.length > 64 * 1024 * 1024) {
+    throw const FormatException('Book text exceeds 64 MiB.');
+  }
+  final zip = ZipFileEncoder()
+    ..create(target.path, modified: DateTime(2000, 1, 1));
+  try {
+    zip.addArchiveFile(ArchiveFile.bytes('book.json', manifest));
+    for (final file in assets.entries) {
+      final input = InputFileStream(file.value.path);
+      try {
+        zip.addArchiveFile(
+          ArchiveFile.stream(safeBookPath(file.key), input)
+            ..compression = CompressionType.none,
+        );
+      } finally {
+        input.closeSync();
+      }
+    }
+  } finally {
+    await zip.close();
+  }
+}
+
+Future<void> exportStandalone(ReaderBook book, File target) =>
+    Isolate.run(() async {
+      if (book.format == BookFormat.paired || book.isRemote) {
+        throw const FormatException('Select a local standalone book.');
+      }
+      final doc = jsonDecode(
+        await File(book.resolve('book.json')).readAsString(),
+      ) as Map<String, dynamic>;
+      final assets = <String, File>{
+        for (final track in book.tracks)
+          track.path: File(book.resolve(track.path)),
+        for (final image in book.blocks.map((b) => b.image).nonNulls)
+          image: File(book.resolve(image)),
+      };
+      await writePortableBook(target, doc, assets);
+    });
+
+/// Run the parsers, hashing and ZIP writer in an isolate.
+Future<void> createStandalone(
+  List<SourceFile> files,
+  Directory staging,
+  File target,
+) async {
+  if (files.isEmpty || files.length > 5000) {
+    throw const FormatException('Choose one ebook or up to 5,000 recordings.');
+  }
+  final ebook = p.extension(files.first.name).toLowerCase() == '.epub';
+  final assets = <String, File>{};
+  final tracks = <Map<String, dynamic>>[];
+  final blocks = <Map<String, dynamic>>[];
+  String title = '', author = '';
+  if (ebook) {
+    if (files.length != 1) {
+      throw const FormatException('Choose one EPUB at a time.');
+    }
+    final data = await parseEpub(File(files.single.path), staging);
+    title = _clean(data.title);
+    author = _clean(data.author);
+    assets.addAll(data.images);
+    blocks.addAll(data.blocks);
+  } else {
+    for (final (i, input) in files.indexed) {
+      final file = File(input.path);
+      final ext = p.extension(input.name).toLowerCase();
+      if (!audioExtensions.map((e) => '.$e').contains(ext)) {
+        throw const FormatException('Choose MP3, M4B, M4A or WAV recordings.');
+      }
+      AudioMetadata meta;
+      try {
+        meta = readMetadata(file);
+      } catch (_) {
+        throw FormatException(
+          'Could not read ${input.name}. Choose a playable, unprotected recording.',
+        );
+      }
+      final ms = meta.duration?.inMilliseconds ?? 0;
+      if (ms <= 0) {
+        throw FormatException(
+          'Could not determine the duration of ${input.name}.',
+        );
+      }
+      final name = _clean(meta.title);
+      if (i == 0) {
+        title = _clean(meta.album);
+        if (title.isEmpty && files.length == 1) title = name;
+        author = _clean(meta.albumArtist);
+        if (author.isEmpty) author = _clean(meta.artist);
+      }
+      final relative = 'audio/$i${ext == '.m4b' ? '.m4a' : ext}';
+      tracks.add({
+        'path': relative,
+        'title': name.isNotEmpty
+            ? name
+            : _clean(p.basenameWithoutExtension(input.name)),
+        'durationMs': ms,
+      });
+      assets[relative] = file;
+    }
+  }
+  if (title.isEmpty) {
+    title = _clean(p.basenameWithoutExtension(files.first.name));
+  }
+  if (title.isEmpty || title.length > 4096 || author.length > 4096) {
+    throw const FormatException('Missing or oversized book metadata.');
+  }
+  final doc = <String, dynamic>{
+    'schemaVersion': 1,
+    'format': ebook ? 'ebook' : 'audiobook',
+    'title': title,
+    'author': author,
+    'blocks': blocks,
+    'tracks': tracks,
+    'cues': [],
+    'alignment': <String, dynamic>{},
+  };
+  final digests = [
+    for (final asset in assets.values)
+      (await sha256.bind(asset.openRead()).first).toString(),
+  ];
+  final digest = sha256.convert(utf8.encode(jsonEncode([doc, digests])));
+  doc['id'] = '${ebook ? "epub" : "audio"}-$digest';
+  await writePortableBook(target, doc, assets);
+}
+
+class BookInput {
+  final String name;
+  final String? path;
+  final PlatformFile? picked;
+  BookInput.pick(PlatformFile f) : name = f.name, path = f.path, picked = f;
+  BookInput.drop(String file)
+    : name = p.basename(file),
+      path = file,
+      picked = null;
+  String get extension => p.extension(name).toLowerCase();
+}
+
+Future<ReaderBook> importStandalone(
+  BookLibrary library,
+  List<BookInput> selection, {
+  Future<void> Function(String path)? publish,
+}) async {
+  final temp = await library.root.parent.createTemp('.adding-');
+  try {
+    final files = <SourceFile>[];
+    var bytes = 0;
+    for (final f in selection) {
+      bytes +=
+          f.picked?.lengthSync() ??
+          (f.path == null ? 0 : await File(f.path!).length());
+    }
+    if (bytes > 0 &&
+        await library.freeBytes() < 2 * bytes + importReserveBytes) {
+      throw const FileSystemException(
+        'Free space for the temporary package and the installed book is required.',
+      );
+    }
+    for (final item in selection) {
+      var path = item.path;
+      if (path == null || path.startsWith('content:')) {
+        path = p.join(
+          temp.path,
+          'source-${files.length}${p.extension(p.basename(item.name))}',
+        );
+        await item.picked!.readAsByteStream().cast<List<int>>().pipe(
+          File(path).openWrite(),
+        );
+      }
+      files.add((name: p.basename(item.name), path: path));
+    }
+    final target = File(p.join(temp.path, 'standalone.abook'));
+    await Isolate.run(() => createStandalone(files, temp, target));
+    final book = await library.importPackage(target.path);
+    await publish?.call(target.path);
+    return book;
+  } finally {
+    await temp.delete(recursive: true);
+  }
+}

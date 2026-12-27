@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
+import 'book.dart';
 import 'reader_modes.dart';
 import 'reading_session.dart';
 import 'reading_sync.dart';
@@ -54,11 +55,28 @@ class _Availability extends StatelessWidget {
         : colors.primary;
     return Row(
       children: [
-        Icon(icon, size: 15, color: color),
+        Tooltip(
+          message: item.format.label,
+          child: Icon(
+            switch (item.format) {
+              BookFormat.ebook => Icons.auto_stories_rounded,
+              BookFormat.audiobook => Icons.headphones_rounded,
+              BookFormat.paired => icon,
+            },
+            size: 15,
+            color: color,
+          ),
+        ),
         const SizedBox(width: 5),
         Flexible(
           child: Text(
-            label,
+            item.format == BookFormat.paired ||
+                    conflict ||
+                    item.differentEdition ||
+                    item.detailsError ||
+                    item.detailsConflict != null
+                ? label
+                : '${item.format.label}  ·  $label',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -558,36 +576,104 @@ class _JacketArt extends CustomPainter {
     }
     c.save();
     c.clipRect(const Rect.fromLTRB(8, 48, 72, 86));
-    final x = 26.0 + seed % 28;
-    c.drawCircle(Offset(x, 62), 8, gold);
-    c.drawCircle(Offset(x, 62), 10, fine);
-    for (var i = 0; i < 7; i++) {
-      final p = Offset(13.0 + (i * 17 + seed) % 57, 50.0 + (i * 7 + seed) % 13);
-      if ((p.dx - x).abs() < 12) continue;
-      c.drawLine(p - const Offset(0, 1.4), p + const Offset(0, 1.4), fine);
-      c.drawLine(p - const Offset(1.1, 0), p + const Offset(1.1, 0), fine);
-    }
-    for (var layer = 0; layer < 3; layer++) {
-      final y = 64.0 + layer * 6;
-      final path = Path()..moveTo(6, y + 5);
-      for (var i = 0; i < 8; i++) {
-        final dy = ((seed + i * 11 + layer * 7) % 17 - 8) * (.85 - layer * .18);
-        path.lineTo(10 + i * 10.0, y + dy);
+    final motif = (seed ~/ 7) % 4;
+    if (motif == 1) {
+      // A brass compass rose, centered within the jacket frame.
+      c.save();
+      c.translate(40, 67);
+      for (final radius in [10.5, 15.0, 16.5]) {
+        c.drawCircle(Offset.zero, radius, fine);
       }
-      path
-        ..lineTo(80, 88)
-        ..lineTo(6, 88)
-        ..close();
-      c.drawPath(
-        path,
-        Paint()
-          ..color = [
-            const Color(0xff927548),
-            const Color(0xff39484a),
-            const Color(0xff19292f),
-          ][layer],
-      );
-      c.drawPath(path, fine);
+      for (var i = 0; i < 32; i++) {
+        if (i % 4 == 0) {
+          final reach = i % 8 == 0 ? 19.0 : 11.0;
+          c.drawPath(
+            Path()
+              ..moveTo(0, -reach)
+              ..lineTo(2.7, -3)
+              ..lineTo(0, 0)
+              ..close(),
+            gold,
+          );
+          c.drawPath(
+            Path()
+              ..moveTo(0, -reach)
+              ..lineTo(-2.7, -3)
+              ..lineTo(0, 0)
+              ..close(),
+            fine,
+          );
+        }
+        c.drawLine(const Offset(0, -15), const Offset(0, -13.5), fine);
+        c.rotate(.19634954084936207);
+      }
+      c.restore();
+      for (final dx in [18.0, 62.0]) {
+        c.drawLine(Offset(dx - 5, 67), Offset(dx + 5, 67), fine);
+        c.drawCircle(Offset(dx, 67), 1, gold);
+      }
+    } else {
+      final x = 26.0 + seed % 28;
+      c.drawCircle(Offset(x, 62), 8, gold);
+      c.drawCircle(Offset(x, 62), 10, fine);
+      for (var i = 0; i < 7; i++) {
+        final p = Offset(
+          13.0 + (i * 17 + seed) % 57,
+          50.0 + (i * 7 + seed) % 13,
+        );
+        if ((p.dx - x).abs() < 12) continue;
+        c.drawLine(p - const Offset(0, 1.4), p + const Offset(0, 1.4), fine);
+        c.drawLine(p - const Offset(1.1, 0), p + const Offset(1.1, 0), fine);
+      }
+      if (motif == 2) {
+        for (var i = 0; i < 6; i++) {
+          final y = 66 + i * 3.6;
+          final dx = i.isEven ? 0.0 : 6.0;
+          final wave = Path()..moveTo(-10 + dx, y);
+          for (var k = 0; k < 4; k++) {
+            wave.relativeCubicTo(6, -5, 12, -5, 18, 0);
+            wave.relativeCubicTo(6, 5, 12, 5, 18, 0);
+          }
+          wave
+            ..lineTo(90, 88)
+            ..lineTo(-10, 88)
+            ..close();
+          c.drawPath(
+            wave,
+            Paint()
+              ..color = Color.lerp(
+                const Color(0xff487479),
+                const Color(0xff13252c),
+                i / 5,
+              )!,
+          );
+          c.drawPath(wave, fine);
+        }
+      } else {
+        for (var layer = 0; layer < 3; layer++) {
+          final y = 64.0 + layer * 6;
+          final path = Path()..moveTo(6, y + 5);
+          for (var i = 0; i < 8; i++) {
+            final dy =
+                ((seed + i * 11 + layer * 7) % 17 - 8) * (.85 - layer * .18);
+            path.lineTo(10 + i * 10.0, y + dy);
+          }
+          path
+            ..lineTo(80, 88)
+            ..lineTo(6, 88)
+            ..close();
+          c.drawPath(
+            path,
+            Paint()
+              ..color = [
+                const Color(0xff927548),
+                const Color(0xff39484a),
+                const Color(0xff19292f),
+              ][layer],
+          );
+          c.drawPath(path, fine);
+        }
+      }
     }
     c.restore();
     c.drawLine(const Offset(8, 86), const Offset(72, 86), fine);
@@ -911,10 +997,14 @@ class ContinueBook extends StatelessWidget {
                   .firstOrNull
         : null;
     final compact = MediaQuery.sizeOf(context).width < 360;
-    final primary = preferred ?? ReaderMode.combined;
+    final primary = switch (book.format) {
+      BookFormat.ebook => ReaderMode.read,
+      BookFormat.audiobook => ReaderMode.listen,
+      BookFormat.paired => preferred ?? ReaderMode.combined,
+    };
     final textOrigin = book.planRecord.base;
     final hasModes =
-        onMode != null && !active && (local == null || local.tracks.isNotEmpty);
+        onMode != null && !active && book.format == BookFormat.paired;
     final label = book.planRecord.conflict != null
         ? 'Review changes'
         : active
@@ -1028,10 +1118,10 @@ class ContinueBook extends StatelessWidget {
                               width: compact
                                   ? 82
                                   : wide
-                                  ? 152
+                                  ? 164
                                   : active
                                   ? 90
-                                  : 114,
+                                  : 118,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(9),
@@ -1202,14 +1292,14 @@ class ContinueBook extends StatelessWidget {
                           icon: Icon(
                             active
                                 ? Icons.open_in_full_rounded
-                                : hasModes
+                                : hasModes || book.format != BookFormat.paired
                                 ? primary.icon
                                 : Icons.menu_book_rounded,
                           ),
                           label: Text(
                             active
                                 ? 'Open reader'
-                                : hasModes
+                                : hasModes || book.format != BookFormat.paired
                                 ? switch (primary) {
                                     ReaderMode.read =>
                                       place == null

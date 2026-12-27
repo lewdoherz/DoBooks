@@ -81,7 +81,7 @@ chmod 640 sample.abook.partial
 sudo -u dobooks test -r sample.abook.partial && mv -n sample.abook.partial sample.abook
 ```
 
-Use **Refresh** in DoBooks. Only top-level .abook files are indexed. Use one edition per book ID. Keep partial transfers, reading backups, credentials and raw source materials out of the catalog. Unauthenticated clients cannot upload books.
+Use **Refresh** in DoBooks. Only top-level .abook files are indexed. For standalone EPUBs or audiobooks, import in the 0.25 reader and upload from Details. The 0.25 service filters standalone books out of legacy catalogs. Preserve the X-DoBooks-Standalone request header at your reverse proxy. Use one edition per book ID. Keep partial transfers, reading backups, credentials and raw source materials out of the catalog. Unauthenticated clients cannot upload books.
 
 ## 5 · Connect each device once
 

@@ -63,7 +63,10 @@ class _StorageState extends State<StoragePage> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
-          if (widget.remote != null && b.source != null)
+          if (b.format.audio &&
+              b.format.text &&
+              widget.remote != null &&
+              b.source != null)
             OutlinedButton.icon(
               onPressed: () => Navigator.pop(ctx, 'audio'),
               icon: const Icon(Icons.menu_book_rounded),

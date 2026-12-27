@@ -7,7 +7,11 @@ import 'package:flutter/services.dart';
 /// The reader coordinates tracks, progress and cue selection on both platforms.
 /// Android exposes one Media3 player to the reader and system controls.
 class ReaderAudio {
-  ReaderAudio() {
+  final bool enabled;
+  ReaderAudio({this.enabled = true})
+    : _desktop = enabled && !Platform.isAndroid ? AudioPlayer() : null {
+    // Text-only sessions must not acquire platform media keys or audio focus.
+    if (!enabled) return;
     // A minimized window can stop drawing frames while audio keeps playing.
     // Keep progress, chapter stops and listening history on the decoder clock.
     final player = _desktop;
@@ -71,7 +75,7 @@ class ReaderAudio {
   static int _serial = 0;
   static ReaderAudio? _current;
   final _owner = ++_serial;
-  final AudioPlayer? _desktop = Platform.isAndroid ? null : AudioPlayer();
+  final AudioPlayer? _desktop;
   final _positions = StreamController<Duration>.broadcast();
   final _durations = StreamController<Duration>.broadcast();
   final _states = StreamController<PlayerState>.broadcast();
@@ -124,7 +128,9 @@ class ReaderAudio {
   }
 
   Future<void> _invoke(String method, [Map<String, Object> args = const {}]) =>
-      _channel.invokeMethod<void>(method, {'owner': _owner, ...args});
+      enabled
+      ? _channel.invokeMethod<void>(method, {'owner': _owner, ...args})
+      : Future.value();
 
   Future<void> load(
     String path,

@@ -149,6 +149,12 @@ extension EbookStorage on RemoteLibrary {
   }) async {
     _ensureOpen();
     final key = _ebookKey(server, entry);
+    if (!entry.format.text) {
+      throw const RemoteLibraryException(
+        'audio',
+        'This audiobook has no ebook.',
+      );
+    }
     if (_pins.containsKey(key)) return;
     final running = _saving[key];
     if (running != null) return running;
@@ -339,7 +345,7 @@ extension EbookStorage on RemoteLibrary {
           }
           final key = _ebookKey(s, e);
           try {
-            if (keepEbooks || _requested.contains(key)) {
+            if (e.format.text && (keepEbooks || _requested.contains(key))) {
               if (network != null && !await network()) return;
               await saveEbook(s, e, automatic: true);
             } else if (e.indexHash != null) {

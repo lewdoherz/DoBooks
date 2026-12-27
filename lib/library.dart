@@ -477,21 +477,7 @@ Future<ReaderBook> _importPackage(
         p.joinAll([staging.path, ...zip.filename.split('/')]),
       );
       await target.parent.create(recursive: true);
-      final output = _PackageOutput(
-        target.path,
-        zip.uncompressedSize,
-        cancellation,
-      );
-      try {
-        _decompressPackage(zip, output);
-        if (output.length != zip.uncompressedSize || output.crc != zip.crc32) {
-          throw const FormatException(
-            'Package entry checksum or size does not match.',
-          );
-        }
-      } finally {
-        output.closeSync();
-      }
+      unpackChecked(zip, target, cancellation);
     }
     final book = await ReaderBook.load(staging.path);
     if (expectedBookId != null && book.id != expectedBookId) {
@@ -662,4 +648,22 @@ class _PackageSink implements Sink<List<int>> {
   void add(List<int> bytes) => output.writeBytes(bytes);
   @override
   void close() => output.flush();
+}
+
+void unpackChecked(ZipFile zip, File target, File cancellation) {
+  final output = _PackageOutput(
+    target.path,
+    zip.uncompressedSize,
+    cancellation,
+  );
+  try {
+    _decompressPackage(zip, output);
+    if (output.length != zip.uncompressedSize || output.crc != zip.crc32) {
+      throw const FormatException(
+        'Package entry checksum or size does not match.',
+      );
+    }
+  } finally {
+    output.closeSync();
+  }
 }

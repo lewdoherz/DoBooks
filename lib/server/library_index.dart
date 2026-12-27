@@ -61,6 +61,7 @@ class ServerIndexLimits {
 }
 
 class IndexedBook {
+  final BookFormat format;
   final String id, title, author, revision;
   final String? coverPath;
   final String manifestDigest;
@@ -94,6 +95,7 @@ class IndexedBook {
     this.blockLengths,
     this.readingBytes,
     this.readingDigest,
+    this.format,
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -101,6 +103,7 @@ class IndexedBook {
     'author': author,
     'revision': revision,
     'sha256': revision,
+    if (format != BookFormat.paired) 'format': format.name,
     'packageBytes': packageBytes,
     if (readingDigest != null) ...{
       'indexVersion': 1,
@@ -505,6 +508,7 @@ class LibraryIndex {
         Uint32List.fromList(book.blocks.map((b) => b.text.length).toList()),
         indexBytes,
         indexHash,
+        book.format,
       );
     } finally {
       input?.closeSync();

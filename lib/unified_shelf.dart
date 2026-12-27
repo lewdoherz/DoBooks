@@ -24,6 +24,9 @@ enum ShelfFilter {
   hold,
   abandoned,
   upNext,
+  ebooks,
+  audiobooks,
+  paired,
 }
 
 enum ShelfSort { recent, title, author, series }
@@ -63,6 +66,7 @@ class ShelfItem {
   }) : assert(local != null || source != null),
        durations = local?.tracks.map((t) => t.durationMs).toList();
 
+  BookFormat get format => local?.format ?? source!.entry.format;
   String get id => local?.id ?? source!.entry.id;
   String get key =>
       local != null ? 'local:$id' : 'online:${source!.server.id}:$id';
@@ -122,6 +126,8 @@ class ShelfItem {
         ? 'Available offline'
         : ebookOffline
         ? 'Ebook offline'
+        : !format.audio
+        ? 'Online'
         : 'Stream';
   }
 
@@ -177,6 +183,9 @@ class ShelfItem {
     final visible = items.where((item) {
       final match = switch (filter) {
         ShelfFilter.all => true,
+        ShelfFilter.ebooks => item.format == BookFormat.ebook,
+        ShelfFilter.audiobooks => item.format == BookFormat.audiobook,
+        ShelfFilter.paired => item.format == BookFormat.paired,
         ShelfFilter.duplicates => duplicates!.contains(item),
         ShelfFilter.favorites => item.details.favorite,
         ShelfFilter.unread => item.readingStatus == ReadingStatus.automatic,
@@ -712,6 +721,11 @@ class UnifiedShelf {
           failed = true;
         }
         if (!current()) return;
+        if (!item.format.audio) {
+          item.status = SyncState.synced;
+          item.reconciled = true;
+          return;
+        }
         final sync = PositionSync(library, item.source!, item.local?.tracks);
         final old = item.progress;
         final saved = item.local == null

@@ -704,13 +704,14 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                       Text(
                                         allowed
                                             ? (b.ebookOffline
-                                                  ? '${_size(widget.remote.storedBytes(b.source!.server, b.source!.entry))} ebook  ·  Stream audio'
+                                                  ? '${_size(widget.remote.storedBytes(b.source!.server, b.source!.entry))} ebook${b.format.audio ? "  ·  Stream audio" : ""}'
                                                   : '${_size(b.source!.entry.packageBytes)} · ${b.author}')
                                             : 'Check for a different edition or duplicate',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                       ),
-                                      if (allowed) _textButton(b, running),
+                                      if (allowed && b.format.text)
+                                        _textButton(b, running),
                                     ],
                                   ),
                             trailing: Row(

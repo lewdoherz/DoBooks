@@ -134,7 +134,30 @@ class BookCue {
   );
 }
 
+enum BookFormat {
+  paired('Read & Listen'),
+  ebook('Ebook'),
+  audiobook('Audiobook');
+
+  final String label;
+  const BookFormat(this.label);
+  bool get text => this != audiobook;
+  bool get audio => this != ebook;
+
+  static BookFormat parse(Object? value) => switch (value) {
+    null || 'paired' => paired,
+    'ebook' => ebook,
+    'audiobook' => audiobook,
+    _ => throw const FormatException('Unknown book format.'),
+  };
+}
+
 class ReaderBook {
+  BookFormat get format => tracks.isEmpty
+      ? BookFormat.ebook
+      : blocks.isEmpty
+      ? BookFormat.audiobook
+      : BookFormat.paired;
   final String id, title, author, directory;
   final List<BookBlock> blocks;
   final List<AudioTrack> tracks;
@@ -179,8 +202,15 @@ class ReaderBook {
         _list(json['cues'])
             .map((value) => BookCue.fromJson(_object(value)))
             .toList();
-    if (blocks.isEmpty || tracks.isEmpty) {
-      throw const FormatException('Book has no text or audio.');
+    final format = BookFormat.parse(json['format']);
+    if (blocks.isNotEmpty != format.text ||
+        tracks.isNotEmpty != format.audio ||
+        (format != BookFormat.paired && cues.isNotEmpty) ||
+        (format == BookFormat.audiobook &&
+            tracks.any((t) => t.durationMs <= 0))) {
+      throw const FormatException(
+        'Book contents do not match the declared format.',
+      );
     }
     final byId = <String, BookBlock>{};
     for (final block in blocks) {

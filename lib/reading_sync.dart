@@ -52,7 +52,7 @@ class ReadingSync extends PositionSync {
         }
       }
       if (matches.isEmpty) return null;
-      if (!book.isRemote) {
+      if (!book.isRemote && active == null) {
         final digest = await RemoteLibrary.manifestHash(book);
         matches.removeWhere((item) => item.entry.syncManifest != digest);
       }
