@@ -12,8 +12,10 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'appearance.dart';
 import 'annotations.dart';
 import 'passage_store.dart';
+import 'passage_breaks.dart';
 import 'passage_panel.dart';
 import 'appearance_panel.dart';
+import 'timing_calibration.dart';
 import 'book.dart';
 import 'book_search.dart';
 import 'search_panel.dart';
@@ -40,6 +42,20 @@ import 'reader_modes.dart';
 import 'chapter_pages.dart';
 import 'pagination.dart';
 
+/// Stay on the current lines until the narration approaches an edge.
+({double top, double bottom}) followWindow(
+  double height,
+  double line,
+  double anchor,
+) {
+  final margin = math.max(height * .17, line * 1.35);
+  final y = math.max(0.0, height - line) * anchor;
+  return (
+    top: math.max(0.0, y - margin),
+    bottom: math.min(height, y + line + margin),
+  );
+}
+
 /// Expands only the visual range. The package's word timing remains unchanged.
 TextRange readerHighlightRange(
   String text,
@@ -52,36 +68,10 @@ TextRange readerHighlightRange(
   if (start == end || mode == HighlightRangeMode.word) {
     return TextRange(start: start, end: end);
   }
-  bool boundary(int index) {
-    final character = text[index];
-    return '.!?。！？\n\r'.contains(character) ||
-        (mode == HighlightRangeMode.phrase && ',;:，；：—'.contains(character));
-  }
-
-  var left = start;
-  while (left > 0 && !boundary(left - 1)) {
-    left--;
-  }
-  var right = end;
-  // A cue can itself include terminal punctuation. Do not then include the
-  // following sentence merely because the cue's end is exclusive.
-  if (!boundary(end - 1)) {
-    while (right < text.length && !boundary(right)) {
-      right++;
-    }
-    if (right < text.length) right++;
-  }
-  while (right < text.length && '”’»"\')]}'.contains(text[right])) {
-    right++;
-  }
-  final whitespace = RegExp(r'\s', unicode: true);
-  while (left < right && whitespace.hasMatch(text[left])) {
-    left++;
-  }
-  while (right > left && whitespace.hasMatch(text[right - 1])) {
-    right--;
-  }
-  return TextRange(start: left, end: right);
+  return PassageBreaks(
+    text,
+    phrases: mode == HighlightRangeMode.phrase,
+  ).rangeAt(start);
 }
 
 /// Visual anchor for Read & Listen. Resolve a pause from the two timings
@@ -91,11 +81,27 @@ class NarrationHighlight {
   NarrationHighlight(this.book, this.blocks);
   final ReaderBook book;
   final Map<String, int> blocks;
-  int _gap = -1;
-  HighlightRangeMode? _mode;
-  BookCue? _bridge;
+  PassageBreaks? _breaks;
+  bool _phrases = false;
+  String? _id;
 
-  BookCue? at(int track, int ms, HighlightRangeMode mode) {
+  TextRange range(BookCue cue, HighlightRangeMode mode) {
+    if (mode == HighlightRangeMode.word) {
+      return TextRange(start: cue.start, end: cue.end);
+    }
+    final phrases = mode == HighlightRangeMode.phrase;
+    if (_breaks == null || _id != cue.blockId || phrases != _phrases) {
+      _id = cue.blockId;
+      _phrases = phrases;
+      _breaks = PassageBreaks(
+        book.blocks[blocks[cue.blockId]!].text,
+        phrases: phrases,
+      );
+    }
+    return _breaks!.rangeAt(cue.start);
+  }
+
+  BookCue? at(int track, int ms, HighlightRangeMode mode, {bool hold = false}) {
     final i = book.cueIndexAtOrBefore(track, ms);
     if (i < 0) return null;
     final word = book.cues[i];
@@ -103,22 +109,15 @@ class NarrationHighlight {
     if (mode == HighlightRangeMode.word || i + 1 >= book.cues.length) {
       return null;
     }
-    // The player can report the same silence every frame. Expand the two
-    // visual ranges only once for this gap and highlighting preference.
-    if (_gap == i && _mode == mode) return _bridge;
-    _gap = i;
-    _mode = mode;
-    _bridge = null;
     final next = book.cues[i + 1];
-    if (next.track != track || next.blockId != word.blockId) return null;
-    final block = blocks[word.blockId];
-    if (block == null) return null;
-    final text = book.blocks[block].text;
-    final left = readerHighlightRange(text, word.start, word.end, mode);
-    if (next.start >= left.end || next.end <= left.start) return null;
-    final right = readerHighlightRange(text, next.start, next.end, mode);
-    if (left == right) _bridge = word;
-    return _bridge;
+    if (next.track != track ||
+        next.blockId != word.blockId ||
+        !blocks.containsKey(word.blockId)) {
+      return null;
+    }
+    if (hold) return word;
+    final group = range(word, mode);
+    return next.start >= group.start && next.start < group.end ? word : null;
   }
 }
 
@@ -905,8 +904,24 @@ class _ReaderScreenState extends State<ReaderScreen>
   int _scrollRequest = 0;
   BookCue? _cue;
   late final _narrationHighlight = NarrationHighlight(_book, _blockIndices);
-  BookCue? _visualCueAt(int ms) =>
-      _narrationHighlight.at(_track, ms, _preferences.highlightRange);
+  int _displayMs(int ms) =>
+      _preferences.timing.visualPosition(ms, _speed, _book.id);
+  BookCue? _visualCueAt(int ms) => _durationMs > 0 && ms >= _durationMs
+      ? null
+      : _narrationHighlight.at(
+          _track,
+          _displayMs(ms),
+          _preferences.highlightRange,
+          hold: _preferences.holdPassage,
+        );
+  bool _underlined(BookCue? cue, int ms) =>
+      _preferences.dual && cue != null && _displayMs(ms) < cue.endMs;
+  bool get _still =>
+      _preferences.motion == FollowMotion.still ||
+      MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.accessibleNavigationOf(context);
+  ScrollPosition? _gliding;
+  double? _glideTarget;
   String? _error;
   bool _remoteTransportFailed = false;
   ReadingProgress? _lastSaved;
@@ -983,6 +998,26 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
     _scheduleControlsHide();
   }
+
+  Future<void> _calibrate() async {
+    if (_loading || _closing || _disposed) return;
+    if (_playing) await _togglePlayback();
+    if (!mounted || _playing || _disposed) return;
+    await showTimingCalibration(
+      context,
+      widget.appearance,
+      book: _book,
+      track: _track,
+      position: _positionMs,
+    );
+  }
+
+  Future<void> _appearancePanel() => showAppearancePanel(
+    context,
+    widget.appearance,
+    calibrate: _book.cues.isEmpty ? null : _calibrate,
+    bookId: _book.cues.isEmpty ? null : _book.id,
+  );
 
   Future<void> _withControls(Future<void> Function() action) async {
     if (_disposed) return;
@@ -1225,6 +1260,14 @@ class _ReaderScreenState extends State<ReaderScreen>
         _scheduleControlsHide();
       }
     }
+    final visualChanged =
+        next.highlightRange != _preferences.highlightRange ||
+        next.holdPassage != _preferences.holdPassage ||
+        next.timing.forBook(_book.id) != _preferences.timing.forBook(_book.id);
+    final reposition =
+        visualChanged ||
+        next.followBand != _preferences.followBand ||
+        next.motion != _preferences.motion;
     final layoutChanged =
         next.font != _preferences.font ||
         next.fontSize != _preferences.fontSize ||
@@ -1239,14 +1282,13 @@ class _ReaderScreenState extends State<ReaderScreen>
         _dragMs = null;
         _dragRange = null;
       }
-      final rangeChanged = next.highlightRange != _preferences.highlightRange;
       _preferences = next;
-      if (rangeChanged && _hasAudio && !_remoteTransportFailed) {
+      if (visualChanged && _hasAudio && !_remoteTransportFailed) {
         _cue = _visualCueAt(_positionMs);
         if (_follow) _cursor = _locations.forCue(_cue) ?? _cursor;
       }
     });
-    if (layoutChanged && _follow) _followCue(jump: true);
+    if ((layoutChanged || reposition) && _follow) _followCue(jump: true);
     if (layoutChanged && !_follow && !_paged) _restoreText(_anchor);
   }
 
@@ -1669,7 +1711,11 @@ class _ReaderScreenState extends State<ReaderScreen>
     final changedCue = !identical(cue, _cue);
     // The player reports positions every frame. Keep precise save/seek times,
     // repaint immediately on word changes, and throttle the timeline otherwise.
-    if (!changedCue && position ~/ 200 == _positionMs ~/ 200) {
+    final accentChanged =
+        _underlined(cue, position) != _underlined(_cue, _positionMs);
+    if (!accentChanged &&
+        !changedCue &&
+        position ~/ 200 == _positionMs ~/ 200) {
       _positionMs = position;
       return;
     }
@@ -2811,7 +2857,12 @@ class _ReaderScreenState extends State<ReaderScreen>
   Future<void> _changeSpeed(double speed) => _runAudio(() async {
     if (_ready) await _player.setPlaybackRate(speed);
     if (!mounted) return;
-    setState(() => _speed = speed);
+    setState(() {
+      _speed = speed;
+      _cue = _visualCueAt(_positionMs);
+      if (_follow) _cursor = _locations.forCue(_cue) ?? _cursor;
+    });
+    if (_follow && !_listeningMode) _followCue();
     await _saveProgress();
   });
 
@@ -2968,21 +3019,47 @@ class _ReaderScreenState extends State<ReaderScreen>
       final top = paragraph.localToGlobal(word.topLeft, ancestor: viewport).dy;
       final bottom = top + word.height;
       final height = (viewport as RenderBox).size.height;
-      if (!jump && top >= height * 0.08 && bottom <= height * 0.85) return;
+      final anchor = hit == null ? _preferences.followBand.anchor : .3;
+      // Leave room to read ahead. Move by a few lines at once, without
+      // restarting the animation on every short word on the same line.
+      final window = followWindow(height, word.height, anchor);
       final position = scrollable.position;
+      if (!jump && top >= window.top && bottom <= window.bottom) return;
       final target = viewport
-          .getOffsetToReveal(paragraph, 0.3, rect: word)
+          .getOffsetToReveal(paragraph, anchor, rect: word)
           .offset
           .clamp(position.minScrollExtent, position.maxScrollExtent);
-      if (jump) {
-        position.jumpTo(target);
-      } else {
+      if (!jump &&
+          _gliding == position &&
+          _glideTarget != null &&
+          (_glideTarget! - target).abs() < word.height * .75) {
+        return;
+      }
+      if (jump || _still || (target - position.pixels).abs() > height) {
+        _gliding = null;
+        if ((target - position.pixels).abs() > .5 ||
+            position.isScrollingNotifier.value) {
+          position.jumpTo(target);
+        }
+      } else if ((target - position.pixels).abs() > .5) {
+        _gliding = position;
+        _glideTarget = target;
         unawaited(
-          position.animateTo(
-            target,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-          ),
+          position
+              .animateTo(
+                target,
+                duration: Duration(
+                  milliseconds:
+                      (_preferences.motion.milliseconds / math.max(1, _speed))
+                          .round(),
+                ),
+                curve: Curves.easeInOutSine,
+              )
+              .whenComplete(() {
+                if (_gliding == position && _glideTarget == target) {
+                  _gliding = null;
+                }
+              }),
         );
       }
     });
@@ -4005,9 +4082,7 @@ class _ReaderScreenState extends State<ReaderScreen>
               MediaQuery.sizeOf(context).width >= 480)
             IconButton(
               tooltip: 'Appearance',
-              onPressed: () => _withControls(
-                () => showAppearancePanel(context, widget.appearance),
-              ),
+              onPressed: () => _withControls(_appearancePanel),
               icon: const Text(
                 'Aa',
                 style: TextStyle(
@@ -4024,13 +4099,11 @@ class _ReaderScreenState extends State<ReaderScreen>
             onSelected: (value) {
               _releaseControls();
               if (value == 'appearance') {
-                unawaited(
-                  _withControls(
-                    () => showAppearancePanel(context, widget.appearance),
-                  ),
-                );
+                unawaited(_withControls(_appearancePanel));
               } else if (value == 'close') {
                 unawaited(_close());
+              } else if (value == 'calibrate') {
+                unawaited(_withControls(_calibrate));
               } else if (value == 'smart') {
                 unawaited(
                   _updatePreferences(
@@ -4076,6 +4149,12 @@ class _ReaderScreenState extends State<ReaderScreen>
                 PopupMenuItem(
                   value: 'close',
                   child: _menuEntry(Icons.close_rounded, 'Close book'),
+                ),
+              if (_book.cues.isNotEmpty)
+                PopupMenuItem(
+                  value: 'calibrate',
+                  enabled: !_loading,
+                  child: _menuEntry(Icons.tune_rounded, 'Highlight timing'),
                 ),
               if (_hasAudio)
                 CheckedPopupMenuItem(
@@ -4452,16 +4531,17 @@ class _ReaderScreenState extends State<ReaderScreen>
       end: b.clamp(start, end) - start,
     );
     final highlight = !_silent && _cue?.blockId == block.id
-        ? readerHighlightRange(
-            block.text,
-            _cue!.start,
-            _cue!.end,
-            _preferences.highlightRange,
-          )
+        ? _narrationHighlight.range(_cue!, _preferences.highlightRange)
         : null;
     final range = highlight == null
         ? null
         : clip(highlight.start, highlight.end);
+    // The underline uses a timed word, never the bridge through a pause.
+    final emphasis = !_preferences.dual
+        ? highlight
+        : highlight != null && _underlined(_cue, _positionMs)
+        ? TextRange(start: _cue!.start, end: _cue!.end)
+        : null;
     final spans = <InlineSpan>[];
     var offset = 0;
     for (final run in block.runs) {
@@ -4480,15 +4560,17 @@ class _ReaderScreenState extends State<ReaderScreen>
           }
         }
 
-        final from = highlight?.start.clamp(left, right) ?? left;
-        final to = highlight?.end.clamp(left, right) ?? left;
+        final from = emphasis?.start.clamp(left, right) ?? left;
+        final to = emphasis?.end.clamp(left, right) ?? left;
         add(left, from, style);
         if (from < to) {
-          final emphasized = _preferences.applyHighlight(
-            style,
-            theme.colorScheme,
-            paintBackground: false,
-          );
+          final emphasized = _preferences.dual
+              ? _preferences.dualAccent(style, theme.colorScheme)
+              : _preferences.applyHighlight(
+                  style,
+                  theme.colorScheme,
+                  paintBackground: false,
+                );
           add(
             from,
             to,
@@ -4529,8 +4611,12 @@ class _ReaderScreenState extends State<ReaderScreen>
           : null,
       color: range == null
           ? Colors.transparent
+          : _preferences.dual
+          ? _preferences.passageColor(theme.colorScheme)
           : _preferences.markerColor(theme.colorScheme),
-      range: _preferences.highlightStyle == HighlightStyle.background
+      range:
+          _preferences.dual ||
+              _preferences.highlightStyle == HighlightStyle.background
           ? range ?? TextRange.empty
           : TextRange.empty,
       child: Text.rich(
@@ -4543,6 +4629,22 @@ class _ReaderScreenState extends State<ReaderScreen>
             : TextAlign.start,
       ),
     );
+    if (_preferences.focusParagraph && !_silent) {
+      final dim =
+          _follow &&
+          _cue != null &&
+          block.id != _cue!.blockId &&
+          _match == null &&
+          !_hasSelection &&
+          !MediaQuery.highContrastOf(context);
+      text = AnimatedOpacity(
+        opacity: dim ? .68 : 1,
+        duration: Duration(
+          milliseconds: _still ? 0 : _preferences.motion.milliseconds ~/ 2,
+        ),
+        child: text,
+      );
+    }
     if (part == null && _match?.first == _blockIndices[block.id]) {
       text = KeyedSubtree(key: _matchKey, child: text);
     }

@@ -1,3 +1,5 @@
+import 'passage_breaks.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -154,6 +156,7 @@ class PageMap {
           left -= full;
           continue;
         }
+        final breaks = PassageBreaks(text);
         int line = 0, start = 0;
         while (line < lines.length && start < text.length) {
           var used = gap + decoration;
@@ -201,6 +204,34 @@ class PageMap {
               if (end < text.length && text.codeUnitAt(end) == 10) end++;
             }
             if (end <= start) end = text.length;
+            // Move at most two lines to the next page when a sentence
+            // begins on a fresh line. Never create a one-line fragment.
+            if (end < text.length && next - line >= 3) {
+              final sentence = breaks.rangeAt(end).start;
+              if (sentence > start && sentence < end) {
+                for (var i = next - 1; i >= next - 2 && i >= line + 2; i--) {
+                  final candidate = lines[i];
+                  final point = Offset(
+                    candidate.left + candidate.width * .5,
+                    candidate.baseline - candidate.ascent * .5,
+                  );
+                  final beginning = painter
+                      .getLineBoundary(painter.getPositionForOffset(point))
+                      .start;
+                  if (beginning < sentence &&
+                      text.substring(beginning, sentence).trim().isNotEmpty) {
+                    break;
+                  }
+                  if (beginning > start && beginning <= sentence) {
+                    while (next > i) {
+                      used -= lines[--next].height;
+                    }
+                    end = beginning;
+                    break;
+                  }
+                }
+              }
+            }
           }
           page.add(PagePart(i, start, end, imageHeight: image));
           start = end;

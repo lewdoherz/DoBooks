@@ -1,7 +1,7 @@
 name: audiosubs_reader
 description: "DoBooks is an ebook-first audiobook reader with desktop preparation and Android playback."
 publish_to: 'none'
-version: 0.32.1+34
+version: 0.33.0+35
 
 environment:
   sdk: ^3.13.2

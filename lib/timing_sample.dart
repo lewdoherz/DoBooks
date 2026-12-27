@@ -20,7 +20,13 @@ class TimingSample {
     if (refresh) changed();
   }
 
-  Future<void> listen(String path, int position, int duration) async {
+  Future<void> listen(
+    String path,
+    int position,
+    int duration, {
+    Uri? stream,
+    int intervalMs = 70,
+  }) async {
     if (player != null) {
       stop();
       return;
@@ -30,7 +36,7 @@ class TimingSample {
     try {
       final p = current = player = AudioPlayer();
       p.positionUpdater = TimerPositionUpdater(
-        interval: const Duration(milliseconds: 70),
+        interval: Duration(milliseconds: intervalMs),
         getPosition: p.getCurrentPosition,
       );
       changed();
@@ -47,7 +53,9 @@ class TimingSample {
       });
       await p.setReleaseMode(ReleaseMode.stop);
       if (p != player) return;
-      await p.setSource(DeviceFileSource(path));
+      await p.setSource(
+        stream == null ? DeviceFileSource(path) : UrlSource(stream.toString()),
+      );
       if (p != player) return;
       if (start > 0) await p.seek(Duration(milliseconds: start));
       if (p != player) return;

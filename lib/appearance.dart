@@ -34,7 +34,71 @@ enum ReadingWidth {
 
 enum HighlightStyle { background, underline, text, none }
 
-enum HighlightRangeMode { word, phrase, sentence }
+enum HighlightRangeMode { word, phrase, sentence, dual }
+
+enum FollowBand {
+  upper(.27),
+  middle(.46),
+  lower(.62);
+
+  const FollowBand(this.anchor);
+  final double anchor;
+}
+
+enum FollowMotion {
+  still(0),
+  quick(190),
+  gentle(360);
+
+  const FollowMotion(this.milliseconds);
+  final int milliseconds;
+}
+
+/// Latency in wall-clock milliseconds. Never sent with progress or book files.
+@immutable
+class DisplayTiming {
+  const DisplayTiming({this.deviceMs = 0, this.books = const {}});
+  final int deviceMs;
+  final Map<String, int> books;
+  static const limit = 1000;
+  static int _bound(int value) => value.clamp(-limit, limit);
+  int forBook(String? id) => books[id] ?? deviceMs;
+  int visualPosition(int position, double speed, String id) =>
+      position - (forBook(id) * speed).round();
+
+  DisplayTiming adjust(int value, {String? book}) {
+    if (book == null) {
+      return DisplayTiming(deviceMs: _bound(value), books: books);
+    }
+    return DisplayTiming(
+      deviceMs: deviceMs,
+      books: Map.unmodifiable({...books, book: _bound(value)}),
+    );
+  }
+
+  DisplayTiming inherit(String id) => DisplayTiming(
+    deviceMs: deviceMs,
+    books: Map.unmodifiable({...books}..remove(id)),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'deviceMs': _bound(deviceMs),
+    'books': books,
+  };
+  factory DisplayTiming.fromJson(dynamic data) {
+    if (data is! Map) return const DisplayTiming();
+    final books = data['books'];
+    return DisplayTiming(
+      deviceMs: data['deviceMs'] is int ? _bound(data['deviceMs']) : 0,
+      books: Map.unmodifiable(<String, int>{
+        if (books is Map)
+          for (final e in books.entries)
+            if (e.key is String && e.value is int)
+              e.key as String: _bound(e.value),
+      }),
+    );
+  }
+}
 
 enum LetterSpacing {
   normal(0),
@@ -87,6 +151,11 @@ class ReaderPreferences {
   final bool boldHighlight;
   final int highlightArgb;
   final HighlightRangeMode highlightRange;
+  final FollowBand followBand;
+  final FollowMotion motion;
+  final bool holdPassage, focusParagraph;
+  final DisplayTiming timing;
+  bool get dual => highlightRange == HighlightRangeMode.dual;
   final bool smartResume,
       autoplayNext,
       coverGrid,
@@ -117,6 +186,11 @@ class ReaderPreferences {
     this.boldHighlight = false,
     this.highlightArgb = 0xffffda87,
     this.highlightRange = HighlightRangeMode.word,
+    this.followBand = FollowBand.middle,
+    this.motion = FollowMotion.gentle,
+    this.holdPassage = false,
+    this.focusParagraph = false,
+    this.timing = const DisplayTiming(),
     this.autoplayNext = false,
     this.coverGrid = true,
     this.compactCovers = false,
@@ -148,6 +222,11 @@ class ReaderPreferences {
     bool? boldHighlight,
     int? highlightArgb,
     HighlightRangeMode? highlightRange,
+    FollowBand? followBand,
+    FollowMotion? motion,
+    bool? holdPassage,
+    bool? focusParagraph,
+    DisplayTiming? timing,
     bool? autoplayNext,
     bool? coverGrid,
     bool? compactCovers,
@@ -177,6 +256,11 @@ class ReaderPreferences {
     boldHighlight: boldHighlight ?? this.boldHighlight,
     highlightArgb: _opaque(highlightArgb ?? this.highlightArgb),
     highlightRange: highlightRange ?? this.highlightRange,
+    followBand: followBand ?? this.followBand,
+    motion: motion ?? this.motion,
+    holdPassage: holdPassage ?? this.holdPassage,
+    focusParagraph: focusParagraph ?? this.focusParagraph,
+    timing: timing ?? this.timing,
     autoplayNext: autoplayNext ?? this.autoplayNext,
     coverGrid: coverGrid ?? this.coverGrid,
     compactCovers: compactCovers ?? this.compactCovers,
@@ -261,6 +345,19 @@ class ReaderPreferences {
         json['highlightRange'],
         HighlightRangeMode.word,
       ),
+      followBand: _enumValue(
+        FollowBand.values,
+        json['followBand'],
+        FollowBand.middle,
+      ),
+      motion: _enumValue(
+        FollowMotion.values,
+        json['motion'],
+        FollowMotion.gentle,
+      ),
+      holdPassage: json['holdPassage'] == true,
+      focusParagraph: json['focusParagraph'] == true,
+      timing: DisplayTiming.fromJson(json['displayTiming']),
       autoplayNext: json['autoplayNext'] == true,
       coverGrid: json['coverGrid'] != false,
       compactCovers: json['compactCovers'] == true,
@@ -298,6 +395,11 @@ class ReaderPreferences {
     'boldHighlight': boldHighlight,
     'highlightArgb': _opaque(highlightArgb),
     'highlightRange': highlightRange.name,
+    'followBand': followBand.name,
+    'motion': motion.name,
+    'holdPassage': holdPassage,
+    'focusParagraph': focusParagraph,
+    'displayTiming': timing.toJson(),
     'autoplayNext': autoplayNext,
     'coverGrid': coverGrid,
     'compactCovers': compactCovers,
@@ -325,6 +427,32 @@ class ReaderPreferences {
     final visible = _readableColor(tint, colors.surface, minimum: 2);
     return _readableColor(visible, Colors.white, minimum: 7);
   }
+
+  Color passageColor(ColorScheme colors) {
+    final tint = markerColor(colors);
+    var strength = colors.brightness == Brightness.dark ? .80 : .52;
+    var wash = Color.lerp(colors.surface, tint, strength)!;
+    while (strength > .1 && _contrast(colors.onSurface, wash) < 4.5) {
+      strength -= .06;
+      wash = Color.lerp(colors.surface, tint, strength)!;
+    }
+    return wash;
+  }
+
+  Color accentColor(ColorScheme colors) => _readableColor(
+    Color(_opaque(highlightArgb)),
+    passageColor(colors),
+    minimum: 3.5,
+  );
+
+  TextStyle dualAccent(TextStyle base, ColorScheme colors) => base.copyWith(
+    decoration: TextDecoration.combine([
+      if (base.decoration != null) base.decoration!,
+      TextDecoration.underline,
+    ]),
+    decorationColor: accentColor(colors),
+    decorationThickness: boldHighlight ? 3 : 2,
+  );
 
   TextStyle applyHighlight(
     TextStyle base,

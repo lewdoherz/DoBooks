@@ -185,7 +185,7 @@ class _PositionLine extends StatelessWidget {
               const SizedBox(height: 4),
               LinearProgressIndicator(
                 value: value,
-                minHeight: 4,
+                minHeight: 5,
                 color: color,
                 backgroundColor: color.withValues(alpha: .13),
                 borderRadius: BorderRadius.circular(3),
@@ -1061,6 +1061,110 @@ String _excerpt(String text, int offset) {
   return '… ${text.substring(safe).trimLeft()}';
 }
 
+/// All three entry points stay visible after a mode change. The filled
+/// action follows the same resume path as tapping the card.
+class _ModeBar extends StatelessWidget {
+  const _ModeBar({
+    required this.primary,
+    required this.resume,
+    required this.open,
+  });
+  final ReaderMode primary;
+  final VoidCallback? resume;
+  final ValueChanged<ReaderMode> open;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
+        final stacked = width < 246;
+        final horizontal = width >= 442 || stacked;
+        Widget action(ReaderMode mode) {
+          final selected = mode == primary;
+          final ink = selected ? colors.onPrimary : colors.primary;
+          final label = mode == ReaderMode.read ? 'Read only' : mode.label;
+          final icon = Icon(
+            mode == ReaderMode.combined
+                ? Icons.auto_stories_rounded
+                : mode.icon,
+            size: 19,
+            color: ink,
+          );
+          final title = Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: ink,
+              fontSize: horizontal
+                  ? 14
+                  : width < 300
+                  ? 11.5
+                  : 12.5,
+            ),
+          );
+          return Semantics(
+            button: true,
+            child: Material(
+              color: selected
+                  ? colors.primary
+                  : colors.surface.withValues(alpha: .85),
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: selected ? resume : () => open(mode),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: horizontal ? 48 : 62),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
+                    ),
+                    child: horizontal
+                        ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              icon,
+                              const SizedBox(width: 7),
+                              Flexible(child: title),
+                            ],
+                          )
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [icon, const SizedBox(height: 4), title],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Flex(
+          direction: stacked ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: stacked
+              ? CrossAxisAlignment.stretch
+              : CrossAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 7,
+          children: [
+            for (final mode in ReaderMode.values)
+              if (stacked)
+                action(mode)
+              else
+                Expanded(
+                  flex: mode == ReaderMode.combined ? 14 : 10,
+                  child: action(mode),
+                ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class ContinueBook extends StatelessWidget {
   const ContinueBook({
     super.key,
@@ -1159,7 +1263,7 @@ class ContinueBook extends StatelessWidget {
                       : wide
                       ? 22
                       : 16,
-                  vertical: wide ? 12 : 8,
+                  vertical: wide ? 16 : 12,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1244,15 +1348,15 @@ class ContinueBook extends StatelessWidget {
                             ),
                           ),
                           child: Transform.rotate(
-                            angle: wide ? -.025 : -.018,
+                            angle: wide ? -.017 : -.012,
                             child: SizedBox(
                               width: compact
                                   ? 84
                                   : wide
-                                  ? 176
+                                  ? 184
                                   : active
                                   ? 90
-                                  : 122,
+                                  : 126,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(9),
@@ -1317,26 +1421,39 @@ class ContinueBook extends StatelessWidget {
                                     color: colors.onSurfaceVariant,
                                   ),
                                 ),
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: colors.surface.withValues(
-                                      alpha: .74,
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: colors.surface.withValues(
+                                          alpha: .74,
+                                        ),
+                                        borderRadius: BorderRadius.circular(9),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 5,
+                                        ),
+                                        child: _Availability(book),
+                                      ),
                                     ),
-                                    borderRadius: BorderRadius.circular(9),
                                   ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 5,
+                                  if (hasModes)
+                                    IconButton(
+                                      tooltip: 'Details',
+                                      icon: const Icon(
+                                        Icons.info_outline_rounded,
+                                        size: 19,
+                                      ),
+                                      color: colors.primary,
+                                      onPressed: onDetails,
                                     ),
-                                    child: _Availability(book),
-                                  ),
-                                ),
+                                ],
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 6),
                               _BookProgress(book),
                               if (!active &&
                                   place != null &&
@@ -1432,80 +1549,56 @@ class ContinueBook extends StatelessWidget {
                         color: colors.outlineVariant.withValues(alpha: .5),
                         height: 14,
                       ),
-                    Wrap(
-                      spacing: wide ? 9 : 5,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: onOpen,
-                          icon: Icon(
-                            active
-                                ? Icons.open_in_full_rounded
-                                : hasModes || book.format != BookFormat.paired
-                                ? primary.icon
-                                : Icons.menu_book_rounded,
-                          ),
-                          label: Text(
-                            active
-                                ? 'Open reader'
-                                : hasModes || book.format != BookFormat.paired
-                                ? switch (primary) {
-                                    ReaderMode.read =>
-                                      place == null
-                                          ? 'Read'
-                                          : compact
-                                          ? 'Resume'
-                                          : 'Resume reading',
-                                    ReaderMode.combined =>
-                                      preferred == null
-                                          ? 'Read & Listen'
-                                          : 'Resume',
-                                    ReaderMode.listen =>
-                                      book.started
-                                          ? compact
-                                                ? 'Resume'
-                                                : 'Resume listening'
-                                          : 'Listen',
-                                  }
-                                : book.started
-                                ? 'Resume'
-                                : book.local == null
-                                ? 'Stream'
-                                : 'Read',
+                    if (hasModes) ...[
+                      _ModeBar(primary: primary, resume: onOpen, open: onMode!),
+                      if (onDownload != null)
+                        Center(
+                          child: TextButton.icon(
+                            onPressed: onDownload,
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('Download'),
                           ),
                         ),
-                        if (hasModes)
-                          for (final mode in ReaderMode.values.where(
-                            (m) => m != primary,
-                          ))
-                            if (preferred == null)
-                              OutlinedButton.icon(
-                                onPressed: () => onMode!(mode),
-                                icon: Icon(mode.icon, size: 18),
-                                label: Text(
-                                  mode == ReaderMode.read
-                                      ? (place == null
-                                            ? 'Read only'
-                                            : 'Resume reading')
-                                      : mode.label,
-                                ),
-                              )
-                            else
-                              IconButton.filledTonal(
-                                tooltip: mode.label,
-                                icon: Icon(mode.icon, size: 19),
-                                onPressed: () => onMode!(mode),
-                              ),
-                        if (!wide && hasModes && preferred != null)
-                          IconButton(
-                            tooltip: 'Details',
-                            onPressed: onDetails,
-                            icon: const Icon(
-                              Icons.info_outline_rounded,
-                              size: 19,
+                    ] else
+                      Wrap(
+                        spacing: wide ? 9 : 5,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: onOpen,
+                            icon: Icon(
+                              active
+                                  ? Icons.open_in_full_rounded
+                                  : book.format != BookFormat.paired
+                                  ? primary.icon
+                                  : Icons.menu_book_rounded,
                             ),
-                          )
-                        else
+                            label: Text(
+                              active
+                                  ? 'Open reader'
+                                  : book.format != BookFormat.paired
+                                  ? switch (primary) {
+                                      ReaderMode.read =>
+                                        place == null
+                                            ? 'Read'
+                                            : compact
+                                            ? 'Resume'
+                                            : 'Resume reading',
+                                      ReaderMode.combined => 'Read & Listen',
+                                      ReaderMode.listen =>
+                                        book.started
+                                            ? compact
+                                                  ? 'Resume'
+                                                  : 'Resume listening'
+                                            : 'Listen',
+                                    }
+                                  : book.started
+                                  ? 'Resume'
+                                  : book.local == null
+                                  ? 'Stream'
+                                  : 'Read',
+                            ),
+                          ),
                           OutlinedButton.icon(
                             onPressed: onDetails,
                             icon: const Icon(
@@ -1514,14 +1607,17 @@ class ContinueBook extends StatelessWidget {
                             ),
                             label: const Text('Details'),
                           ),
-                        if (onDownload != null)
-                          OutlinedButton.icon(
-                            onPressed: onDownload,
-                            icon: const Icon(Icons.download_rounded, size: 19),
-                            label: const Text('Download'),
-                          ),
-                      ],
-                    ),
+                          if (onDownload != null)
+                            OutlinedButton.icon(
+                              onPressed: onDownload,
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 19,
+                              ),
+                              label: const Text('Download'),
+                            ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -1785,9 +1881,9 @@ class TimingShortcut extends StatelessWidget {
       child: Material(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: c.primary.withValues(alpha: .14)),
+          side: BorderSide(color: c.outlineVariant.withValues(alpha: .44)),
         ),
-        color: c.secondaryContainer.withValues(alpha: .32),
+        color: c.surfaceContainerLow,
         child: LayoutBuilder(
           builder: (context, box) {
             final inline =

@@ -1,4 +1,5 @@
 import 'book.dart';
+import 'passage_breaks.dart';
 
 class CueSpan {
   const CueSpan(this.first, this.last);
@@ -13,21 +14,22 @@ class ReadingNavigation {
   ReadingNavigation(ReaderBook book) {
     final blocks = {for (final b in book.blocks) b.id: b};
     BookCue? previous;
+    late PassageBreaks breaks;
     for (final cue in book.cues) {
       final block = blocks[cue.blockId];
       if (block == null) continue;
       (_byBlock[cue.blockId] ??= []).add(cue);
-      if (previous == null ||
-          previous.blockId != cue.blockId ||
+      final newBlock = previous == null || previous.blockId != cue.blockId;
+      if (newBlock) breaks = PassageBreaks(block.text);
+      if (newBlock ||
           previous.start > cue.start ||
-          _boundary.hasMatch(block.text.substring(previous.start, cue.start))) {
+          breaks.indexAt(previous.start) != breaks.indexAt(cue.start)) {
         _sentences.add(cue);
       }
       previous = cue;
     }
   }
 
-  static final _boundary = RegExp(r'[.!?。！？\r\n]');
   final _byBlock = <String, List<BookCue>>{};
   final _sentences = <BookCue>[];
 

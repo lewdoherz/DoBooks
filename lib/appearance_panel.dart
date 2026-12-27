@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
 import 'reading_text.dart';
+import 'timing_calibration.dart';
+import 'passage_breaks.dart';
 
 Future<void> showAppearancePanel(
   BuildContext context,
-  AppearanceController controller,
-) async {
+  AppearanceController controller, {
+  Future<void> Function()? calibrate,
+  String? bookId,
+}) async {
   if (MediaQuery.sizeOf(context).width < 600) {
     await showModalBottomSheet<void>(
       context: context,
@@ -20,7 +26,11 @@ Future<void> showAppearancePanel(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.9,
           ),
-          child: _AppearancePanel(controller: controller),
+          child: _AppearancePanel(
+            controller: controller,
+            calibrate: calibrate,
+            bookId: bookId,
+          ),
         ),
       ),
     );
@@ -33,7 +43,11 @@ Future<void> showAppearancePanel(
             maxWidth: 560,
             maxHeight: MediaQuery.sizeOf(context).height * 0.9,
           ),
-          child: _AppearancePanel(controller: controller),
+          child: _AppearancePanel(
+            controller: controller,
+            calibrate: calibrate,
+            bookId: bookId,
+          ),
         ),
       ),
     );
@@ -52,7 +66,13 @@ Future<void> showAppearancePanel(
 
 class _AppearancePanel extends StatefulWidget {
   final AppearanceController controller;
-  const _AppearancePanel({required this.controller});
+  final Future<void> Function()? calibrate;
+  final String? bookId;
+  const _AppearancePanel({
+    required this.controller,
+    this.calibrate,
+    this.bookId,
+  });
 
   @override
   State<_AppearancePanel> createState() => _AppearancePanelState();
@@ -191,50 +211,10 @@ class _AppearancePanelState extends State<_AppearancePanel> {
       letterSpacing: preferences.letterSpacing.em * preferences.fontSize,
       color: colors.onSurface,
     );
-    final (before, word, after) = switch (preferences.highlightRange) {
-      HighlightRangeMode.word => ('The ', 'river', ' flowed, quiet and deep.'),
-      HighlightRangeMode.phrase => (
-        '',
-        'The river flowed,',
-        ' quiet and deep.',
-      ),
-      HighlightRangeMode.sentence => (
-        '',
-        'The river flowed, quiet and deep.',
-        '',
-      ),
-    };
-    final sample = Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: ReadingMarker(
-        range: preferences.highlightStyle == HighlightStyle.background
-            ? TextRange(start: before.length, end: before.length + word.length)
-            : TextRange.empty,
-        color: preferences.markerColor(colors),
-        child: Text.rich(
-          TextSpan(
-            style: preview,
-            children: [
-              TextSpan(text: before),
-              TextSpan(
-                text: word,
-                style: preferences.applyHighlight(
-                  preview,
-                  colors,
-                  paintBackground: false,
-                ),
-              ),
-              TextSpan(text: after),
-            ],
-          ),
-          textAlign: TextAlign.center,
-        ),
-      ),
+    final sample = _Sample(
+      preferences: preferences,
+      style: preview,
+      live: _showHighlight,
     );
     final media = MediaQuery.of(context);
     final pinSample =
@@ -469,30 +449,86 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                       HighlightRangeMode.word: 'Word',
                       HighlightRangeMode.phrase: 'Phrase',
                       HighlightRangeMode.sentence: 'Sentence',
+                      HighlightRangeMode.dual: 'Dual',
                     },
                     (value) =>
                         _change(preferences.copyWith(highlightRange: value)),
                   ),
-                  _choices(
-                    'Highlight style',
-                    preferences.highlightStyle,
-                    const {
-                      HighlightStyle.background: 'Background',
-                      HighlightStyle.underline: 'Underline',
-                      HighlightStyle.text: 'Text',
-                      HighlightStyle.none: 'No color',
-                    },
-                    (value) =>
-                        _change(preferences.copyWith(highlightStyle: value)),
-                  ),
+                  if (preferences.dual)
+                    Text(
+                      'A soft sentence highlight stays in place while the underline follows each spoken word.',
+                      style: theme.textTheme.bodyMedium,
+                    )
+                  else
+                    _choices(
+                      'Highlight style',
+                      preferences.highlightStyle,
+                      const {
+                        HighlightStyle.background: 'Background',
+                        HighlightStyle.underline: 'Underline',
+                        HighlightStyle.text: 'Text',
+                        HighlightStyle.none: 'No color',
+                      },
+                      (value) =>
+                          _change(preferences.copyWith(highlightStyle: value)),
+                    ),
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Bold spoken text'),
+                    title: Text(
+                      preferences.dual
+                          ? 'Thicker underline'
+                          : 'Bold spoken text',
+                    ),
                     value: preferences.boldHighlight,
                     onChanged: (value) =>
                         _change(preferences.copyWith(boldHighlight: value)),
                   ),
-                  if (preferences.highlightStyle != HighlightStyle.none) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.tune_rounded),
+                    title: const Text('Highlight timing'),
+                    subtitle: Text(
+                      timingLabel(preferences.timing.forBook(widget.bookId)),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap:
+                        widget.calibrate ??
+                        () => showTimingCalibration(context, widget.controller),
+                  ),
+                  if (preferences.highlightRange != HighlightRangeMode.word)
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Hold between passages'),
+                      subtitle: const Text(
+                        'Until the next passage in the same paragraph and track.',
+                      ),
+                      value: preferences.holdPassage,
+                      onChanged: (v) =>
+                          _change(preferences.copyWith(holdPassage: v)),
+                    ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Focus on narration'),
+                    subtitle: const Text(
+                      'Soften the surrounding paragraphs while following.',
+                    ),
+                    value: preferences.focusParagraph,
+                    onChanged: (v) =>
+                        _change(preferences.copyWith(focusParagraph: v)),
+                  ),
+                  const SizedBox(height: 12),
+                  _choices('Follow position', preferences.followBand, const {
+                    FollowBand.upper: 'Upper',
+                    FollowBand.middle: 'Middle',
+                    FollowBand.lower: 'Lower',
+                  }, (v) => _change(preferences.copyWith(followBand: v))),
+                  _choices('Motion', preferences.motion, const {
+                    FollowMotion.gentle: 'Gentle',
+                    FollowMotion.quick: 'Quick',
+                    FollowMotion.still: 'Off',
+                  }, (v) => _change(preferences.copyWith(motion: v))),
+                  if (preferences.dual ||
+                      preferences.highlightStyle != HighlightStyle.none) ...[
                     Text('Highlight color', style: theme.textTheme.titleSmall),
                     const SizedBox(height: 8),
                     Wrap(
@@ -615,6 +651,113 @@ class _AppearancePanelState extends State<_AppearancePanel> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _Sample extends StatefulWidget {
+  const _Sample({
+    required this.preferences,
+    required this.style,
+    required this.live,
+  });
+  final ReaderPreferences preferences;
+  final TextStyle style;
+  final bool live;
+  @override
+  State<_Sample> createState() => _SampleState();
+}
+
+class _SampleState extends State<_Sample> {
+  static const text = 'The river flowed, quiet and deep.';
+  static final words = RegExp('[a-zA-Z]+').allMatches(text).toList();
+  int index = 1;
+  Timer? timer;
+  void play() {
+    if (timer != null) {
+      timer!.cancel();
+      setState(() => timer = null);
+      return;
+    }
+    setState(() => index = 0);
+    timer = Timer.periodic(const Duration(milliseconds: 520), (t) {
+      setState(() {
+        if (index == words.length - 1) {
+          t.cancel();
+          timer = null;
+        } else {
+          index++;
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.preferences;
+    final colors = Theme.of(context).colorScheme;
+    final word = words[index];
+    final exact = TextRange(start: word.start, end: word.end);
+    final range = p.highlightRange == HighlightRangeMode.word
+        ? exact
+        : PassageBreaks(
+            text,
+            phrases: p.highlightRange == HighlightRangeMode.phrase,
+          ).rangeAt(word.start);
+    final emphasis = p.dual ? exact : range;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: ReadingMarker(
+              range: p.dual || p.highlightStyle == HighlightStyle.background
+                  ? range
+                  : TextRange.empty,
+              color: p.dual ? p.passageColor(colors) : p.markerColor(colors),
+              child: Text.rich(
+                TextSpan(
+                  style: widget.style,
+                  children: [
+                    TextSpan(text: emphasis.textBefore(text)),
+                    TextSpan(
+                      text: emphasis.textInside(text),
+                      style: p.dual
+                          ? p.dualAccent(widget.style, colors)
+                          : p.applyHighlight(
+                              widget.style,
+                              colors,
+                              paintBackground: false,
+                            ),
+                    ),
+                    TextSpan(text: emphasis.textAfter(text)),
+                  ],
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+          if (widget.live)
+            IconButton.filledTonal(
+              tooltip: timer == null ? 'Preview highlighting' : 'Pause preview',
+              onPressed: play,
+              icon: Icon(
+                timer == null ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

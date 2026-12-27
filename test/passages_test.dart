@@ -127,10 +127,16 @@ void main() {
     expect(first.entries.single.value.ms, 2900);
     await first.close();
     await reopened.close();
-    final backup = await ReadingBackup.capture(b, [
-      book,
-    ], const ReaderPreferences(palette: ReadingPalette.ocean));
+    final backup = await ReadingBackup.capture(
+      b,
+      [book],
+      const ReaderPreferences(
+        palette: ReadingPalette.ocean,
+        timing: DisplayTiming(deviceMs: 125, books: {'edition': 50}),
+      ),
+    );
     final bytes = backup.encode();
+    expect(utf8.decode(bytes), isNot(contains('displayTiming')));
     expect(utf8.decode(bytes), isNot(contains(other.server.token)));
     final decoded = await ReadingBackup.read(Stream.value(bytes));
     final restored = BookLibrary(
@@ -140,7 +146,15 @@ void main() {
       File('${temp.path}/restored/look.json'),
     );
     addTearDown(appearance.dispose);
+    const localClock = DisplayTiming(deviceMs: -75, books: {'edition': 25});
+    await appearance.update(appearance.value.copyWith(timing: localClock));
     await decoded.restore(restored, [], appearance);
+    final savedSettings = await AppearanceController.load(
+      File('${temp.path}/restored/look.json'),
+    );
+    addTearDown(savedSettings.dispose);
+    expect(savedSettings.value.timing.deviceMs, -75);
+    expect(savedSettings.value.timing.forBook('edition'), 25);
     final local = await PassageStore.open(restored, book, null);
     expect(local.entries.single.value.note, 'offline');
     expect(appearance.value.palette, ReadingPalette.ocean);
