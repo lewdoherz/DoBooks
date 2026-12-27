@@ -25,7 +25,7 @@ TextStyle readerStyle(ThemeData theme, ReaderPreferences p, BookBlock block) {
     fontSize: p.fontSize * scale,
     fontWeight: heading ? FontWeight.bold : FontWeight.normal,
     height: heading ? 1.25 : p.lineSpacing.height,
-    letterSpacing: 0,
+    letterSpacing: p.letterSpacing.em * p.fontSize * scale,
     color: block.kind == 'image'
         ? theme.colorScheme.onSurfaceVariant
         : theme.colorScheme.onSurface,
@@ -41,7 +41,13 @@ TextStyle runStyle(TextStyle base, BookRun run, Brightness brightness) =>
           ? Colors.white
           : base.color,
       fontStyle: run.italic ? FontStyle.italic : base.fontStyle,
-      decoration: run.underline ? TextDecoration.underline : base.decoration,
+      fontFamily: run.monospace ? 'ReaderMono' : base.fontFamily,
+      decoration: run.strike || run.underline
+          ? TextDecoration.combine([
+              if (run.strike) TextDecoration.lineThrough,
+              if (run.underline) TextDecoration.underline,
+            ])
+          : base.decoration,
     );
 
 class PagePart {

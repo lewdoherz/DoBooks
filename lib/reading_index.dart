@@ -58,13 +58,21 @@ abstract final class ReadingIndex {
                   if (r.bold) 'bold': true,
                   if (r.italic) 'italic': true,
                   if (r.underline) 'underline': true,
+                  if (r.monospace) 'monospace': true,
+                  if (r.strike) 'strike': true,
                 },
             ],
           },
       ],
       'tracks': [
         for (final t in book.tracks)
-          {'path': t.path, 'title': t.title, 'durationMs': t.durationMs},
+          {
+            'path': t.path,
+            'title': t.title,
+            'durationMs': t.durationMs,
+            if (t.chapters.isNotEmpty)
+              'chapters': [for (final c in t.chapters) c.toJson()],
+          },
       ],
       'alignment': book.alignment,
       'delta1': base64Encode(buffer.takeBytes()),

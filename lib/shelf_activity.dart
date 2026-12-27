@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'book.dart';
 import 'listening.dart';
 import 'listening_goal.dart';
 import 'unified_shelf.dart';
@@ -152,6 +153,49 @@ class ShelfActivity extends StatelessWidget {
           color: ink,
         ),
         action: onOffline,
+        tail:
+            MediaQuery.sizeOf(context).width < 1050 ||
+                MediaQuery.textScalerOf(context).scale(14) > 17
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final f in BookFormat.values)
+                    if (books.any((b) => b.readableOffline && b.format == f))
+                      Tooltip(
+                        message: '${f.label} offline',
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 14),
+                          child: Row(
+                            children: [
+                              Icon(
+                                switch (f) {
+                                  BookFormat.paired =>
+                                    Icons.library_music_outlined,
+                                  BookFormat.ebook =>
+                                    Icons.auto_stories_outlined,
+                                  BookFormat.audiobook =>
+                                    Icons.headphones_rounded,
+                                },
+                                color: ink,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                books
+                                    .where(
+                                      (b) => b.readableOffline && b.format == f,
+                                    )
+                                    .length
+                                    .toString(),
+                                style: theme.textTheme.labelLarge,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                ],
+              ),
       );
       return DecoratedBox(
         decoration: BoxDecoration(

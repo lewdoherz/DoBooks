@@ -71,6 +71,12 @@ void main() {
               {'path': 'audio/another.mp3', 'title': 'Two', 'durationMs': 6000},
             ]
           : [];
+      if (format.audio) {
+        doc['tracks'][0]['chapters'] = [
+          {'startMs': 0, 'title': 'Opening'},
+          {'startMs': 2200, 'title': 'Departure'},
+        ];
+      }
       final book = ReaderBook.fromJson(doc, dir.path);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -103,6 +109,12 @@ void main() {
           expect(tester.takeException(), isNull);
         }
         if (format.audio) {
+          await tester.tap(find.byTooltip('Audio tracks'));
+          await tester.pumpAndSettle();
+          expect(find.text('Audio chapters'), findsOneWidget);
+          await tester.tap(find.text('Departure'));
+          await tester.pumpAndSettle();
+          expect(find.text('Departure'), findsOneWidget);
           await tester.tap(find.byTooltip('Next recording'));
           await tester.pumpAndSettle();
           expect(find.text('Two'), findsOneWidget);

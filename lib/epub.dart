@@ -139,6 +139,8 @@ class _Epub {
             if (style & 1 != 0) 'bold': true,
             if (style & 2 != 0) 'italic': true,
             if (style & 4 != 0) 'underline': true,
+            if (style & 8 != 0) 'monospace': true,
+            if (style & 16 != 0) 'strike': true,
           });
         }
         space = raw.endsWith(' ');
@@ -146,6 +148,19 @@ class _Epub {
       }
       if (node is! Element) return;
       final tag = node.localName;
+      // Interpret only text attributes. No style sheets, URLs or font loads.
+      final css = <String, String>{};
+      for (final entry in (node.attributes['style'] ?? '').toLowerCase().split(
+        ';',
+      )) {
+        final sep = entry.indexOf(':');
+        if (sep < 1) continue;
+        css[entry.substring(0, sep).trim()] = entry
+            .substring(sep + 1)
+            .replaceAll('!important', '')
+            .trim();
+      }
+      if (css['display'] == 'none' || css['visibility'] == 'hidden') return;
       if (const {
             'script',
             'style',
@@ -214,14 +229,29 @@ class _Epub {
           kind = 'p';
         }
       }
-      final next =
+      var next =
           style |
           switch (tag) {
             'b' || 'strong' => 1,
-            'i' || 'em' => 2,
-            'u' => 4,
+            'i' || 'em' || 'cite' || 'var' || 'dfn' => 2,
+            'u' || 'ins' => 4,
+            'code' || 'tt' || 'kbd' || 'samp' || 'pre' => 8,
+            's' || 'strike' || 'del' => 16,
             _ => 0,
           };
+      final weight = css['font-weight'] ?? '';
+      if (weight == 'bold' ||
+          weight == 'bolder' ||
+          (int.tryParse(weight) ?? 0) >= 600) {
+        next |= 1;
+      }
+      if (weight == 'normal' || weight == '400') next &= ~1;
+      if ({'italic', 'oblique'}.contains(css['font-style'])) next |= 2;
+      if (css['font-style'] == 'normal') next &= ~2;
+      final lines = css['text-decoration-line'] ?? css['text-decoration'] ?? '';
+      if (lines.contains('underline')) next |= 4;
+      if (lines.contains('line-through')) next |= 16;
+      if (css['font-family']?.contains('monospace') == true) next |= 8;
       for (final child in node.nodes) {
         visit(child, next, depth + 1);
       }

@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.27.0 Preview** adds [bulk publishing and durable uploads](#transfers), per-folder publishing on Windows and cover selection on the Bookshelf and Reading desk. See the [0.27.0 notes](RELEASE_0.27.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.28.0 Preview** adds [linked editions](#linked-editions), reviewed position copies, embedded audio chapters and adjustable letter spacing. See the [0.28.0 notes](RELEASE_0.28.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.27.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.28.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -76,11 +76,22 @@ Use the grid and list icons on the phone shelf. At supported widths the magnifyi
 
 ## Add books
 
-Choose **Add books** on Windows or the **+** button on Android. **Ebook** imports one DRM-free reflowable EPUB. **Audiobook** imports one or more MP3, M4B, M4A or WAV files. Review multi-file order before adding the audiobook. DoBooks uses the album, artist and track tags where available. M4B files play as one recording each. Individual embedded chapter markers are not imported.
+Choose **Add books** on Windows or the **+** button on Android. **Ebook** imports one DRM-free reflowable EPUB. **Audiobook** imports one or more MP3, M4B, M4A or WAV files. Review multi-file order before adding the audiobook. DoBooks uses the album, artist and track tags where available. New M4B and M4A imports use supported Nero and QuickTime chapters without splitting the recording. Tap its title in Now listening to choose a chapter. Unsupported or unusable chapter tables fall back to the file list. Existing packages keep their original chapter data.
 
-You can also drop files onto the Windows library. A single EPUB opens as text. Drop several files or a folder to review them in Imports. To add a set of tracks as a single book directly, choose **Add books → Audiobook**. Original files stay in place. Allow free space for the temporary package, the installed book and any picker copies. Unsupported or damaged files can be rejected before import. DoBooks follows EPUB reading order, headings, basic inline formatting and supported raster illustrations. Publisher CSS, fixed-layout reproduction and DRM removal are outside the importer.
+You can also drop files onto the Windows library. A single EPUB opens as text. Drop several files or a folder to review them in Imports. To add a set of tracks as a single book directly, choose **Add books → Audiobook**. Original files stay in place. Allow free space for the temporary package, the installed book and any picker copies. Unsupported or damaged files can be rejected before import. DoBooks follows EPUB reading order, headings, emphasis, monospaced and struck-through text, common inline style declarations and supported raster illustrations. Appearance offers normal, open and wide letter spacing. External style sheets, fixed-layout reproduction and DRM removal are outside the importer.
 
 Standalone ebooks open in Read. Audiobooks open in Now listening. Use **Filter and sort** to filter by format or **Browse covers** on the desk to select a book visually. Use **Details → Upload to …** for an installed title after refreshing a paired library with uploads enabled. On Windows choose **Include standalone imports** after selecting an automatic upload target to include new single-book imports. This option starts off. Bulk imports and watched folders have separate upload controls. Both default to local storage.
+
+## Linked editions
+
+1. Open **Details → Editions** on an installed book or a verified library title. **Library tools → Editions** starts with the featured book.
+2. Choose **Link edition** beside another copy. Title and author matches appear first. Check the narrator and edition before linking. Use the search field to find different spellings or translations.
+3. On the unfiltered shelf, linked editions occupy one place. Use the format shortcuts to open another edition or **Manage** to see them all. Searches, filters and upload selection list individual editions. **Unlink** removes just that edition from the group. It leaves files, metadata, notes, status, history, downloads and queue entries intact.
+4. To reuse details, select **Use as source** and choose **Fill details** on a companion. Review the missing author, series with volume and custom cover. An existing custom cover and a manually edited author stay intact. The original package artwork remains available.
+
+**Copy reading position** looks for the same paragraph, allowing for differences in whitespace and preceding material. Repeated text requires a unique match using a neighboring paragraph. **Copy listening position** checks track count, titles on multi-track recordings and durations within one second per track. Duration checks cannot identify a narrator or distinguish all cuts. Verify the recording before accepting. The preview shows the old and new positions. Copying updates only the selected position on the destination. Close an active mini-player for either edition first.
+
+Linking keeps each format independent. Use Windows preparation with your original EPUB and recording for synchronized word highlighting. Link the resulting **Read & Listen** edition, then copy the reading and listening positions separately. [Library sync](REMOTE_LIBRARY.md#book-details-and-collections) shares links when both devices have matching editions.
 
 ## Transfers
 
@@ -309,9 +320,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.27.0/DoBooks-0.27.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.28.0/DoBooks-0.28.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.27.0/DoBooks-Preview-0.27.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.28.0/DoBooks-Preview-0.28.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

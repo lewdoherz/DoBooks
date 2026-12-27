@@ -46,7 +46,7 @@ void main() {
     );
     member(
       'OPS/x/two.xhtml',
-      '<body><h1>Dusk</h1><p>Another day.</p><img src="https://example.invalid/a.png"/></body>',
+      '<body><h1>Dusk</h1><p><code>Another</code> <s style="font-weight:700;text-decoration:underline">day.</s><span style="display:none">hidden</span></p><img src="https://example.invalid/a.png"/></body>',
     );
     member('OPS/art 1.png', 'illustration');
     await epub.writeAsBytes(ZipEncoder().encode(zip));
@@ -87,6 +87,11 @@ void main() {
     expect(b.blocks[1].text, 'The first morning. 🌏');
     expect(b.blocks[1].runs[1].italic, isTrue);
     expect(b.blocks.last.chapter, 'Dusk');
+    expect(b.blocks.last.text, 'Another day.');
+    expect(b.blocks.last.runs.first.monospace, isTrue);
+    expect(b.blocks.last.runs.last.strike, isTrue);
+    expect(b.blocks.last.runs.last.underline, isTrue);
+    expect(b.blocks.last.runs.last.bold, isTrue);
     expect(
       await File(b.resolve(b.blocks.first.image!)).readAsString(),
       'illustration',

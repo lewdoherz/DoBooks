@@ -10,6 +10,7 @@ import 'unified_shelf.dart';
 import 'remote_library.dart';
 
 enum DetailAction {
+  editions,
   read,
   download,
   notebook,
@@ -276,6 +277,11 @@ class _BookPageState extends State<BookPage> {
                     ? 'Stream'
                     : 'Read',
               ),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.link_rounded),
+              label: const Text('Editions'),
+              onPressed: busy ? null : () => _go(DetailAction.editions),
             ),
             OutlinedButton.icon(
               icon: const Icon(Icons.bookmarks_outlined),

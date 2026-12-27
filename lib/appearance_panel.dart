@@ -188,6 +188,7 @@ class _AppearancePanelState extends State<_AppearancePanel> {
       fontFamily: preferences.fontFamily,
       fontSize: preferences.fontSize,
       height: preferences.lineSpacing.height,
+      letterSpacing: preferences.letterSpacing.em * preferences.fontSize,
       color: colors.onSurface,
     );
     final (before, word, after) = switch (preferences.highlightRange) {
@@ -415,6 +416,17 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                     label: '${preferences.fontSize.round()} px',
                     onChanged: (value) =>
                         _change(preferences.copyWith(fontSize: value)),
+                  ),
+                  _choices(
+                    'Letter spacing',
+                    preferences.letterSpacing,
+                    const {
+                      LetterSpacing.normal: 'Normal',
+                      LetterSpacing.open: 'Open',
+                      LetterSpacing.wide: 'Wide',
+                    },
+                    (value) =>
+                        _change(preferences.copyWith(letterSpacing: value)),
                   ),
                   _choices(
                     'Line spacing',

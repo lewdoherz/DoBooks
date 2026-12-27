@@ -52,18 +52,22 @@ List<dynamic> _list(dynamic value) {
 
 class BookRun {
   final String text;
-  final bool bold, italic, underline;
+  final bool bold, italic, underline, monospace, strike;
   const BookRun({
     required this.text,
     this.bold = false,
     this.italic = false,
     this.underline = false,
+    this.monospace = false,
+    this.strike = false,
   });
   factory BookRun.fromJson(Map<String, dynamic> json) => BookRun(
     text: _string(json['text']),
     bold: json['bold'] == true,
     italic: json['italic'] == true,
     underline: json['underline'] == true,
+    monospace: json['monospace'] == true,
+    strike: json['strike'] == true,
   );
 }
 
@@ -98,15 +102,67 @@ class BookBlock {
   }
 }
 
+class AudioChapter {
+  const AudioChapter(this.startMs, this.title);
+  final int startMs;
+  final String title;
+  Map<String, dynamic> toJson() => {'startMs': startMs, 'title': title};
+  static List<AudioChapter> parse(dynamic value, int duration) {
+    if (value == null) return const [];
+    final list = _list(value);
+    if (list.length > 4096) {
+      throw const FormatException('Too many audio chapters.');
+    }
+    final chapters = <AudioChapter>[];
+    for (final raw in list) {
+      final data = _object(raw);
+      final start = _integer(data['startMs']),
+          title = _string(data['title']).trim();
+      if (start >= duration ||
+          title.isEmpty ||
+          title.length > 512 ||
+          (chapters.isNotEmpty && chapters.last.startMs >= start)) {
+        throw const FormatException('Invalid audio chapter.');
+      }
+      chapters.add(AudioChapter(start, title));
+    }
+    return List.unmodifiable(chapters);
+  }
+}
+
 class AudioTrack {
+  final List<AudioChapter> chapters;
+  int chapterAt(int position) {
+    int a = 0, b = chapters.length;
+    while (a < b) {
+      final mid = (a + b) ~/ 2;
+      if (chapters[mid].startMs <= position) {
+        a = mid + 1;
+      } else {
+        b = mid;
+      }
+    }
+    return a - 1;
+  }
+
+  String titleAt(int position) {
+    final index = chapterAt(position);
+    return index < 0 ? title : chapters[index].title;
+  }
+
   final String path, title;
   final int durationMs;
   const AudioTrack({
+    this.chapters = const [],
     required this.path,
     required this.title,
     required this.durationMs,
   });
   factory AudioTrack.fromJson(Map<String, dynamic> json) => AudioTrack(
+    chapters: AudioChapter.parse(
+      json['chapters'],
+      _integer(json['durationMs']),
+    ),
     path: safeBookPath(_string(json['path'])),
     title: _string(json['title']),
     durationMs: _integer(json['durationMs']),

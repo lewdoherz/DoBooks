@@ -438,6 +438,7 @@ class LibraryServer {
                   if (options.syncProgress) 'passages': 1,
                   if (options.syncProgress)
                     'detailsVersion': await _detailVersion(book.revision),
+                  if (options.syncProgress) 'editionLinks': 1,
                   if (options.syncProgress)
                     'planVersion': await _planVersion(book.revision),
                 },
@@ -478,6 +479,7 @@ class LibraryServer {
       }
       if (options.syncProgress && parts.length == 5 && parts[4] == 'details') {
         EditionDetails? update;
+        var supportsLinks = false;
         if (request.method == 'POST') {
           if (request.contentLength > BookDetails.maxBytes) {
             throw const _BodyTooLarge();
@@ -485,7 +487,9 @@ class LibraryServer {
           bodyReader = StreamIterator<List<int>>(request);
           final raw = await _smallBody(bodyReader, limit: BookDetails.maxBytes);
           bodyComplete = true;
-          update = EditionDetails.parse(jsonDecode(utf8.decode(raw)));
+          final data = jsonDecode(utf8.decode(raw));
+          update = EditionDetails.parse(data);
+          supportsLinks = data['editionLinks'] == 1;
         } else if (request.method != 'GET') {
           await _method(response, 'GET, POST');
           return;
@@ -500,13 +504,17 @@ class LibraryServer {
           }
           final change = update;
           if (change == null) return existing.toJson();
-          if (change.value.same(existing.value)) {
+          // Legacy clients edit the fields they understand without unlinking.
+          final value = supportsLinks
+              ? change.value
+              : change.value.linked(existing.value.editionGroup);
+          if (value.same(existing.value)) {
             return {...existing.toJson(), 'accepted': true};
           }
           if (change.version != existing.version) {
             return {...existing.toJson(), 'accepted': false};
           }
-          final next = EditionDetails(existing.version + 1, change.value);
+          final next = EditionDetails(existing.version + 1, value);
           final encoded = jsonEncode(next);
           if (utf8.encode(encoded).length > BookDetails.maxBytes) {
             throw const _BodyTooLarge();

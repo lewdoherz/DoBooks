@@ -5,13 +5,14 @@ import 'dart:typed_data';
 class BookDetails {
   static const maxBytes = 512 * 1024;
   static const maxCover = 320 * 1024;
-  final String? title, author;
+  final String? title, author, editionGroup;
   final String narrator, series;
   final double? number;
   final bool favorite;
   final List<String> collections;
   final Uint8List? cover;
   const BookDetails({
+    this.editionGroup,
     this.title,
     this.author,
     this.narrator = '',
@@ -49,6 +50,13 @@ class BookDetails {
   factory BookDetails.parse(Object? value) {
     const invalid = FormatException('Invalid book details.');
     if (value is! Map<String, dynamic>) throw invalid;
+    final group = value['editionGroup'];
+    if (group != null &&
+        (group is! String ||
+            group.length != 43 ||
+            !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(group))) {
+      throw invalid;
+    }
     final series = label(value['series'], 160, empty: true) ?? '';
     final number = value['number'];
     if (number != null &&
@@ -76,6 +84,7 @@ class BookDetails {
       if (!validCover(cover)) throw invalid;
     }
     return BookDetails(
+      editionGroup: group as String?,
       title: label(value['title'], 512),
       author: label(value['author'], 512, empty: true),
       narrator: label(value['narrator'], 256, empty: true) ?? '',
@@ -93,7 +102,11 @@ class BookDetails {
   bool contains(String group) =>
       collections.any((n) => n.toLowerCase() == group.toLowerCase());
   BookDetails organize({bool? favorite, List<String>? collections}) =>
+      _copy(editionGroup, favorite, collections);
+  BookDetails linked(String? group) => _copy(group, null, null);
+  BookDetails _copy(String? group, bool? favorite, List<String>? collections) =>
       BookDetails(
+        editionGroup: group,
         title: title,
         author: author,
         narrator: narrator,
@@ -104,6 +117,7 @@ class BookDetails {
         cover: cover,
       );
   Map<String, dynamic> toJson() => {
+    if (editionGroup != null) 'editionGroup': editionGroup,
     if (title != null) 'title': title,
     if (author != null) 'author': author,
     if (narrator.isNotEmpty) 'narrator': narrator,

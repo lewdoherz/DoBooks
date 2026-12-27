@@ -36,6 +36,15 @@ enum HighlightStyle { background, underline, text, none }
 
 enum HighlightRangeMode { word, phrase, sentence }
 
+enum LetterSpacing {
+  normal(0),
+  open(.035),
+  wide(.07);
+
+  final double em;
+  const LetterSpacing(this.em);
+}
+
 enum TimelineMode { book, chapter, file }
 
 @immutable
@@ -51,6 +60,7 @@ class ReaderPreferences {
   final ReaderFont font;
   final double fontSize;
   final LineSpacing lineSpacing;
+  final LetterSpacing letterSpacing;
   final ReadingWidth readingWidth;
   final HighlightStyle highlightStyle;
   final bool boldHighlight;
@@ -75,6 +85,7 @@ class ReaderPreferences {
     this.palette = ReadingPalette.classic,
     this.font = ReaderFont.serif,
     this.fontSize = 19,
+    this.letterSpacing = LetterSpacing.normal,
     this.lineSpacing = LineSpacing.standard,
     this.readingWidth = ReadingWidth.standard,
     this.highlightStyle = HighlightStyle.background,
@@ -102,6 +113,7 @@ class ReaderPreferences {
     ReaderFont? font,
     double? fontSize,
     LineSpacing? lineSpacing,
+    LetterSpacing? letterSpacing,
     ReadingWidth? readingWidth,
     HighlightStyle? highlightStyle,
     bool? boldHighlight,
@@ -125,6 +137,7 @@ class ReaderPreferences {
     palette: palette ?? this.palette,
     font: font ?? this.font,
     fontSize: _safeFontSize(fontSize ?? this.fontSize),
+    letterSpacing: letterSpacing ?? this.letterSpacing,
     lineSpacing: lineSpacing ?? this.lineSpacing,
     readingWidth: readingWidth ?? this.readingWidth,
     highlightStyle: highlightStyle ?? this.highlightStyle,
@@ -176,6 +189,11 @@ class ReaderPreferences {
       ),
       font: _enumValue(ReaderFont.values, json['font'], ReaderFont.system),
       fontSize: _safeFontSize(json['fontSize']),
+      letterSpacing: _enumValue(
+        LetterSpacing.values,
+        json['letterSpacing'],
+        LetterSpacing.normal,
+      ),
       lineSpacing: _enumValue(
         LineSpacing.values,
         json['lineSpacing'],
@@ -228,6 +246,7 @@ class ReaderPreferences {
     'palette': palette.name,
     'font': font.name,
     'fontSize': _safeFontSize(fontSize),
+    'letterSpacing': letterSpacing.name,
     'lineSpacing': lineSpacing.name,
     'readingWidth': readingWidth.name,
     'highlightStyle': highlightStyle.name,

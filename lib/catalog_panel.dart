@@ -183,6 +183,7 @@ class _CatalogPanelState extends State<CatalogPanel> {
       if (!mounted) return;
       final old = book.details;
       final value = BookDetails(
+        editionGroup: old.editionGroup,
         title: useTitle
             ? (item.title == book.originalTitle ? null : item.title)
             : old.title,

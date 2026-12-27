@@ -20,6 +20,8 @@ import 'book.dart';
 import 'bookshelf.dart';
 import 'book_details.dart';
 import 'book_page.dart';
+import 'editions.dart';
+import 'editions_page.dart';
 import 'catalog_search.dart';
 import 'catalog_page.dart';
 import 'shelf_catalog.dart';
@@ -1756,6 +1758,38 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  Future<void> _editions(ShelfItem initial) async {
+    ShelfItem? choice;
+    await _organize(() async {
+      final item = _shelf.live(initial);
+      if (item == null) {
+        throw const FormatException('Refresh the shelf and try again.');
+      }
+      choice = await Navigator.push<ShelfItem>(
+        context,
+        MaterialPageRoute(
+          builder: (page) => EditionsPage(
+            model: Editions(_shelf),
+            initial: item,
+            playing: _session?.item.id,
+            player: _playerForPage(page),
+          ),
+        ),
+      );
+    });
+    final book = choice;
+    if (!mounted || book == null) return;
+    setState(() => _selected = book.key);
+    await _readItem(
+      book,
+      mode: switch (book.format) {
+        BookFormat.paired => ReaderMode.combined,
+        BookFormat.ebook => ReaderMode.read,
+        BookFormat.audiobook => ReaderMode.listen,
+      },
+    );
+  }
+
   Future<void> _details(ShelfItem initial) async {
     DetailTarget? result;
     await _organize(() async {
@@ -1813,6 +1847,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     final target = result;
     if (target == null || !mounted) return;
     switch (target.action) {
+      case DetailAction.editions:
+        await _editions(target.book);
       case DetailAction.read:
         await _readItem(target.book);
       case DetailAction.upload:
@@ -2087,7 +2123,9 @@ class _LibraryScreenState extends State<LibraryScreen>
       (i) => i.status == SyncState.conflict || i.planRecord.conflict != null,
     );
     final status = !paired
-        ? '$count ${count == 1 ? "book" : "books"}'
+        ? _shelf.items.any((b) => b.group != null)
+              ? '$count editions'
+              : '$count ${count == 1 ? "book" : "books"}'
         : _shelf.refreshing
         ? 'Checking…'
         : _shelf.offline
@@ -2497,7 +2535,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     final colors = theme.colorScheme;
     final empty = _shelf.items.isEmpty && !_busy;
     final desk = useReadingDesk(context);
-    final visible = ShelfItem.filter(
+    final results = ShelfItem.filter(
       _shelf.items,
       _search.text,
       _filter,
@@ -2506,6 +2544,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       collection: _collection,
       series: _series,
     );
+    final editions = Editions(_shelf);
+    final visible =
+        _filter == ShelfFilter.all &&
+            _search.text.isEmpty &&
+            _series == null &&
+            _collection == null &&
+            !_pickingBooks
+        ? editions.fold(results, _selected)
+        : results;
     final current =
         visible.where((b) => b.key == _selected).firstOrNull ??
         visible.firstOrNull;
@@ -2566,9 +2613,21 @@ class _LibraryScreenState extends State<LibraryScreen>
       return mode;
     }
 
+    final members = current == null ? <ShelfItem>[] : editions.members(current);
     Widget after(bool side) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (current != null && members.length > 1)
+          LinkedFormats(
+            members,
+            open: _canRead
+                ? (b) {
+                    setState(() => _selected = b.key);
+                    _readItem(b);
+                  }
+                : null,
+            manage: _locked ? null : () => _editions(current),
+          ),
         if (_filter == ShelfFilter.all &&
             _search.text.isEmpty &&
             _series == null &&
@@ -2689,6 +2748,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 return;
               }
               switch (action) {
+                case 'editions':
+                  if (current != null) unawaited(_editions(current));
                 case 'transfers':
                   unawaited(_showTransfers());
                 case 'imports':
@@ -2719,6 +2780,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'editions',
+                enabled: current != null && !_locked,
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.link_rounded),
+                    SizedBox(width: 10),
+                    Flexible(child: Text('Editions')),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'transfers',
                 child: const Row(

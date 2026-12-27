@@ -759,7 +759,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       chapter: _error != null
           ? 'Open reader to check audio'
           : current == null
-          ? _book.tracks[_track].title
+          ? _book.tracks[_track].titleAt(_positionMs)
           : _chapters[current].title,
       position: _absolute ?? _positionMs,
       duration: _timeline.totalMs ?? _durationMs,
@@ -1177,6 +1177,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final layoutChanged =
         next.font != _preferences.font ||
         next.fontSize != _preferences.fontSize ||
+        next.letterSpacing != _preferences.letterSpacing ||
         next.lineSpacing != _preferences.lineSpacing ||
         next.readingWidth != _preferences.readingWidth ||
         next.boldHighlight != _preferences.boldHighlight ||
@@ -1771,7 +1772,18 @@ class _ReaderScreenState extends State<ReaderScreen>
   int? get _sounding => _index.forAudio(_track, _positionMs);
   ChapterSpan? get _span {
     final current = _sounding;
-    if (current == null || _timeline.totalMs == null) return null;
+    if (_timeline.totalMs == null) return null;
+    if (current == null) {
+      if (_book.format != BookFormat.audiobook) return null;
+      final track = _book.tracks[_track];
+      final index = track.chapterAt(_positionMs);
+      if (index < 0) return null;
+      final start = track.chapters[index].startMs;
+      final end =
+          track.chapters.elementAtOrNull(index + 1)?.startMs ?? _durationMs;
+      final origin = _timeline.positionMs(_track, 0)!;
+      return end <= start ? null : ChapterSpan(origin + start, origin + end);
+    }
     return _spans[current];
   }
 
@@ -3086,6 +3098,36 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   Future<void> _showTracks() async {
     if (!_hasAudio || _silent) return;
+    final entries = <({int track, int ms, String name, int duration})>[];
+    int current = 0;
+    var embedded = false;
+    for (final (i, track) in _book.tracks.indexed) {
+      final duration = _durations[i] ?? track.durationMs;
+      final parts = track.chapters;
+      if (parts.isEmpty || parts.first.startMs > 0) {
+        if (i == _track) current = entries.length;
+        entries.add((
+          track: i,
+          ms: 0,
+          name: track.title,
+          duration: parts.firstOrNull?.startMs ?? duration,
+        ));
+      }
+      for (final (j, part) in parts.indexed) {
+        embedded = true;
+        if (i == _track && part.startMs <= _positionMs) {
+          current = entries.length;
+        }
+        entries.add((
+          track: i,
+          ms: part.startMs,
+          name: part.title,
+          duration:
+              (parts.elementAtOrNull(j + 1)?.startMs ?? duration) -
+              part.startMs,
+        ));
+      }
+    }
     final selected = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
@@ -3094,48 +3136,60 @@ class _ReaderScreenState extends State<ReaderScreen>
         heading: Row(
           children: [
             IconButton(
-              tooltip: 'Previous track',
-              onPressed: _track > 0
-                  ? () => Navigator.pop(context, _track - 1)
+              tooltip: embedded ? 'Previous chapter' : 'Previous track',
+              onPressed: current > 0
+                  ? () => Navigator.pop(context, current - 1)
                   : null,
               icon: const Icon(Icons.skip_previous_rounded),
             ),
             Expanded(
               child: Column(
                 children: [
-                  Text('Audio tracks', style: _sheetTitle),
                   Text(
-                    '${_track + 1} of ${_book.tracks.length}',
+                    embedded ? 'Audio chapters' : 'Audio tracks',
+                    style: _sheetTitle,
+                  ),
+                  Text(
+                    '${current + 1} of ${entries.length}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
               ),
             ),
             IconButton(
-              tooltip: 'Next track',
-              onPressed: _track + 1 < _book.tracks.length
-                  ? () => Navigator.pop(context, _track + 1)
+              tooltip: embedded ? 'Next chapter' : 'Next track',
+              onPressed: current + 1 < entries.length
+                  ? () => Navigator.pop(context, current + 1)
                   : null,
               icon: const Icon(Icons.skip_next_rounded),
             ),
           ],
         ),
-        count: _book.tracks.length,
-        current: _track,
+        count: entries.length,
+        current: current,
         itemBuilder: (context, index) => ListTile(
-          selected: index == _track,
+          selected: index == current,
           selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
           leading: Text('${index + 1}'),
-          title: Text(_book.tracks[index].title),
+          title: Text(entries[index].name),
           subtitle: Text(
-            _time(_durations[index] ?? _book.tracks[index].durationMs),
+            embedded
+                ? 'Start ${_time(entries[index].ms)}  ·  ${_time(entries[index].duration)} long'
+                : _time(entries[index].duration),
           ),
-          trailing: index == _track ? const Icon(Icons.graphic_eq) : null,
+          trailing: index == current ? const Icon(Icons.graphic_eq) : null,
           onTap: () => Navigator.pop(context, index),
         ),
       ),
     );
-    if (selected != null && mounted && selected != _track) {
+    if (selected == null || !mounted) return;
+    if (embedded) {
+      final entry = entries[selected];
+      await _runAudio(() async {
+        _rememberJump();
+        await _jump(TimelinePosition(entry.track, entry.ms));
+      });
+    } else if (selected != current) {
       await _changeTrack(selected);
     }
   }
@@ -3367,7 +3421,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     final enabled = !_loading && !_closing;
     final current = _sounding;
     final chapter = current == null
-        ? _book.tracks[_track].title
+        ? _book.tracks[_track].titleAt(_positionMs)
         : _chapters[current].title;
     final lead = SizedBox(
       width: wide ? 230 : (size.height * .27).clamp(100.0, 205.0),

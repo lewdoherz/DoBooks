@@ -57,13 +57,20 @@ class _Availability extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Tooltip(
-          message: item.format.label,
+          message: item.details.editionGroup == null
+              ? item.format.label
+              : 'Linked · ${item.format.label}',
           child: Icon(
-            switch (item.format) {
-              BookFormat.ebook => Icons.auto_stories_rounded,
-              BookFormat.audiobook => Icons.headphones_rounded,
-              BookFormat.paired => icon,
-            },
+            item.details.editionGroup != null &&
+                    !conflict &&
+                    !item.detailsError &&
+                    item.detailsConflict == null
+                ? Icons.link_rounded
+                : switch (item.format) {
+                    BookFormat.ebook => Icons.auto_stories_rounded,
+                    BookFormat.audiobook => Icons.headphones_rounded,
+                    BookFormat.paired => icon,
+                  },
             size: 15,
             color: color,
           ),
@@ -110,13 +117,13 @@ class _BookProgress extends StatelessWidget {
         .split('.')
         .first
         .replaceFirst(RegExp(r'^0:'), '');
-    final track = book.local?.tracks.elementAtOrNull(saved.track)?.title;
+    final remaining = timeline.remainingMs(saved.track, saved.positionMs);
     final description = book.started
         ? (fraction == null
               ? 'Track ${saved.track + 1} · $elapsed'
               : book.atEnd
               ? 'Finished'
-              : '${(fraction * 100).floor()}%  ·  $elapsed  ·  ${track ?? "Track ${saved.track + 1}"}')
+              : '${(fraction * 100).floor()}%  ·  ${_duration((remaining! / saved.speed).ceil())} left')
         : total == null
         ? null
         : _duration(total);
@@ -132,32 +139,12 @@ class _BookProgress extends StatelessWidget {
           ),
           if (description != null) const SizedBox(height: 8),
         ],
-        if (book.plan.textPlace != null && description != null)
+        if (description != null)
           _PositionLine(
             icon: Icons.headphones_rounded,
             label: description,
             value: fraction,
             color: theme.colorScheme.primary,
-          ),
-        if (book.plan.textPlace == null &&
-            book.started &&
-            fraction != null) ...[
-          LinearProgressIndicator(
-            value: fraction,
-            minHeight: 4,
-            backgroundColor: theme.colorScheme.primary.withValues(alpha: .13),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          const SizedBox(height: 6),
-        ],
-        if (book.plan.textPlace == null && description != null)
-          Text(
-            description,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
           ),
       ],
     );
@@ -186,7 +173,8 @@ class _PositionLine extends StatelessWidget {
           children: [
             Text(
               label,
-              style: Theme.of(context).textTheme.labelMedium,
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: .05),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -194,7 +182,7 @@ class _PositionLine extends StatelessWidget {
               const SizedBox(height: 4),
               LinearProgressIndicator(
                 value: value,
-                minHeight: 3,
+                minHeight: 4,
                 color: color,
                 backgroundColor: color.withValues(alpha: .13),
                 borderRadius: BorderRadius.circular(3),
@@ -997,18 +985,18 @@ class DeskRail extends StatelessWidget {
                                     ),
                                   const SizedBox(height: 4),
                                   _Availability(book),
-                                  if (book.started &&
-                                      book.plan.textPlace == null) ...[
+                                  if (book.started) ...[
                                     const SizedBox(height: 7),
                                     ShelfMeter(book),
                                   ],
-                                  if (book.plan.textPlace
-                                      case final place?) ...[
+                                  if (!book.started &&
+                                      book.plan.textPlace != null) ...[
                                     const SizedBox(height: 7),
                                     _PositionLine(
                                       icon: Icons.menu_book_outlined,
-                                      label: '${place.percent}% read',
-                                      value: place.percent / 100,
+                                      label:
+                                          '${book.plan.textPlace!.percent}% read',
+                                      value: book.plan.textPlace!.percent / 100,
                                       color: active
                                           ? colors.onPrimaryContainer
                                           : colors.tertiary,
@@ -1516,37 +1504,55 @@ class ContinueBook extends StatelessWidget {
         ),
         ?afterBook,
         if (paragraph != null && paragraph.text.trim().isNotEmpty) ...[
-          const SizedBox(height: 28),
-          Row(
-            children: [
-              Icon(Icons.menu_book_rounded, size: 18, color: colors.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  paragraph.chapter.isEmpty
-                      ? 'From the book'
-                      : paragraph.chapter,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: colors.primary,
+          const SizedBox(height: 22),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.menu_book_rounded,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          paragraph.chapter.isEmpty
+                              ? 'From the book'
+                              : paragraph.chapter,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Text(
+                    reading != null &&
+                            place != null &&
+                            place.offset < paragraph.text.length &&
+                            place.offset > 0
+                        ? _excerpt(paragraph.text, place.offset)
+                        : paragraph.text,
+                    maxLines: 7,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'ReaderSerif',
+                      fontSize: 20,
+                      height: 1.65,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            reading != null &&
-                    place != null &&
-                    place.offset < paragraph.text.length &&
-                    place.offset > 0
-                ? _excerpt(paragraph.text, place.offset)
-                : paragraph.text,
-            maxLines: 7,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'ReaderSerif',
-              fontSize: 20,
-              height: 1.65,
             ),
           ),
         ] else if (wide && book.source != null) ...[

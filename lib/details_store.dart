@@ -122,6 +122,10 @@ class DetailsStore {
     final server = binding(source);
     final unchanged = (record: current, conflict: null as EditionDetails?);
     if (advertised == null || !active()) return unchanged;
+    // An older server would discard the link when echoing an edit.
+    if (!source.entry.editionLinks && current.value.editionGroup != null) {
+      return unchanged;
+    }
     if (current.binding != null && current.binding != server) return unchanged;
     if (!current.pending && current.version == advertised) return unchanged;
     final http = RemoteTransport.client();
@@ -131,7 +135,10 @@ class DetailsStore {
         source.server,
         ['v1', 'books', source.entry.id, source.entry.revision, 'details'],
         body: current.pending
-            ? EditionDetails(current.version, current.value).toJson()
+            ? {
+                ...EditionDetails(current.version, current.value).toJson(),
+                if (source.entry.editionLinks) 'editionLinks': 1,
+              }
             : null,
         maximumBytes: BookDetails.maxBytes,
       ).timeout(const Duration(seconds: 12));

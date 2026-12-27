@@ -111,6 +111,7 @@ class _BookEditorState extends State<BookEditor> {
     if (!form.currentState!.validate() || !add()) return;
     try {
       final value = BookDetails(
+        editionGroup: book.details.editionGroup,
         title: title.text.trim() == book.originalTitle
             ? null
             : title.text.trim(),

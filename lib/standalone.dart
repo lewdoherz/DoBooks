@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'book.dart';
 import 'epub.dart';
 import 'library.dart';
+import 'm4b.dart';
 
 const audioExtensions = ['mp3', 'm4b', 'm4a', 'wav'];
 
@@ -142,7 +143,12 @@ Future<void> createStandalone(
         if (author.isEmpty) author = _clean(meta.artist);
       }
       final relative = 'audio/$i${ext == '.m4b' ? '.m4a' : ext}';
+      final chapters = ext == '.m4b' || ext == '.m4a'
+          ? readM4bChapters(file, ms)
+          : const <AudioChapter>[];
       tracks.add({
+        if (chapters.isNotEmpty)
+          'chapters': [for (final c in chapters) c.toJson()],
         'path': relative,
         'title': name.isNotEmpty
             ? name

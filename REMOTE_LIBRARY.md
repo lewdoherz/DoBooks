@@ -10,6 +10,10 @@ A downloaded or imported edition needs a matching book ID and manifest digest fr
 
 ## Book details and collections
 
+Version 0.28.0 adds **Editions**. The server advertises `editionLinks: 1` for books with progress sync enabled. A link is a random group ID in the existing versioned book details. Each edition synchronizes separately. Devices need access to the corresponding editions to see them together. The link itself contains no file paths, quotes or credentials. Links are also included in reading backups with book details.
+
+Older clients can edit supported fields on a 0.28.0 server without removing a link. On older servers, a linked edition keeps pending details on the device until the server supports links or the edition is unlinked. A position copy uses the existing destination reading plan or audio position. Conflicting edits still require review.
+
 On 0.14.0, the shelf saves presentation edits in a separate record for each edition. It does not rewrite the package. The original title and author remain searchable. Local books can be edited offline. A local edit can also sync when a matching edition becomes available online.
 
 **Every paired device with a compatible client can see and edit these details**, including favorites, names, collections, narrator, series, volume and cover. Start the 0.14.0 server with `--sync-progress` to enable this. Older servers still support their existing features. The shelf keeps edits locally while the server lacks support or is unavailable. A different edition, an unverified match or an ambiguous pairing does not sync edits automatically.

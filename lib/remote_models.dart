@@ -152,7 +152,7 @@ class RemoteBookEntry {
   final int indexBytes;
   final String? indexHash;
   final String? coverPath, syncManifest;
-  final bool passages, textPlaces;
+  final bool passages, textPlaces, editionLinks;
   final int? detailsVersion, planVersion;
   const RemoteBookEntry({
     this.format = BookFormat.paired,
@@ -169,6 +169,7 @@ class RemoteBookEntry {
     this.syncManifest,
     this.passages = false,
     this.textPlaces = false,
+    this.editionLinks = false,
     this.detailsVersion,
     this.planVersion,
   });
@@ -242,6 +243,7 @@ class RemoteBookEntry {
       coverPath: cover,
       syncManifest: syncManifest as String?,
       passages: syncManifest != null && json['passages'] == 1,
+      editionLinks: syncManifest != null && json['editionLinks'] == 1,
       textPlaces: syncManifest != null && json['textPlaces'] == 1,
       planVersion:
           syncManifest != null &&
@@ -276,6 +278,7 @@ class RemoteBookEntry {
     if (syncManifest != null) 'syncManifest': syncManifest,
     if (passages) 'passages': 1,
     if (textPlaces) 'textPlaces': 1,
+    if (editionLinks) 'editionLinks': 1,
     if (planVersion != null) 'planVersion': planVersion,
     if (detailsVersion != null) 'detailsVersion': detailsVersion,
   };

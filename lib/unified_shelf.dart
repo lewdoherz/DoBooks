@@ -145,7 +145,9 @@ class ShelfItem {
     for (final item in items) {
       for (final name in item._matchKeys) {
         final previous = first.putIfAbsent(name, () => item);
-        if (previous != item) {
+        if (previous != item &&
+            (item.details.editionGroup == null ||
+                item.details.editionGroup != previous.details.editionGroup)) {
           duplicates
             ..add(item)
             ..add(previous);
@@ -158,7 +160,13 @@ class ShelfItem {
   List<ShelfItem> similar(List<ShelfItem> items) {
     final keys = _matchKeys;
     return items
-        .where((b) => b != this && b._matchKeys.any(keys.contains))
+        .where(
+          (b) =>
+              b != this &&
+              (details.editionGroup == null ||
+                  details.editionGroup != b.details.editionGroup) &&
+              b._matchKeys.any(keys.contains),
+        )
         .toList();
   }
 
