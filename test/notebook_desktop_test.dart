@@ -85,6 +85,18 @@ void main() {
         expect(find.text('Voices #listen'), findsOneWidget);
         await tap(find.text('Clear filters'));
         expect(find.byTooltip('Passage actions'), findsNWidgets(2));
+        await tap(find.text('Voices #listen'));
+        expect(find.byTooltip('Filter by Date'), findsOneWidget);
+        expect(find.byTooltip('Close preview'), findsOneWidget);
+        await tap(find.byTooltip('Pin passage'));
+        await tap(find.byTooltip('Favorite passage'));
+        expect(find.byTooltip('Unpin passage'), findsOneWidget);
+        await tap(find.byTooltip('Close preview'));
+        await tap(find.text('Pinned'));
+        expect(find.byTooltip('Passage actions'), findsOneWidget);
+        await tap(find.text('Favorites'));
+        expect(find.byTooltip('Passage actions'), findsOneWidget);
+        await tap(find.text('All'));
         await tap(find.text('Discover'));
         await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await t.sendKeyEvent(LogicalKeyboardKey.keyN);

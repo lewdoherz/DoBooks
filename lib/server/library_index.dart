@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../book.dart';
+import '../reading_index.dart';
 import '../package_bounds.dart';
 
 const _gib = 1024 * 1024 * 1024;
@@ -66,6 +67,9 @@ class IndexedBook {
   final List<int> durations;
   final Uint32List blockLengths;
   final int packageBytes, expandedBytes, manifestBytes;
+  final int readingBytes;
+  final String? readingDigest;
+  File get readingIndex => File(p.join(cache.path, 'reading-index.gz'));
   final File source, package, manifest;
   final Directory cache;
   final FileStat sourceStat;
@@ -88,6 +92,8 @@ class IndexedBook {
     this.manifestDigest,
     this.durations,
     this.blockLengths,
+    this.readingBytes,
+    this.readingDigest,
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -96,6 +102,11 @@ class IndexedBook {
     'revision': revision,
     'sha256': revision,
     'packageBytes': packageBytes,
+    if (readingDigest != null) ...{
+      'indexVersion': 1,
+      'indexBytes': readingBytes,
+      'indexHash': readingDigest,
+    },
     'expandedBytes': expandedBytes,
     if (coverPath != null) 'coverPath': coverPath,
   };
@@ -448,6 +459,17 @@ class LibraryIndex {
       }
       final manifestFile = File(p.join(content.path, 'book.json'));
       final digest = await sha256.bind(manifestFile.openRead()).first;
+      // The index is optional. A full snapshot still works at the cache limit.
+      var indexBytes = 0;
+      String? indexHash;
+      final packed = ReadingIndex.encode(book);
+      if (packed != null &&
+          _cacheBytes + stat.size + expanded + packed.length <=
+              limits.cacheBytes) {
+        await File(p.join(cache.path, 'reading-index.gz')).writeAsBytes(packed);
+        indexBytes = packed.length;
+        indexHash = sha256.convert(packed).toString();
+      }
       if (publishTo != null) {
         if (_sources.values.any((s) => s.book?.id == book.id) ||
             await FileSystemEntity.type(publishTo.path, followLinks: false) !=
@@ -460,7 +482,7 @@ class LibraryIndex {
         source = await source.rename(publishTo.path);
         stat = await source.stat();
       }
-      _cacheBytes += stat.size + expanded;
+      _cacheBytes += stat.size + expanded + indexBytes;
       _metadataBytes += manifestBytes;
       retained = true;
       return IndexedBook(
@@ -481,6 +503,8 @@ class LibraryIndex {
         digest.toString(),
         List.unmodifiable(book.tracks.map((t) => t.durationMs)),
         Uint32List.fromList(book.blocks.map((b) => b.text.length).toList()),
+        indexBytes,
+        indexHash,
       );
     } finally {
       input?.closeSync();
@@ -495,7 +519,8 @@ class LibraryIndex {
     _metadataBytes -= entry.manifestBytes;
     try {
       await entry.cache.delete(recursive: true);
-      _cacheBytes -= entry.packageBytes + entry.expandedBytes;
+      _cacheBytes -=
+          entry.packageBytes + entry.expandedBytes + entry.readingBytes;
     } on FileSystemException {
       // An open Windows response may retain a snapshot until stop. Its bytes
       // remain charged to the budget; never delete outside our owned cache.

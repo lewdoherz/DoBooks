@@ -50,6 +50,15 @@ class ShelfNavigation extends StatelessWidget {
   );
 }
 
+/// Only retained by this shelf, never persisted with history or sent to the server.
+class NotebookMemory {
+  String query = '';
+  double offset = 0;
+  int limit = 50;
+  String? bookKey, author;
+  bool resume = false;
+}
+
 class NotebookPage extends StatefulWidget {
   const NotebookPage({
     super.key,
@@ -57,8 +66,10 @@ class NotebookPage extends StatefulWidget {
     required this.saved,
     required this.activity,
     this.initial = '',
+    this.memory,
     this.player,
   });
+  final NotebookMemory? memory;
   final LibraryIndex index;
   final bool saved;
   final String initial;
@@ -71,6 +82,10 @@ class NotebookPage extends StatefulWidget {
 class _NotebookPageState extends State<NotebookPage> {
   LibraryIndex get index => widget.index;
   late bool saved = widget.saved;
+  NotebookEntry? _detail;
+  double? _resumeOffset;
+  bool _restoring = false;
+  bool get split => MediaQuery.sizeOf(context).width >= 760;
   late final query = TextEditingController(text: widget.initial);
   final scroll = ScrollController();
   final focus = FocusNode();
@@ -87,10 +102,31 @@ class _NotebookPageState extends State<NotebookPage> {
   bool _more = false;
   int _generation = 0;
   int _indexed = -1;
-  final _names = ['All', 'Notes', 'Highlights', 'Ebook', 'Audio'];
+  final _names = [
+    'All',
+    'Notes',
+    'Highlights',
+    'Ebook',
+    'Audio',
+    'Pinned',
+    'Favorites',
+  ];
   @override
   void initState() {
     super.initState();
+    final memory = widget.memory;
+    if (!saved &&
+        memory != null &&
+        memory.resume &&
+        (widget.initial.isEmpty || memory.query == widget.initial)) {
+      query.text = memory.query;
+      author = memory.author;
+      book = index.items.where((b) => b.key == memory.bookKey).firstOrNull;
+      _limit = memory.limit;
+      _resumeOffset = memory.offset;
+      _restoring = true;
+      memory.resume = false;
+    }
     index.load(_changed).whenComplete(() {
       if (mounted) {
         loading = false;
@@ -122,6 +158,8 @@ class _NotebookPageState extends State<NotebookPage> {
 
   void _input(String q) {
     _delay?.cancel();
+    _detail = null;
+    _resumeOffset = null;
     _generation++;
     setState(() {
       _limit = 50;
@@ -136,6 +174,8 @@ class _NotebookPageState extends State<NotebookPage> {
     if (!mounted || index.closed) return;
     _delay?.cancel();
     if (reset) {
+      _resumeOffset = null;
+      _detail = null;
       _limit = 50;
       _selection.clear();
       if (scroll.hasClients) scroll.jumpTo(0);
@@ -151,9 +191,11 @@ class _NotebookPageState extends State<NotebookPage> {
           : DateTime(now.year, now.month, now.day - days! + 1);
       notes = [for (final edition in index.editions) ...edition.saved()]
         ..sort(
-          (a, b) => (b.created?.millisecondsSinceEpoch ?? 0).compareTo(
-            a.created?.millisecondsSinceEpoch ?? 0,
-          ),
+          (a, b) => a.pinned != b.pinned
+              ? (a.pinned ? -1 : 1)
+              : (b.created?.millisecondsSinceEpoch ?? 0).compareTo(
+                  a.created?.millisecondsSinceEpoch ?? 0,
+                ),
         );
       final filtered = notes
           .where(
@@ -166,6 +208,10 @@ class _NotebookPageState extends State<NotebookPage> {
       _selection.removeWhere((id) => !filtered.any((e) => keyOf(e) == id));
       setState(() {
         results = filtered;
+        if (_detail != null &&
+            !results.any((r) => keyOf(r) == keyOf(_detail!))) {
+          _detail = null;
+        }
         _more = false;
       });
     } else if (text.isEmpty) {
@@ -209,6 +255,14 @@ class _NotebookPageState extends State<NotebookPage> {
         _more = hits.length > _limit;
         results = hits.take(_limit).toList();
       });
+      if (_resumeOffset != null && hits.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !scroll.hasClients || _resumeOffset == null) return;
+          final end = scroll.position.maxScrollExtent;
+          scroll.jumpTo(_resumeOffset!.clamp(0.0, end));
+          if (!loading || end >= _resumeOffset!) _resumeOffset = null;
+        });
+      }
     }
   }
 
@@ -269,16 +323,43 @@ class _NotebookPageState extends State<NotebookPage> {
     final store = e.edition.store!;
     final mark = e.mark!;
     final id = e.id!;
+    final focused = _detail?.id == id && _detail?.item == e.item;
+    Future<void> replace(
+      Passage value, {
+      bool? pin,
+      bool? star,
+      PassageInk? ink,
+    }) async {
+      final next = await store.save(
+        value,
+        replace: id,
+        pin: pin,
+        star: star,
+        color: ink,
+      );
+      if (mounted && focused && (_detail == null || _detail?.id == id)) {
+        setState(
+          () => _detail = results
+              .where((entry) => entry.id == next && entry.item == e.item)
+              .firstOrNull,
+        );
+      }
+    }
+
     try {
-      if (action == 'edit') {
+      if (action == 'pin') {
+        await replace(mark, pin: !e.pinned);
+      } else if (action == 'star') {
+        await replace(mark, star: !e.favorite);
+      } else if (action == 'edit') {
         final note = await editPassageNote(context, e.note);
         if (note != null && note != e.note && mounted) {
-          await store.save(mark.withNote(note), replace: id);
+          await replace(mark.withNote(note));
         }
       } else if (action == 'ink') {
         final ink = await chooseInk(context, current: e.ink);
         if (ink != null && ink != e.ink && mounted) {
-          await store.save(mark, replace: id, color: ink);
+          await replace(mark, ink: ink);
         }
       } else if (action == 'select') {
         setState(() => _selection.add(keyOf(e)));
@@ -330,7 +411,19 @@ class _NotebookPageState extends State<NotebookPage> {
   }
 
   void _open(NotebookEntry e, {bool play = false, bool loop = false}) {
-    if (!saved) unawaited(index.remember(query.text));
+    if (!saved) {
+      unawaited(index.remember(query.text));
+      final memory = widget.memory;
+      if (memory != null) {
+        memory
+          ..query = query.text
+          ..author = author
+          ..bookKey = book?.key
+          ..limit = _limit
+          ..offset = scroll.hasClients ? scroll.offset : 0
+          ..resume = true;
+      }
+    }
     Navigator.pop<LibraryChoice>(context, (
       item: e.item,
       target: LibraryJump(
@@ -405,26 +498,80 @@ class _NotebookPageState extends State<NotebookPage> {
 
   Future<void> _preview(NotebookEntry e) async {
     if (!saved) unawaited(index.remember(query.text));
-    final t = Theme.of(context);
+    if (split) {
+      focus.unfocus();
+      setState(() => _detail = e);
+      return;
+    }
     final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       constraints: const BoxConstraints(maxWidth: 780),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * .8,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      builder: (ctx) => _previewContent(e, (a) => Navigator.pop(ctx, a), false),
+    );
+    if (mounted && action != null) await _act(e, action);
+  }
+
+  Future<void> _act(NotebookEntry e, String action) async {
+    if (action == 'close') {
+      setState(() => _detail = null);
+      return;
+    }
+    if (action == 'save') {
+      await _save(e);
+      return;
+    }
+    if (['edit', 'pin', 'star'].contains(action)) {
+      await _update(e, action);
+      return;
+    }
+    _open(e, play: action != 'read', loop: action == 'loop');
+  }
+
+  Widget _previewContent(
+    NotebookEntry e,
+    void Function(String?) choose,
+    bool inline,
+  ) {
+    final t = Theme.of(context);
+    final shortened =
+        MediaQuery.sizeOf(context).height -
+                MediaQuery.viewInsetsOf(context).bottom <
+            540 ||
+        MediaQuery.textScalerOf(context).scale(16) > 21;
+    Widget scrollIfShort(Widget child) =>
+        shortened ? SingleChildScrollView(child: child) : child;
+    Widget excerpt(Widget child) => shortened
+        ? child
+        : Flexible(child: SingleChildScrollView(child: child));
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: inline
+              ? double.infinity
+              : MediaQuery.sizeOf(context).height * .80,
+        ),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, inline ? 20 : 0, 20, 14),
+          child: scrollIfShort(
+            Column(
+              mainAxisSize: inline && !shortened
+                  ? MainAxisSize.max
+                  : MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
+                    if (inline) ...[
+                      SizedBox(
+                        width: 51,
+                        height: 74,
+                        child: FittedBox(child: ShelfCover(book: e.item)),
+                      ),
+                      const SizedBox(width: 14),
+                    ],
                     Expanded(
                       child: Text(
                         e.item.title,
@@ -439,16 +586,17 @@ class _NotebookPageState extends State<NotebookPage> {
                     if (!saved && e.edition.store != null)
                       IconButton(
                         tooltip: 'Save highlight',
-                        onPressed: () => Navigator.pop(ctx, 'save'),
+                        onPressed: () => choose('save'),
                         icon: const Icon(Icons.bookmark_add_outlined),
                       ),
                     IconButton(
                       tooltip: 'Close preview',
-                      onPressed: () => Navigator.pop(ctx),
+                      onPressed: () => choose(null),
                       icon: const Icon(Icons.close),
                     ),
                   ],
                 ),
+                if (inline) const SizedBox(height: 14),
                 Text(
                   e.chapter,
                   style: t.textTheme.labelLarge?.copyWith(
@@ -457,23 +605,64 @@ class _NotebookPageState extends State<NotebookPage> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const Divider(height: 26),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (e.hit != null)
-                          _quote(e, full: true)
-                        else
-                          Text(_stamp(e)),
-                        if (e.note.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: SelectableText(e.note),
+                if (e.mark != null)
+                  Wrap(
+                    spacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => choose('edit'),
+                        icon: const Icon(Icons.edit_note_rounded),
+                        label: Text(e.note.isEmpty ? 'Add note' : 'Edit note'),
+                      ),
+                      IconButton(
+                        tooltip: e.pinned ? 'Unpin passage' : 'Pin passage',
+                        onPressed: () => choose('pin'),
+                        icon: Icon(
+                          e.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: e.favorite
+                            ? 'Remove favorite'
+                            : 'Favorite passage',
+                        onPressed: () => choose('star'),
+                        icon: Icon(
+                          e.favorite
+                              ? Icons.star_rounded
+                              : Icons.star_outline_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
+                const Divider(height: 18),
+                excerpt(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (e.hit != null)
+                        _quote(e, full: true)
+                      else
+                        Text(_stamp(e)),
+                      if (e.note.isNotEmpty)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(top: 18),
+                          padding: const EdgeInsets.all(15),
+                          decoration: BoxDecoration(
+                            color: t.colorScheme.primary.withValues(
+                              alpha: .075,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
                           ),
-                      ],
-                    ),
+                          child: SelectableText(
+                            e.note,
+                            style: t.textTheme.bodyMedium?.copyWith(
+                              height: 1.45,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -484,20 +673,20 @@ class _NotebookPageState extends State<NotebookPage> {
                   children: [
                     if (e.hit != null)
                       FilledButton.icon(
-                        onPressed: () => Navigator.pop(ctx, 'read'),
+                        onPressed: () => choose('read'),
                         icon: const Icon(Icons.menu_book_rounded),
                         label: const Text('Read here'),
                       ),
                     if (e.timed)
                       OutlinedButton.icon(
-                        onPressed: () => Navigator.pop(ctx, 'play'),
+                        onPressed: () => choose('play'),
                         icon: const Icon(Icons.play_arrow_rounded),
                         label: const Text('Listen'),
                       ),
                     if (e.timed && e.hit != null)
                       IconButton(
                         tooltip: 'Repeat passage',
-                        onPressed: () => Navigator.pop(ctx, 'loop'),
+                        onPressed: () => choose('loop'),
                         icon: const Icon(Icons.repeat_rounded),
                       ),
                   ],
@@ -508,12 +697,6 @@ class _NotebookPageState extends State<NotebookPage> {
         ),
       ),
     );
-    if (!mounted || action == null) return;
-    if (action == 'save') {
-      await _save(e);
-      return;
-    }
-    _open(e, play: action != 'read', loop: action == 'loop');
   }
 
   String _stamp(NotebookEntry e) =>
@@ -533,7 +716,7 @@ class _NotebookPageState extends State<NotebookPage> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: BorderSide(
-            color: selected
+            color: selected || identical(_detail, e)
                 ? c.primary
                 : c.outlineVariant.withValues(alpha: .6),
           ),
@@ -595,6 +778,20 @@ class _NotebookPageState extends State<NotebookPage> {
                               e.note.isEmpty
                                   ? 'Add note or tags'
                                   : 'Edit note or tags',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'pin',
+                            child: Text(
+                              e.pinned ? 'Unpin passage' : 'Pin passage',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'star',
+                            child: Text(
+                              e.favorite
+                                  ? 'Remove favorite'
+                                  : 'Favorite passage',
                             ),
                           ),
                           if (e.highlight)
@@ -663,6 +860,14 @@ class _NotebookPageState extends State<NotebookPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        if (e.pinned)
+                          Icon(
+                            Icons.push_pin_rounded,
+                            size: 16,
+                            color: c.primary,
+                          ),
+                        if (e.favorite)
+                          Icon(Icons.star_rounded, size: 18, color: c.tertiary),
                         if (e.timed && e.hit != null)
                           Padding(
                             padding: const EdgeInsets.only(right: 10),
@@ -814,6 +1019,8 @@ class _NotebookPageState extends State<NotebookPage> {
                   Icons.format_quote,
                   Icons.menu_book_outlined,
                   Icons.headphones,
+                  Icons.push_pin_outlined,
+                  Icons.star_outline_rounded,
                 ][k.index],
               ),
               title: Text(_names[k.index]),
@@ -844,7 +1051,7 @@ class _NotebookPageState extends State<NotebookPage> {
   Widget _searchBox() => TextField(
     controller: query,
     focusNode: focus,
-    autofocus: !saved,
+    autofocus: !saved && !_restoring,
     maxLength: 320,
     onChanged: _input,
     onSubmitted: (v) {
@@ -1012,7 +1219,9 @@ class _NotebookPageState extends State<NotebookPage> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context), c = t.colorScheme;
-    final wide = MediaQuery.sizeOf(context).width >= 850;
+    final width = MediaQuery.sizeOf(context).width;
+    final inline = split && _detail != null;
+    final wide = width >= (inline ? 1130 : 850);
     final player = widget.player?.call(context);
     final visible = results.length.clamp(0, _limit);
     return _shortcuts(
@@ -1128,6 +1337,24 @@ class _NotebookPageState extends State<NotebookPage> {
                   ),
                 ),
               ),
+              if (inline) ...[
+                const VerticalDivider(width: 1),
+                SizedBox(
+                  width: (width * .40).clamp(334.0, 600.0),
+                  height: double.infinity,
+                  child: Material(
+                    color: c.surfaceContainerLow,
+                    child: KeyedSubtree(
+                      key: ValueKey(_detail),
+                      child: _previewContent(
+                        _detail!,
+                        (a) => _act(_detail!, a ?? 'close'),
+                        true,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

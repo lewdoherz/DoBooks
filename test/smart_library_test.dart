@@ -10,6 +10,7 @@ import 'package:audiosubs_reader/offline_library.dart';
 import 'package:audiosubs_reader/offline_rules.dart';
 import 'package:audiosubs_reader/reading_plan.dart';
 import 'package:audiosubs_reader/reading_sync.dart';
+import 'package:audiosubs_reader/remote_library.dart';
 import 'package:audiosubs_reader/shelf_catalog.dart';
 import 'package:audiosubs_reader/unified_shelf.dart';
 import 'package:flutter/material.dart';
@@ -221,7 +222,22 @@ void main() {
           .writeAsString('local addition');
       expect(await device.release(b, () => true), isFalse);
       await extra.delete();
+      await remote.saveEbook(src.server, src.entry, local: saved);
       expect(await device.release(b, () => true), isTrue);
+      expect(remote.hasEbook(src.server, src.entry), isTrue);
+      final ebook = await remote.openBook(src.server, src.entry);
+      expect(ebook.blocks.first.text, saved.blocks.first.text);
+      final http = HttpClient();
+      try {
+        final response = await (await http.getUrl(
+          ebook.mediaUris[ebook.tracks.first.path]!,
+        )).close();
+        expect(response.statusCode, 200);
+        await response.drain<void>();
+      } finally {
+        http.close(force: true);
+        await remote.releasePlayback(ebook);
+      }
       expect(await library.books(), isEmpty);
       expect((await library.savedPosition(saved.id)).positionMs, 1234);
       await shelf.refresh(remote, [], () {});

@@ -123,6 +123,14 @@ void main() {
       await tap(find.text('Return · 0:00'));
       await tap(find.byTooltip('Back'));
       await tap(control('Close book'));
+      await tap(find.text('Discover'));
+      await tick();
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+        'Hello',
+      );
+      expect(find.byTooltip('Listen to match'), findsNWidgets(2));
+      await tap(find.text('Shelf'));
       expect(find.byType(ReaderScreen, skipOffstage: false), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

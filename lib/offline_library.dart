@@ -181,6 +181,8 @@ class OfflineQueue extends ChangeNotifier {
 
 String _size(int bytes) {
   if (bytes < 1048576) return '${(bytes / 1024).ceil()} KB';
+  if (bytes == 0) return '0 MB';
+  if (bytes < 1048576) return '${(bytes / 1024).ceil()} KB';
   if (bytes >= 1073741824) {
     return '${(bytes / 1073741824).toStringAsFixed(1)} GB';
   }
@@ -241,6 +243,7 @@ class _OfflineState extends State<OfflineLibraryPage> {
       MaterialPageRoute(
         builder: (_) => StoragePage(
           storage: widget.storage!,
+          remote: widget.remote,
           books: widget.books,
           playing: widget.playing,
           appearance: widget.appearance!,
@@ -253,6 +256,96 @@ class _OfflineState extends State<OfflineLibraryPage> {
       return;
     }
     setState(() {});
+  }
+
+  Future<void> _textAction(
+    Future<void> Function() operation, [
+    String? message,
+  ]) async {
+    setState(() => _saving = true);
+    try {
+      await operation();
+      if (mounted && message != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not update the ebook. Check the connection and storage.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _keepText(bool enabled) => _textAction(() async {
+    final r = widget.remote;
+    await r.setKeepEbooks(enabled);
+    if (enabled && mounted) {
+      final installed = {
+        for (final i in widget.books)
+          if (i.local != null || i.ambiguous || i.differentEdition) i.id,
+      };
+      await r.prepareReading(
+        installed: installed,
+        network: widget.storage?.automaticNetwork,
+        allowed: () => mounted && r.keepEbooks,
+      );
+    }
+  });
+  Widget _textButton(ShelfItem b, bool running) {
+    final src = b.source!, r = widget.remote;
+    final queued = r.queuedEbook(src.server, src.entry);
+    final remove = b.ebookOffline || queued;
+    final pending = r.savingEbook(src.server, src.entry);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+        ),
+        onPressed:
+            pending ||
+                running ||
+                _saving ||
+                (remove && (r.keepEbooks || widget.playing == b.id))
+            ? null
+            : () => _textAction(
+                () => remove
+                    ? r.removeEbook(src.server, src.entry)
+                    : r.saveEbook(src.server, src.entry),
+                queued
+                    ? 'Retry cancelled.'
+                    : remove
+                    ? 'Offline ebook removed. Notes and progress are kept.'
+                    : 'Ebook ready. Narration streams when you listen.',
+              ),
+        icon: Icon(
+          remove
+              ? Icons.menu_book_rounded
+              : Icons.download_for_offline_outlined,
+          size: 17,
+        ),
+        label: Text(
+          pending
+              ? 'Saving ebook…'
+              : queued
+              ? 'Cancel retry'
+              : remove
+              ? (r.keepEbooks || widget.playing == b.id
+                    ? 'Ebook offline'
+                    : 'Remove ebook')
+              : 'Read offline',
+        ),
+      ),
+    );
   }
 
   final _sizes = <String, Future<int>>{};
@@ -313,6 +406,9 @@ class _OfflineState extends State<OfflineLibraryPage> {
     final choices = visible.where(queue.eligible).toList();
     final allSelected = choices.every(queue.selected.contains);
     final available = visible.where(queue.ready).length;
+    final textCount = visible
+        .where((b) => !queue.ready(b) && b.ebookOffline)
+        .length;
     final n = queue.selected.length;
     final transfer = widget.remote.download;
     final fraction = transfer == null || transfer.totalBytes == 0
@@ -410,7 +506,7 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                       choices.isEmpty &&
                                               available == visible.length
                                           ? 'All these books are ready to open without a connection.'
-                                          : 'Choose individual books or select the whole group. Downloads include the text, audio and illustrations.',
+                                          : 'Check a book for text and audio. Use Read offline for just the ebook and illustrations.',
                                     ),
                                   ],
                                 ),
@@ -526,6 +622,27 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                     'New books in this group will download automatically.',
                                   ),
                               ],
+                              if (visible.any((b) => b.source != null)) ...[
+                                SwitchListTile.adaptive(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  title: const Text('Keep all ebooks offline'),
+                                  subtitle: Text(
+                                    '${_size(widget.remote.ebookBytes)} in ebooks  ·  $textCount text only here. Applies to the whole library.',
+                                  ),
+                                  value: widget.remote.keepEbooks,
+                                  onChanged: _saving || running
+                                      ? null
+                                      : _keepText,
+                                ),
+                                if (widget.remote.activeStorage)
+                                  const LinearProgressIndicator(),
+                                if (widget.remote.ebookFailures > 0)
+                                  const Text(
+                                    'Some books are waiting for a connection. DoBooks will retry automatically.',
+                                  ),
+                              ],
                               const SizedBox(height: 8),
                             ],
                           );
@@ -579,12 +696,22 @@ class _OfflineState extends State<OfflineLibraryPage> {
                                       );
                                     },
                                   )
-                                : Text(
-                                    allowed
-                                        ? '${_size(b.source!.entry.packageBytes)} · ${b.author}'
-                                        : 'Check for a different edition or duplicate',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        allowed
+                                            ? (b.ebookOffline
+                                                  ? '${_size(widget.remote.storedBytes(b.source!.server, b.source!.entry))} ebook  ·  Stream audio'
+                                                  : '${_size(b.source!.entry.packageBytes)} · ${b.author}')
+                                            : 'Check for a different edition or duplicate',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (allowed) _textButton(b, running),
+                                    ],
                                   ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,

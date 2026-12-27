@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'notebook.dart';
+import 'desk_notebook.dart';
 import 'notebook_page.dart';
 
 import 'appearance.dart';
@@ -277,8 +278,33 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (_shelf.refreshing) return;
     await _shelf.refresh(remote, _books, _changed);
     unawaited(_dates.observe(_shelf.items));
+    unawaited(_prepareReading(remote));
     _syncListening();
     unawaited(_cacheNext(cleanup: true));
+  }
+
+  Future<void> _prepareReading(RemoteLibrary remote) async {
+    if (_shelf.offline || remote.indexing || remote.servers.isEmpty) return;
+    try {
+      await _storage.load();
+      await remote.prepareReading(
+        installed: {
+          for (final i in _shelf.items)
+            if (i.local != null || i.ambiguous || i.differentEdition) i.id,
+        },
+        network: _storage.automaticNetwork,
+        allowed: () =>
+            mounted &&
+            _foreground &&
+            !_managing &&
+            !_busy &&
+            !_opening &&
+            !_transfer &&
+            !_batch,
+      );
+    } catch (_) {
+      /* Retry during the next successful catalog refresh. */
+    }
   }
 
   void _syncListening() {
@@ -479,6 +505,14 @@ class _LibraryScreenState extends State<LibraryScreen>
           var removed = 0;
           try {
             for (final b in candidates) {
+              if (_remote!.keepEbooks && !b.ebookOffline) {
+                final source = b.source!;
+                await _remote!.saveEbook(
+                  source.server,
+                  source.entry,
+                  local: b.local,
+                );
+              }
               if (await _storage.release(
                 b,
                 () =>
@@ -757,8 +791,15 @@ class _LibraryScreenState extends State<LibraryScreen>
     await _readItem(item, mode: mode);
   }
 
+  int _passageRefresh = 0;
+  void _selectBookOnShelf(ShelfItem book) {
+    setState(() => _selected = book.key);
+    if (_canRead) unawaited(_details(book));
+  }
+
+  final _discoverMemory = NotebookMemory();
   LibraryChoice? _pendingVisit;
-  Future<void> _discover(bool saved) async {
+  Future<void> _discover(bool saved, {ShelfItem? only}) async {
     if (!_canRead || _batch || _transfer) return;
     setState(() => _managing = true);
     LibraryIndex? index;
@@ -769,7 +810,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       final reader = _activeReader as ReaderScreen?;
       final view = index = LibraryIndex(
         widget.library,
-        List.of(_shelf.items),
+        only == null ? List.of(_shelf.items) : [only],
         active: _session?.item,
         borrowed: reader?.passages,
       );
@@ -781,6 +822,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           builder: (page) => ScaffoldMessenger(
             child: NotebookPage(
               index: view,
+              memory: only == null ? _discoverMemory : null,
               saved: saved,
               initial: saved ? '' : _search.text,
               activity: () => showActivity(page, _listening, _shelf.items),
@@ -793,6 +835,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       );
     } finally {
       await index?.close();
+      _passageRefresh++;
       if (mounted) setState(() => _managing = false);
     }
     if (!mounted) return;
@@ -850,6 +893,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         final source = current.source;
         final provided = opened;
         opened = null;
+        if (mode == null &&
+            jump == null &&
+            !playNext &&
+            current.local == null &&
+            current.ebookOffline &&
+            (_shelf.offline || _listening.recent(current.id) == null)) {
+          mode = ReaderMode.read;
+        }
         final book =
             provided ??
             current.local ??
@@ -916,9 +967,11 @@ class _LibraryScreenState extends State<LibraryScreen>
   ) async {
     final local = await widget.library.progress(book);
     final sync = await ReadingSync.find(widget.library, book);
+    final offlineRead =
+        mode == ReaderMode.read && item.readableOffline && _shelf.offline;
     final progress = sync == null
         ? local
-        : await sync.resolve(local, _choosePlace);
+        : await sync.resolve(local, _choosePlace, offline: offlineRead);
     if (!mounted) return;
     item.progress = progress;
     item.lastDevice = sync?.lastDevice;
@@ -938,7 +991,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
     unawaited(passages?.sync());
     final planItem = _shelf.live(item) ?? item;
-    if (planItem.canSync && planItem.source!.entry.textPlaces) {
+    if (!offlineRead && planItem.canSync && planItem.source!.entry.textPlaces) {
       try {
         await _shelf.exchangePlan(planItem, probe: true);
       } catch (_) {
@@ -1076,6 +1129,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (textPush != null) unawaited(_pushPlans());
       _syncListening();
       await passages?.close();
+      _passageRefresh++;
     }
     await sync?.flush();
     if (!mounted) return;
@@ -1512,6 +1566,10 @@ class _LibraryScreenState extends State<LibraryScreen>
     switch (target.action) {
       case DetailAction.read:
         await _readItem(target.book);
+      case DetailAction.notebook:
+        await _discover(true, only: target.book);
+      case DetailAction.readEbook:
+        await _openMode(target.book, ReaderMode.read);
       case DetailAction.download:
         await _download(target.book);
       case DetailAction.collection:
@@ -2195,6 +2253,16 @@ class _LibraryScreenState extends State<LibraryScreen>
       books: others,
       open: _canRead ? (book) => _readItem(book) : null,
     );
+    ReaderMode? preferredMode(ShelfItem item) {
+      final mode = _listening.recent(item.id)?.mode;
+      if (item.local == null &&
+          item.ebookOffline &&
+          (mode == null || _shelf.offline)) {
+        return ReaderMode.read;
+      }
+      return mode;
+    }
+
     Widget after(bool side) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2204,6 +2272,15 @@ class _LibraryScreenState extends State<LibraryScreen>
             _collection == null)
           recent,
         if (!side && strip != null) strip,
+        if (!desk &&
+            _filter == ShelfFilter.all &&
+            _search.text.isEmpty &&
+            _series == null &&
+            _collection == null)
+          FavoriteShelf(
+            books: others,
+            select: _canRead ? (b) => _selectBookOnShelf(b) : null,
+          ),
       ],
     );
     final labels =
@@ -2571,9 +2648,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   padding: EdgeInsets.all(rail ? 16 : 22),
                                   child: ContinueBook(
                                     active: _active(current),
-                                    preferred: _listening
-                                        .recent(current.id)
-                                        ?.mode,
+                                    preferred: preferredMode(current),
                                     tint: widget.appearance.value.coverTints,
                                     onMode: !_canRead || _mini
                                         ? null
@@ -2613,6 +2688,18 @@ class _LibraryScreenState extends State<LibraryScreen>
                                         open: null,
                                         manage: _locked ? null : _upNext,
                                       ),
+                                  notebook: DeskNotebook(
+                                    key: ValueKey((
+                                      current.key,
+                                      current.source?.entry.revision,
+                                      _passageRefresh,
+                                    )),
+                                    book: current,
+                                    library: widget.library,
+                                    open: _canRead
+                                        ? () => _discover(true, only: current)
+                                        : null,
+                                  ),
                                   activity: DeskWeek(
                                     log: _listening,
                                     open: _locked
@@ -2633,7 +2720,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
                               active: _active(current),
-                              preferred: _listening.recent(current.id)?.mode,
+                              preferred: preferredMode(current),
                               tint: widget.appearance.value.coverTints,
                               onMode: !_canRead || _mini
                                   ? null

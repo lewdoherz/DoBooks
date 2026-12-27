@@ -231,3 +231,68 @@ class DeskWeek extends StatelessWidget {
     },
   );
 }
+
+class FavoriteShelf extends StatelessWidget {
+  const FavoriteShelf({super.key, required this.books, required this.select});
+  final List<ShelfItem> books;
+  final ValueChanged<ShelfItem>? select;
+  @override
+  Widget build(BuildContext context) {
+    final items = books.where((b) => b.details.favorite).toList();
+    if (items.isEmpty) return const SizedBox.shrink();
+    final t = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Favorite books',
+            style: t.textTheme.titleLarge?.copyWith(
+              fontFamily: 'ReaderSerif',
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 149 + MediaQuery.textScalerOf(context).scale(15) * 2.8,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: items.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 15),
+              itemBuilder: (_, i) {
+                final b = items[i];
+                return SizedBox(
+                  width: 99,
+                  child: InkWell(
+                    onTap: select == null ? null : () => select!(b),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          height: 136,
+                          width: 96,
+                          child: FittedBox(child: ShelfCover(book: b)),
+                        ),
+                        const SizedBox(height: 7),
+                        Flexible(
+                          child: Text(
+                            b.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.textTheme.labelLarge,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

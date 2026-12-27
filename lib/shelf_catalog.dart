@@ -221,7 +221,7 @@ List<ShelfGroup> catalog(UnifiedShelf shelf, BrowseKind kind, {DateTime? now}) {
               SmartShelf.continuing => b.readingStatus == ReadingStatus.reading,
               SmartShelf.recent => b.addedAt >= cutoff,
               SmartShelf.want => b.readingStatus == ReadingStatus.want,
-              SmartShelf.offline => b.local != null,
+              SmartShelf.offline => b.readableOffline,
               SmartShelf.unfinished =>
                 !b.finished &&
                     b.readingStatus != ReadingStatus.abandoned &&

@@ -182,6 +182,7 @@ class PositionSync {
   Future<ReadingProgress> resolve(
     ReadingProgress local,
     ChoosePosition? choose, {
+    bool offline = false,
     bool Function()? isCurrent,
   }) async {
     try {
@@ -198,6 +199,10 @@ class PositionSync {
         _version = saved['version'] as int;
       } else if (choose != null && _durations != null) {
         await _remember(0, _base);
+      }
+      if (offline) {
+        status.value = SyncState.offline;
+        return local;
       }
       final data = await _exchange();
       if (isCurrent != null && !isCurrent()) return local;

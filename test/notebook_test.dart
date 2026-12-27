@@ -208,7 +208,14 @@ void main() {
     expect(one.missed, isEmpty);
     expect(one.find('hello').single.item, item);
     final store = one.editions.single.store!;
-    await store.save(store.page(0, 6)!.withNote('Travel #map'), ebook: true);
+    final page = store.page(0, 6)!;
+    final id = await store.save(page, ebook: true, pin: true);
+    final second = await store.save(
+      page.withNote('Travel #map'),
+      replace: id,
+      star: true,
+    );
+    expect(PassageId.created(id), PassageId.created(second));
     await store.sync();
     expect(store.status, PassageStatus.connected);
     final client = HttpClient();
@@ -225,7 +232,11 @@ void main() {
     await item.remote!.releasePlayback(playing);
     final two = LibraryIndex(tablet, [copy]);
     await two.load(() {});
-    expect(two.editions.single.saved().single.ebook, isTrue);
+    final mark = two.editions.single.saved().single;
+    expect(mark.ebook, isTrue);
+    expect(mark.matches(null, NoteKind.pinned), isTrue);
+    expect(mark.matches(null, NoteKind.favorites), isTrue);
+    expect(mark.note, 'Travel #map');
     await two.close();
     await server.stop();
     final offline = LibraryIndex(tablet, [copy]);

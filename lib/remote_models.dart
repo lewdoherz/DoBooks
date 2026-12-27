@@ -148,6 +148,8 @@ class RemoteServerConfig {
 class RemoteBookEntry {
   final String id, title, author, revision, sha256;
   final int packageBytes, expandedBytes;
+  final int indexBytes;
+  final String? indexHash;
   final String? coverPath, syncManifest;
   final bool passages, textPlaces;
   final int? detailsVersion, planVersion;
@@ -159,6 +161,8 @@ class RemoteBookEntry {
     required this.sha256,
     required this.packageBytes,
     required this.expandedBytes,
+    this.indexBytes = 0,
+    this.indexHash,
     this.coverPath,
     this.syncManifest,
     this.passages = false,
@@ -168,6 +172,16 @@ class RemoteBookEntry {
   });
 
   factory RemoteBookEntry.fromJson(Map<String, dynamic> json) {
+    final compact = json['indexVersion'] == 1;
+    final bytes = json['indexBytes'], digest = json['indexHash'];
+    if (compact &&
+        (bytes is! int ||
+            bytes <= 0 ||
+            bytes > 64 * 1024 * 1024 ||
+            digest is! String ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest))) {
+      throw const RemoteLibraryException('protocol', 'Invalid reading index.');
+    }
     final syncManifest = json['syncManifest'];
     if (syncManifest != null &&
         (syncManifest is! String ||
@@ -219,6 +233,8 @@ class RemoteBookEntry {
       revision: revision,
       sha256: revision,
       packageBytes: packageBytes,
+      indexBytes: compact ? bytes : 0,
+      indexHash: compact ? digest : null,
       expandedBytes: expandedBytes,
       coverPath: cover,
       syncManifest: syncManifest as String?,
@@ -246,6 +262,11 @@ class RemoteBookEntry {
     'revision': revision,
     'sha256': sha256,
     'packageBytes': packageBytes,
+    if (indexHash != null) ...{
+      'indexVersion': 1,
+      'indexBytes': indexBytes,
+      'indexHash': indexHash,
+    },
     'expandedBytes': expandedBytes,
     if (coverPath != null) 'coverPath': coverPath,
     if (syncManifest != null) 'syncManifest': syncManifest,

@@ -155,7 +155,11 @@ class ReaderBook {
     this.mediaErrors,
   });
 
-  factory ReaderBook.fromJson(Map<String, dynamic> json, String directory) {
+  factory ReaderBook.fromJson(
+    Map<String, dynamic> json,
+    String directory, {
+    List<BookCue>? indexedCues,
+  }) {
     if (json['schemaVersion'] != 1) {
       throw const FormatException('Unsupported book package version.');
     }
@@ -170,9 +174,11 @@ class ReaderBook {
     final tracks = _list(json['tracks'])
         .map((value) => AudioTrack.fromJson(_object(value)))
         .toList();
-    final cues = _list(json['cues'])
-        .map((value) => BookCue.fromJson(_object(value)))
-        .toList();
+    final cues =
+        indexedCues ??
+        _list(json['cues'])
+            .map((value) => BookCue.fromJson(_object(value)))
+            .toList();
     if (blocks.isEmpty || tracks.isEmpty) {
       throw const FormatException('Book has no text or audio.');
     }

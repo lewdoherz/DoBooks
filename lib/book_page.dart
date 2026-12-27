@@ -7,10 +7,13 @@ import 'catalog_panel.dart';
 import 'catalog_search.dart';
 import 'timeline.dart';
 import 'unified_shelf.dart';
+import 'remote_library.dart';
 
 enum DetailAction {
   read,
   download,
+  notebook,
+  readEbook,
   compare,
   collection,
   series,
@@ -261,6 +264,34 @@ class _BookPageState extends State<BookPage> {
                     : 'Read',
               ),
             ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.bookmarks_outlined),
+              label: const Text('Notebook'),
+              onPressed: busy ? null : () => _go(DetailAction.notebook),
+            ),
+            if (book.local == null &&
+                !book.ambiguous &&
+                !book.differentEdition &&
+                book.source != null &&
+                book.remote != null)
+              OutlinedButton.icon(
+                icon: Icon(
+                  book.ebookOffline
+                      ? Icons.menu_book_rounded
+                      : Icons.download_for_offline_outlined,
+                ),
+                label: Text(book.ebookOffline ? 'Read offline' : 'Save ebook'),
+                onPressed: busy
+                    ? null
+                    : book.ebookOffline
+                    ? () => _go(DetailAction.readEbook)
+                    : () => _changePlan(() async {
+                        await book.remote!.saveEbook(
+                          book.source!.server,
+                          book.source!.entry,
+                        );
+                      }),
+              ),
             if (book.local == null && !book.differentEdition)
               OutlinedButton.icon(
                 onPressed: busy ? null : () => _go(DetailAction.download),

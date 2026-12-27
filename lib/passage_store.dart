@@ -43,6 +43,12 @@ enum PassageInk {
 /// milliseconds and 174 random bits. Older IDs have no reliable creation date.
 class PassageId {
   static final _pattern = RegExp(r'^DB23[0-9a-z]{9}[a-zA-Z0-9_-]{29}[BCDFH]$');
+  // Preserve the 0.23 envelope and colour/ebook suffix for earlier readers.
+  // Tagged entries retain 132 random bits and the original creation time.
+  static String _flag(String id) =>
+      _pattern.hasMatch(id) && id.startsWith('-dbk24', 13) ? id[19] : '';
+  static bool pinned(String id) => const {'P', 'B'}.contains(_flag(id));
+  static bool favorite(String id) => const {'S', 'B'}.contains(_flag(id));
   static bool ebook(String id) => id.endsWith('F') && _pattern.hasMatch(id);
   static DateTime? created(String id) {
     if (!_pattern.hasMatch(id)) return null;
@@ -54,6 +60,8 @@ class PassageId {
     String? previous,
     PassageInk? ink,
     bool ebookMark = false,
+    bool? pin,
+    bool? star,
   }) {
     final date = created(previous ?? '') ?? DateTime.now();
     final stamp = date.millisecondsSinceEpoch.toRadixString(36).padLeft(9, '0');
@@ -64,7 +72,11 @@ class PassageId {
         : color.tag.isEmpty
         ? 'H'
         : color.tag;
-    return 'DB23$stamp${remoteNonce().substring(0, 29)}$suffix';
+    final top = pin ?? pinned(previous ?? '');
+    final liked = star ?? favorite(previous ?? '');
+    final flag = top ? (liked ? 'B' : 'P') : (liked ? 'S' : '');
+    final prefix = flag.isEmpty ? '' : '-dbk24$flag';
+    return 'DB23$stamp$prefix${remoteNonce().substring(0, 29 - prefix.length)}$suffix';
   }
 }
 
@@ -226,20 +238,25 @@ class PassageStore extends ChangeNotifier {
     return task;
   }
 
-  Future<void> save(
+  Future<String> save(
     Passage mark, {
     String? replace,
     PassageInk? color,
     bool ebook = false,
     String? restore,
+    bool? pin,
+    bool? star,
   }) async {
     final id = PassageId.make(
       previous: replace ?? restore,
       ink: color,
       ebookMark: ebook,
+      pin: pin,
+      star: star,
     );
     await _commit((data) => data.change(id, mark, replace: replace));
     unawaited(sync());
+    return id;
   }
 
   Future<void> saveSelection(

@@ -233,6 +233,21 @@ class RemoteMediaBridge {
   }
 
   StreamSubscription<HttpRequest>? _subscription;
+  Future<void> Function(HttpClient)? _verifySource;
+  Future<void>? _checking;
+  // Offline reading opens a local bridge without contacting the server.
+  // Check identity just before its first request for protected audio.
+  Future<void> _beforeStreaming() async {
+    final check = _verifySource;
+    if (check == null) return;
+    try {
+      await (_checking ??= check(_client));
+      _verifySource = null;
+    } finally {
+      _checking = null;
+    }
+  }
+
   int _active = 0;
   bool _closed = false;
 
@@ -249,8 +264,9 @@ class RemoteMediaBridge {
   static Future<RemoteMediaBridge> open(
     RemoteServerConfig config,
     RemoteBookEntry entry,
-    ReaderBook book,
-  ) async {
+    ReaderBook book, {
+    Future<void> Function(HttpClient)? verifySource,
+  }) async {
     final paths = <String>{
       ...book.tracks.map((track) => safeBookPath(track.path)),
       ...book.blocks
@@ -280,6 +296,7 @@ class RemoteMediaBridge {
       Set.unmodifiable(book.tracks.map((track) => track.path)),
       Map.unmodifiable(uris),
     );
+    bridge._verifySource = verifySource;
     bridge._subscription = server.listen(
       bridge._handle,
       onError: (Object _) {},
@@ -325,6 +342,8 @@ class RemoteMediaBridge {
       _active++;
       counted = true;
       requestPending = true;
+      await _beforeStreaming();
+      if (_closed) return;
       final result = await RemoteTransport.request(
         _client,
         _config,

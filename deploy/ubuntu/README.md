@@ -2,6 +2,10 @@
 
 This private setup assumes Ubuntu 24.04, systemd, Python 3, and a Caddy gateway using host networking in an existing Compose directory. The service only listens on 127.0.0.1 port 8765. DoBooks on PC, phone and tablet can all stream from it. Clients since 0.8 share a position for each book revision across all paired devices. Use this as one person's library. Downloads, playback speed and appearance stay on each device. No Windows host needs to stay running.
 
+## Reading indexes in 0.24
+
+During snapshot creation the server builds a compressed text and timing index for each eligible edition. The authenticated catalog advertises its version, SHA-256 digest and size. Paired clients fetch it with GET /v1/books/{id}/{revision}/reading-index. The same access and revision checks apply as for the manifest. Search terms stay on the client. The index is disposable and rebuilt from the original package on restart. No extra service, database migration, gateway route or backup change is needed. Older readers continue using the original manifest. If the snapshot budget is too small for an additional index the server still offers the original manifest.
+
 ## 1 · Before installing
 
 Choose a dedicated DNS name such as `books.example.com` and point it at the gateway. Substitute the actual name in the commands below. Only publish an AAAA record if IPv6 reaches this gateway. Keep TCP 8765 closed externally. Use the gateway's existing HTTPS ports. Confirm this is the intended machine and that the service name, paths and local port are free before first installation.

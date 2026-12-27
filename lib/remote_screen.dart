@@ -301,7 +301,7 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
   Future<void> _removeServer(RemoteServerConfig server) async {
     if (!await _confirm(
       'Remove ${server.name}?',
-      'Only the connection and its saved catalog are removed. Downloaded books and reading positions are kept.',
+      'Removing this connection clears its search cache and ebook-only downloads. Complete books, notes and reading positions stay here.',
       'Remove server',
     )) {
       return;

@@ -678,7 +678,17 @@ class LibraryServer {
         await _method(response, 'GET, HEAD');
         return;
       }
-      if (parts.length == 5 && parts[4] == 'manifest') {
+      if (parts.length == 5 &&
+          parts[4] == 'reading-index' &&
+          book.readingDigest != null) {
+        await _file(
+          request,
+          book.readingIndex,
+          book.readingDigest!,
+          'application/octet-stream',
+          book.readingBytes,
+        );
+      } else if (parts.length == 5 && parts[4] == 'manifest') {
         await _file(
           request,
           book.manifest,

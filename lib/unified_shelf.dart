@@ -45,7 +45,13 @@ class ShelfItem {
   List<int>? durations;
   late final Future<File?> artwork = source == null || local != null
       ? Future.value()
-      : remote!.covers.load(source!.server, source!.entry);
+      : _artwork();
+  Future<File?> _artwork() async {
+    final src = source!;
+    final file = remote!.savedCover(src.server, src.entry);
+    if (file != null && await file.exists()) return file;
+    return remote!.covers.load(src.server, src.entry);
+  }
 
   ShelfItem({
     this.local,
@@ -90,6 +96,12 @@ class ShelfItem {
       source!.entry.detailsVersion != null &&
       (record.binding == null ||
           record.binding == DetailsStore.binding(source!));
+  bool get ebookOffline =>
+      source != null &&
+      !differentEdition &&
+      !ambiguous &&
+      (remote?.hasEbook(source!.server, source!.entry) ?? false);
+  bool get readableOffline => local != null || ebookOffline;
   bool get started => progress.track > 0 || progress.positionMs > 0;
   bool get atEnd =>
       durations != null &&
@@ -106,7 +118,11 @@ class ShelfItem {
     }
     if (ambiguous && source != null) return source!.server.name;
     if (source == null) return 'On device';
-    return local == null ? 'Stream' : 'Available offline';
+    return local != null
+        ? 'Available offline'
+        : ebookOffline
+        ? 'Ebook offline'
+        : 'Stream';
   }
 
   Set<String> get _matchKeys => <String>{
@@ -170,7 +186,7 @@ class ShelfItem {
         ShelfFilter.upNext => item.queued,
         ShelfFilter.finished => item.finished,
         ShelfFilter.inProgress => item.readingStatus == ReadingStatus.reading,
-        ShelfFilter.onDevice => item.local != null,
+        ShelfFilter.onDevice => item.readableOffline,
         ShelfFilter.online => item.source != null,
       };
       if (collection != null && !item.details.contains(collection)) {

@@ -31,7 +31,8 @@ class ShelfActivity extends StatelessWidget {
           : ActivityKind.combined;
       final target = log.target(kind);
       final now = DateTime.now(), ms = log.activityDay(DateTime.now(), kind);
-      final ready = books.where((b) => b.local != null).length;
+      final ready = books.where((b) => b.readableOffline).length;
+      final textOnly = books.any((b) => b.local == null && b.ebookOffline);
       final done = target > 0 && ms >= target * 60000;
       final large = MediaQuery.sizeOf(context).width >= 740;
       final ink = colors.primary;
@@ -142,7 +143,9 @@ class ShelfActivity extends StatelessWidget {
       );
       final offline = cell(
         title: 'Offline library',
-        caption: '$ready of ${books.length} ready',
+        caption: textOnly
+            ? '$ready of ${books.length} readable'
+            : '$ready of ${books.length} ready',
         leading: Icon(
           Icons.offline_pin_outlined,
           size: large ? 36 : 27,

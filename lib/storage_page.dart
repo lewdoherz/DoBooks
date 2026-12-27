@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'appearance.dart';
 import 'offline_rules.dart';
+import 'remote_library.dart';
 import 'unified_shelf.dart';
 
 class StoragePage extends StatefulWidget {
@@ -11,12 +12,14 @@ class StoragePage extends StatefulWidget {
   final AppearanceController appearance;
   final List<ShelfItem> books;
   final String? playing;
+  final RemoteLibrary? remote;
   const StoragePage({
     super.key,
     required this.storage,
     required this.appearance,
     required this.books,
     this.playing,
+    this.remote,
   });
   @override
   State<StoragePage> createState() => _StorageState();
@@ -25,6 +28,7 @@ class StoragePage extends StatefulWidget {
 class _StorageState extends State<StoragePage> {
   late final data = StorageSnapshot.scan(widget.storage.library, widget.books);
   bool saving = false;
+  late Future<int>? cache = widget.remote?.cacheSize();
   DeviceStorage get device => widget.storage;
   Future<void> change(Future<void> Function() work) async {
     if (saving) return;
@@ -47,7 +51,7 @@ class _StorageState extends State<StoragePage> {
   }
 
   Future<void> remove(ShelfItem b) async {
-    final answer = await showDialog<bool>(
+    final answer = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Remove this download?'),
@@ -59,15 +63,31 @@ class _StorageState extends State<StoragePage> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
+          if (widget.remote != null && b.source != null)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(ctx, 'audio'),
+              icon: const Icon(Icons.menu_book_rounded),
+              label: const Text('Remove audio, keep ebook'),
+            ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, 'full'),
             child: const Text('Remove download'),
           ),
         ],
       ),
     );
-    if (answer != true || !mounted) return;
+    if (answer == null || !mounted) return;
     await change(() async {
+      if ((answer == 'audio' || widget.remote?.keepEbooks == true) &&
+          b.source != null) {
+        final source = b.source!;
+        await widget.remote!.saveEbook(
+          source.server,
+          source.entry,
+          local: b.local,
+        );
+        if (!mounted) return;
+      }
       final ok = await device.release(
         b,
         () => mounted && widget.playing != b.id,
@@ -252,6 +272,46 @@ class _StorageState extends State<StoragePage> {
                                     '${stats.managed.length} verified downloads',
                                   ].join('  ·  '),
                                 ),
+                                if (widget.remote case final remote?) ...[
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    'Complete books  ·  ${formatBytes(used)}',
+                                  ),
+                                  Text(
+                                    'Offline ebooks  ·  ${formatBytes(remote.ebookBytes)}',
+                                  ),
+                                  FutureBuilder<int>(
+                                    future: cache,
+                                    builder: (ctx, snapshot) => Wrap(
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Search cache  ·  ${snapshot.hasData ? formatBytes(snapshot.data!) : "…"}',
+                                        ),
+                                        TextButton(
+                                          onPressed:
+                                              saving ||
+                                                  remote.activeStorage ||
+                                                  (snapshot.data ?? 0) == 0
+                                              ? null
+                                              : () => change(() async {
+                                                  await remote.cacheSize(
+                                                    clear: true,
+                                                  );
+                                                  cache = remote.cacheSize();
+                                                }),
+                                          child: const Text(
+                                            'Clear search cache',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Text(
+                                    'Search data rebuilds when connected. Offline ebooks are kept.',
+                                  ),
+                                ],
                                 if (!stats.complete)
                                   const Text(
                                     'Some folders could not be measured.',

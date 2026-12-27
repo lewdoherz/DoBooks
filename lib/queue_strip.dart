@@ -271,7 +271,8 @@ class CoverTile extends StatelessWidget {
 }
 
 class QueueRail extends StatelessWidget {
-  const QueueRail(this.strip, {super.key, this.activity});
+  const QueueRail(this.strip, {super.key, this.activity, this.notebook});
+  final Widget? notebook;
   final Widget? activity;
   final QueueStrip strip;
   @override
@@ -289,6 +290,13 @@ class QueueRail extends StatelessWidget {
       child: Column(
         children: [
           ?activity,
+          if (notebook != null &&
+              MediaQuery.sizeOf(context).height >= 825 &&
+              MediaQuery.textScalerOf(context).scale(14) <= 17)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+              child: notebook,
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 6, 2),
             child: Row(

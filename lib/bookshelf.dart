@@ -38,6 +38,8 @@ class _Availability extends StatelessWidget {
             conflict ||
             item.differentEdition
         ? Icons.sync_problem_rounded
+        : item.local == null && item.ebookOffline
+        ? Icons.menu_book_rounded
         : item.local == null
         ? Icons.cloud_outlined
         : item.source != null
@@ -423,18 +425,41 @@ class _BookTintState extends State<_BookTint> {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Color.alphaBlend(ink.withValues(alpha: .13), colors.surface),
+                Color.alphaBlend(ink.withValues(alpha: .18), colors.surface),
                 Color.alphaBlend(ink.withValues(alpha: .045), colors.surface),
                 colors.surfaceContainerLow,
               ],
-              stops: const [0, .68, 1],
+              stops: const [0, .76, 1],
             ),
           ),
-          child: widget.child,
+          child: CustomPaint(painter: _ShelfRings(ink), child: widget.child),
         );
       },
     );
   }
+}
+
+/// Fine concentric lines echo the progress ring without obscuring the cover.
+class _ShelfRings extends CustomPainter {
+  const _ShelfRings(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .8
+      ..color = color.withValues(alpha: .095);
+    final center = Offset(4, size.height * .44);
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (var i = 0; i < 10; i++) {
+      canvas.drawCircle(center, 70 + i * 10, pen);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ShelfRings old) => old.color != color;
 }
 
 /// Original jacket for editions that have no artwork. All dimensions use the
@@ -998,14 +1023,31 @@ class ContinueBook extends StatelessWidget {
                             ),
                           ),
                           child: Transform.rotate(
-                            angle: wide ? -.012 : -.026,
+                            angle: wide ? -.015 : -.020,
                             child: SizedBox(
                               width: compact
-                                  ? 76
+                                  ? 82
                                   : wide
-                                  ? 142
-                                  : 108,
-                              child: FittedBox(child: ShelfCover(book: book)),
+                                  ? 152
+                                  : active
+                                  ? 90
+                                  : 114,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(9),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: colors.shadow.withValues(
+                                        alpha: .23,
+                                      ),
+                                      offset: const Offset(1, 9),
+                                      blurRadius: 17,
+                                      spreadRadius: -5,
+                                    ),
+                                  ],
+                                ),
+                                child: FittedBox(child: ShelfCover(book: book)),
+                              ),
                             ),
                           ),
                         ),
@@ -1145,7 +1187,12 @@ class ContinueBook extends StatelessWidget {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 16),
+                    SizedBox(height: active ? 6 : 10),
+                    if (!active)
+                      Divider(
+                        color: colors.outlineVariant.withValues(alpha: .5),
+                        height: 14,
+                      ),
                     Wrap(
                       spacing: wide ? 9 : 5,
                       runSpacing: 8,
@@ -1205,13 +1252,13 @@ class ContinueBook extends StatelessWidget {
                                 ),
                               )
                             else
-                              IconButton.outlined(
+                              IconButton.filledTonal(
                                 tooltip: mode.label,
                                 icon: Icon(mode.icon, size: 19),
                                 onPressed: () => onMode!(mode),
                               ),
                         if (!wide && hasModes && preferred != null)
-                          IconButton.outlined(
+                          IconButton(
                             tooltip: 'Details',
                             onPressed: onDetails,
                             icon: const Icon(
@@ -1284,6 +1331,8 @@ class ContinueBook extends StatelessWidget {
           Text(
             book.differentEdition
                 ? 'Another edition uses this book ID on your device. Assign a separate ID before importing it.'
+                : book.ebookOffline
+                ? 'The ebook and its illustrations are here. Connect to listen or download the complete book.'
                 : 'Stream directly or download ${(book.source!.entry.packageBytes / 1048576).ceil()} MB to listen offline.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: colors.onSurfaceVariant,

@@ -66,7 +66,7 @@ class IndexedEdition {
   }
 }
 
-enum NoteKind { all, notes, highlights, ebook, audio }
+enum NoteKind { all, notes, highlights, ebook, audio, pinned, favorites }
 
 class NotebookEntry {
   NotebookEntry(this.edition, this.hit, {this.id, this.mark});
@@ -78,6 +78,8 @@ class NotebookEntry {
   String get note => mark?.note ?? '';
   DateTime? get created => PassageId.created(id ?? '');
   PassageInk get ink => PassageInk.ofId(id ?? '');
+  bool get pinned => PassageId.pinned(id ?? '');
+  bool get favorite => PassageId.favorite(id ?? '');
   bool get ebook => hit != null && PassageId.ebook(id ?? '');
   bool get highlight => mark != null && hit != null && !ebook;
   bool get timed => hit == null || edition.timed(hit!);
@@ -125,6 +127,8 @@ class NotebookEntry {
     }
     final matchesKind = switch (kind) {
       NoteKind.all => true,
+      NoteKind.pinned => pinned,
+      NoteKind.favorites => favorite,
       NoteKind.audio => hit == null,
       NoteKind.ebook => ebook,
       NoteKind.highlights => highlight,
@@ -224,10 +228,19 @@ class LibraryIndex {
     } catch (_) {
       /* An absent history never blocks a search. */
     }
-    final waiting = <Future<void>>[];
+    final waiting = <PassageStore>[];
+    // Show stored notes and searchable editions ahead of any network waits.
+    final cached = <ShelfItem>[], online = <ShelfItem>[];
+    for (final item in items.where((b) => b.local == null)) {
+      if (closed) return;
+      final src = item.source!;
+      final available = await item.remote!.cachedText(src.server, src.entry);
+      (available ? cached : online).add(item);
+    }
     for (final item in [
       ...items.where((i) => i.local != null),
-      ...items.where((i) => i.local == null),
+      ...cached,
+      ...online,
     ]) {
       if (closed) return;
       try {
@@ -265,11 +278,7 @@ class LibraryIndex {
         if (store != null) {
           store.addListener(changed);
           if (!same && store.status == PassageStatus.pending) {
-            waiting.add(store.sync());
-            if (waiting.length >= 3) {
-              await Future.wait(waiting);
-              waiting.clear();
-            }
+            waiting.add(store);
           }
         }
       } catch (_) {
@@ -278,7 +287,9 @@ class LibraryIndex {
       if (!closed) changed();
       await Future<void>.delayed(Duration.zero);
     }
-    await Future.wait(waiting);
+    for (int i = 0; !closed && i < waiting.length; i += 3) {
+      await Future.wait(waiting.skip(i).take(3).map((s) => s.sync()));
+    }
   }
 
   Iterable<NotebookEntry> find(
