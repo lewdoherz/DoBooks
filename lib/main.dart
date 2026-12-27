@@ -21,6 +21,7 @@ import 'bookshelf.dart';
 import 'book_details.dart';
 import 'book_page.dart';
 import 'editions.dart';
+import 'linked_preparation.dart';
 import 'editions_page.dart';
 import 'catalog_search.dart';
 import 'catalog_page.dart';
@@ -35,6 +36,8 @@ import 'transfers_page.dart';
 import 'standalone.dart';
 import 'library.dart';
 import 'library_review.dart';
+import 'metadata_page.dart';
+import 'automatic_metadata.dart';
 import 'listening.dart';
 import 'listening_panel.dart';
 import 'offline_library.dart';
@@ -216,9 +219,39 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (mounted) unawaited(_sync());
   }
 
+  late final AutomaticMetadata _enrichment = AutomaticMetadata(
+    _shelf,
+    idle: () =>
+        mounted &&
+        _foreground &&
+        !_busy &&
+        !_transfer &&
+        !_batch &&
+        !_managing &&
+        !_imports.working &&
+        _importRefresh?.isActive != true,
+    save: (change) async {
+      await _shelf.saveImportedDetails(
+        change.book,
+        change.before,
+        change.after,
+      );
+      _changed();
+    },
+  );
+  late final _lookupReady = _enrichment.load();
+  void _newBook(String id) {
+    unawaited(
+      _lookupReady.then((_) {
+        if (mounted) _enrichment.added(id);
+      }),
+    );
+  }
+
   late final _imports = ImportQueue(
     widget.library,
     onImported: _importsChanged,
+    onNewBook: _newBook,
     publish: _transfers.enqueueInstalled,
   );
   Timer? _importRefresh;
@@ -305,6 +338,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     _timer?.cancel();
     _importRefresh?.cancel();
     _remote?.removeListener(_changed);
+    _enrichment.dispose();
     _imports.dispose();
     _uploadRefresh?.cancel();
     _transfers.dispose();
@@ -330,6 +364,8 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Future<void> _initialize() async {
     if (widget.initialPackage != null) {
+      await _refresh();
+      if (!mounted) return;
       await _import(() => widget.library.importPackage(widget.initialPackage!));
     } else {
       await _refresh();
@@ -908,6 +944,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _import(
     Future<ReaderBook> Function() operation, {
     String? prepared,
+    LinkedPreparation? linked,
   }) async {
     setState(() {
       _busy = true;
@@ -918,7 +955,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     try {
       await _shelf.suspend();
       imported = await operation();
-      if (prepared != null && mounted) await _publish(imported);
+      if (prepared != null && linked == null && mounted) {
+        await _publish(imported);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -929,6 +968,24 @@ class _LibraryScreenState extends State<LibraryScreen>
       final match = _shelf.items
           .where((s) => s.local != null && s.id == imported!.id)
           .firstOrNull;
+      if (linked != null) {
+        if (match == null || existing.contains(imported.id)) {
+          _message('Check the imported edition on your shelf before linking.');
+          return;
+        }
+        await _organize(() async {
+          await linked.attach(_shelf, match);
+          if (mounted) {
+            setState(() => _selected = match.key);
+            _message('Read & Listen edition added and linked.');
+            await _publish(imported!);
+          }
+        });
+        return;
+      }
+      if (match != null && !existing.contains(imported.id)) {
+        _newBook(imported.id);
+      }
       if (match != null && existing.contains(imported.id)) {
         _message('Already on this device. Opening your existing copy.');
       } else if (match != null && match.similar(_shelf.items).isNotEmpty) {
@@ -1759,6 +1816,34 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  Future<void> _metadataPage(Set<String> keys) async {
+    await _lookupReady;
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (page) => MetadataPage(
+          _shelf,
+          initial: keys,
+          player: _playerForPage(page),
+          automatic: _enrichment.enabled,
+          setAutomatic: _enrichment.enable,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _metadata() async {
+    final ids = Set.of(_selectedUploads);
+    if (_pickingBooks) setState(_endSelection);
+    await _organize(
+      () => _metadataPage({
+        for (final b in _shelf.items)
+          if (b.local != null && ids.contains(b.id)) b.key,
+      }),
+    );
+  }
+
   Future<void> _reviewLibrary() async {
     ReviewTarget? result;
     await _organize(() async {
@@ -1766,8 +1851,11 @@ class _LibraryScreenState extends State<LibraryScreen>
       result = await Navigator.push<ReviewTarget>(
         context,
         MaterialPageRoute(
-          builder: (page) =>
-              LibraryReviewPage(review, player: _playerForPage(page)),
+          builder: (page) => LibraryReviewPage(
+            review,
+            editMetadata: _metadataPage,
+            player: _playerForPage(page),
+          ),
         ),
       );
     });
@@ -1781,6 +1869,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _editions(ShelfItem initial) async {
+    (LinkedPreparation, String)? prepared;
     ShelfItem? choice;
     await _organize(() async {
       final item = _shelf.live(initial);
@@ -1793,12 +1882,23 @@ class _LibraryScreenState extends State<LibraryScreen>
           builder: (page) => EditionsPage(
             model: Editions(_shelf),
             initial: item,
+            onPrepared: Platform.isWindows && !_mini
+                ? (pair, output) => prepared = (pair, output)
+                : null,
             playing: _session?.item.id,
             player: _playerForPage(page),
           ),
         ),
       );
     });
+    if (prepared case (final pair, final output) when mounted) {
+      await _import(
+        () => widget.library.importPackage(output),
+        prepared: output,
+        linked: pair,
+      );
+      return;
+    }
     final book = choice;
     if (!mounted || book == null) return;
     setState(() => _selected = book.key);
@@ -2240,6 +2340,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                     tooltip: 'Select books to upload',
                     onPressed: () => setState(() => _selectCovers = true),
                     icon: const Icon(Icons.checklist_rounded),
+                  ),
+                if (desk && _coverDesk && !_pickingBooks)
+                  IconButton(
+                    tooltip: 'Metadata & covers',
+                    onPressed: _locked ? null : _metadata,
+                    icon: const Icon(Icons.collections_outlined),
                   ),
                 if (desk && _coverDesk)
                   IconButton(
@@ -2776,6 +2882,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
         actions: [
           if (_pickingBooks) ...[
+            IconButton(
+              tooltip: 'Edit selected covers',
+              icon: const Icon(Icons.collections_outlined),
+              onPressed: _locked || _selectedUploads.isEmpty ? null : _metadata,
+            ),
             TextButton.icon(
               onPressed: _selectedUploads.isEmpty ? null : _showTransfers,
               icon: const Icon(Icons.cloud_upload_outlined),
@@ -2788,216 +2899,234 @@ class _LibraryScreenState extends State<LibraryScreen>
             ),
           ] else if (_shelf.items.isNotEmpty)
             ...actions,
-          IconButton(
-            tooltip: 'Appearance',
-            onPressed: () => showAppearancePanel(context, widget.appearance),
-            icon: const Text(
-              'Aa',
-              style: TextStyle(
-                fontFamily: 'ReaderSerif',
-                fontSize: 20,
-                letterSpacing: -.7,
+          if (!_pickingBooks)
+            IconButton(
+              tooltip: 'Appearance',
+              onPressed: () => showAppearancePanel(context, widget.appearance),
+              icon: const Text(
+                'Aa',
+                style: TextStyle(
+                  fontFamily: 'ReaderSerif',
+                  fontSize: 20,
+                  letterSpacing: -.7,
+                ),
               ),
             ),
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'Library tools',
-            onSelected: (action) {
-              if (action == 'upload-standalone' && _uploadTo != null) {
-                _setUploadTarget(_uploadTo!, standalone: !_includeStandalone);
-                return;
-              }
-              if (action.startsWith('publish:')) {
-                _setUploadTarget(action.substring(8));
-                return;
-              }
-              switch (action) {
-                case 'review-library':
-                  unawaited(_reviewLibrary());
-                case 'editions':
-                  if (current != null) unawaited(_editions(current));
-                case 'transfers':
-                  unawaited(_showTransfers());
-                case 'imports':
-                  unawaited(_showImports());
-                case 'discover':
-                case 'notebook':
-                  unawaited(_discover(action == 'notebook'));
-                case 'save':
-                case 'restore':
-                case 'export':
-                  _backup(action);
-                case 'offline':
-                  unawaited(_offlineLibrary());
-                case 'activity':
-                  unawaited(showActivity(context, _listening, _shelf.items));
-                case 'listening':
-                  unawaited(showListening(context, _listening, _shelf.items));
-                case 'host':
-                  _hostLibrary();
-                case 'prepare':
-                  _prepare();
-                case 'about':
-                  showLicensePage(
-                    context: context,
-                    applicationName: appName,
-                    applicationVersion: appVersion,
-                  );
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'review-library',
-                enabled: !_locked && _shelf.items.isNotEmpty,
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.fact_check_outlined),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Library review')),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'editions',
-                enabled: current != null && !_locked,
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.link_rounded),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Editions')),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'transfers',
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.swap_vert_rounded),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Transfers')),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'imports',
-                enabled: !_locked,
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.playlist_add_rounded),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Imports')),
-                  ],
-                ),
-              ),
-              if (_shelf.items.isNotEmpty) ...[
+          if (!_pickingBooks)
+            PopupMenuButton<String>(
+              tooltip: 'Library tools',
+              onSelected: (action) {
+                if (action == 'upload-standalone' && _uploadTo != null) {
+                  _setUploadTarget(_uploadTo!, standalone: !_includeStandalone);
+                  return;
+                }
+                if (action.startsWith('publish:')) {
+                  _setUploadTarget(action.substring(8));
+                  return;
+                }
+                switch (action) {
+                  case 'metadata':
+                    unawaited(_metadata());
+                  case 'review-library':
+                    unawaited(_reviewLibrary());
+                  case 'editions':
+                    if (current != null) unawaited(_editions(current));
+                  case 'transfers':
+                    unawaited(_showTransfers());
+                  case 'imports':
+                    unawaited(_showImports());
+                  case 'discover':
+                  case 'notebook':
+                    unawaited(_discover(action == 'notebook'));
+                  case 'save':
+                  case 'restore':
+                  case 'export':
+                    _backup(action);
+                  case 'offline':
+                    unawaited(_offlineLibrary());
+                  case 'activity':
+                    unawaited(showActivity(context, _listening, _shelf.items));
+                  case 'listening':
+                    unawaited(showListening(context, _listening, _shelf.items));
+                  case 'host':
+                    _hostLibrary();
+                  case 'prepare':
+                    _prepare();
+                  case 'about':
+                    showLicensePage(
+                      context: context,
+                      applicationName: appName,
+                      applicationVersion: appVersion,
+                    );
+                }
+              },
+              itemBuilder: (context) => [
                 PopupMenuItem(
-                  value: 'discover',
-                  enabled: _canRead,
-                  child: const Text('Search inside all books'),
-                ),
-                PopupMenuItem(
-                  value: 'notebook',
-                  enabled: _canRead,
-                  child: const Text('Open Notebook'),
-                ),
-              ],
-              PopupMenuItem(
-                value: 'activity',
-                enabled: !_locked,
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.insights_rounded),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Activity')),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'listening',
-                enabled: !_locked,
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.bar_chart_rounded),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Listening statistics')),
-                  ],
-                ),
-              ),
-              if (_shelf.items.isNotEmpty)
-                PopupMenuItem(
-                  value: 'offline',
-                  enabled: _canManageQueue,
+                  value: 'review-library',
+                  enabled: !_locked && _shelf.items.isNotEmpty,
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.offline_pin_outlined),
+                      Icon(Icons.fact_check_outlined),
                       SizedBox(width: 10),
-                      Flexible(child: Text('Offline library')),
+                      Flexible(child: Text('Library review')),
                     ],
                   ),
                 ),
-              if (Platform.isWindows)
                 PopupMenuItem(
-                  value: 'prepare',
+                  value: 'metadata',
                   enabled: !_locked,
-                  child: const Text('Prepare on this PC'),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.collections_outlined),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Metadata & covers')),
+                    ],
+                  ),
                 ),
-              if (Platform.isWindows && _remote != null) ...[
-                for (final server in _remote!.servers.where(_remote!.canUpload))
-                  CheckedPopupMenuItem(
-                    value: 'publish:${server.id}',
-                    checked: _uploadTo == server.id,
-                    enabled: !_locked,
-                    child: Text('Upload new preparations to ${server.name}'),
+                PopupMenuItem(
+                  value: 'editions',
+                  enabled: current != null && !_locked,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.link_rounded),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Editions')),
+                    ],
                   ),
-                if (_uploadTo != null)
-                  CheckedPopupMenuItem(
-                    value: 'upload-standalone',
-                    checked: _includeStandalone,
-                    enabled: !_locked,
-                    child: const Text('Include standalone imports'),
+                ),
+                PopupMenuItem(
+                  value: 'transfers',
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.swap_vert_rounded),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Transfers')),
+                    ],
                   ),
-                if (_uploadTo != null)
+                ),
+                PopupMenuItem(
+                  value: 'imports',
+                  enabled: !_locked,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.playlist_add_rounded),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Imports')),
+                    ],
+                  ),
+                ),
+                if (_shelf.items.isNotEmpty) ...[
                   PopupMenuItem(
-                    value: 'publish:',
-                    enabled: !_locked,
-                    child: const Text('Turn off automatic uploads'),
+                    value: 'discover',
+                    enabled: _canRead,
+                    child: const Text('Search inside all books'),
                   ),
-              ],
-              PopupMenuItem(
-                value: 'save',
-                enabled: !_locked,
-                child: const Text('Back up reading data'),
-              ),
-              PopupMenuItem(
-                value: 'restore',
-                enabled: !_locked && !_mini,
-                child: const Text('Restore reading data'),
-              ),
-              if (Platform.isWindows)
+                  PopupMenuItem(
+                    value: 'notebook',
+                    enabled: _canRead,
+                    child: const Text('Open Notebook'),
+                  ),
+                ],
                 PopupMenuItem(
-                  value: 'export',
-                  enabled: !_locked && _books.isNotEmpty,
-                  child: const Text('Export books and reading data'),
-                ),
-              if (widget.serverScreenBuilder != null)
-                PopupMenuItem(
-                  value: 'host',
+                  value: 'activity',
                   enabled: !_locked,
-                  child: const Text('Host on this PC'),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.insights_rounded),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Activity')),
+                    ],
+                  ),
                 ),
-              const PopupMenuItem(
-                value: 'about',
-                child: Text('About $appName'),
-              ),
-            ],
-          ),
+                PopupMenuItem(
+                  value: 'listening',
+                  enabled: !_locked,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.bar_chart_rounded),
+                      SizedBox(width: 10),
+                      Flexible(child: Text('Listening statistics')),
+                    ],
+                  ),
+                ),
+                if (_shelf.items.isNotEmpty)
+                  PopupMenuItem(
+                    value: 'offline',
+                    enabled: _canManageQueue,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.offline_pin_outlined),
+                        SizedBox(width: 10),
+                        Flexible(child: Text('Offline library')),
+                      ],
+                    ),
+                  ),
+                if (Platform.isWindows)
+                  PopupMenuItem(
+                    value: 'prepare',
+                    enabled: !_locked,
+                    child: const Text('Prepare on this PC'),
+                  ),
+                if (Platform.isWindows && _remote != null) ...[
+                  for (final server in _remote!.servers.where(
+                    _remote!.canUpload,
+                  ))
+                    CheckedPopupMenuItem(
+                      value: 'publish:${server.id}',
+                      checked: _uploadTo == server.id,
+                      enabled: !_locked,
+                      child: Text('Upload new preparations to ${server.name}'),
+                    ),
+                  if (_uploadTo != null)
+                    CheckedPopupMenuItem(
+                      value: 'upload-standalone',
+                      checked: _includeStandalone,
+                      enabled: !_locked,
+                      child: const Text('Include standalone imports'),
+                    ),
+                  if (_uploadTo != null)
+                    PopupMenuItem(
+                      value: 'publish:',
+                      enabled: !_locked,
+                      child: const Text('Turn off automatic uploads'),
+                    ),
+                ],
+                PopupMenuItem(
+                  value: 'save',
+                  enabled: !_locked,
+                  child: const Text('Back up reading data'),
+                ),
+                PopupMenuItem(
+                  value: 'restore',
+                  enabled: !_locked && !_mini,
+                  child: const Text('Restore reading data'),
+                ),
+                if (Platform.isWindows)
+                  PopupMenuItem(
+                    value: 'export',
+                    enabled: !_locked && _books.isNotEmpty,
+                    child: const Text('Export books and reading data'),
+                  ),
+                if (widget.serverScreenBuilder != null)
+                  PopupMenuItem(
+                    value: 'host',
+                    enabled: !_locked,
+                    child: const Text('Host on this PC'),
+                  ),
+                const PopupMenuItem(
+                  value: 'about',
+                  child: Text('About $appName'),
+                ),
+              ],
+            ),
         ],
       ),
       body: SafeArea(

@@ -15,6 +15,7 @@ from alignment import align
 from fast_alignment import align_fast
 from hybrid import fill_gaps
 from epub import read_epub
+from linked_book import load_linked, linked_track
 from cuda_runtime import configure_windows_cuda
 from timing import frame_levels, refine_times
 from mp3_seek import write_audio
@@ -309,8 +310,13 @@ def prepare(request_path: Path):
         raise PreparationError("Unknown preparation engine")
     if engine == "fast" and request.get("transcript"):
         raise PreparationError("Use Precision with supplied transcript timing")
-    progress("Reading EPUB spine and semantic formatting", 0.02)
-    ebook = read_epub(ebook_path)
+    sources = []
+    if "linked" in request:
+        progress("Checking linked editions and illustrations", 0.02)
+        ebook, sources = load_linked(ebook_path, audio, request["linked"])
+    else:
+        progress("Reading EPUB spine and semantic formatting", 0.02)
+        ebook = read_epub(ebook_path)
     durations = []
     for index, path in enumerate(audio):
         progress(f"Reading audio duration {index + 1}/{len(audio)}", 0.05 + 0.08 * index / len(audio))
@@ -348,7 +354,8 @@ def prepare(request_path: Path):
         extension = path.suffix.lower()
         if not extension or not extension[1:].isascii() or not extension[1:].isalnum() or len(extension) > 12:
             raise PreparationError(f"Audio filename needs a simple extension: {path.name}")
-        tracks.append({"path": f"audio/{index:03d}{extension}", "title": path.stem, "durationMs": duration})
+        labels = linked_track(sources[index], duration) if sources else {"title": path.stem}
+        tracks.append({"path": f"audio/{index:03d}{extension}", **labels, "durationMs": duration})
     book = {"schemaVersion": 1, "id": str(uuid.uuid4()), "title": ebook.title, "author": ebook.author,
             "blocks": ebook.blocks, "tracks": tracks, "cues": cues, "alignment": alignment}
     progress("Packaging portable book and original audio", 0.92)

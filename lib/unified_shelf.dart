@@ -493,6 +493,29 @@ class UnifiedShelf {
     return item.detailsKey = editionKey(item.id, manifest);
   }
 
+  /// Serialize background enrichment with position writes. A refresh or an
+  /// editor opening the shelf waits for pending writes through suspend().
+  Future<void> saveImportedDetails(
+    ShelfItem book,
+    BookDetails before,
+    BookDetails next,
+  ) => _mutate(() async {
+    final current = live(book);
+    if (current == null ||
+        current.local == null ||
+        current.local != book.local ||
+        current.ambiguous ||
+        current.differentEdition ||
+        current.detailsConflict != null ||
+        current.detailsError ||
+        !current.details.same(before) ||
+        current.syncDetails &&
+            current.source!.entry.detailsVersion != current.record.version) {
+      return;
+    }
+    await saveDetails(current, next);
+  });
+
   Future<void> saveDetails(
     ShelfItem item,
     BookDetails next, {

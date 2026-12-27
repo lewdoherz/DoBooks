@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.29.0 Preview** adds [library review](#library-review), improved edition suggestions and adjustable [page turns](#page-turns). It includes [linked editions](#linked-editions) and the reader updates from 0.28.0. See the [0.29.0 notes](RELEASE_0.29.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.30.0 Preview** adds [automatic metadata and bulk covers](#metadata-and-covers) and [synchronized editions from linked books](#prepare-linked-books). It includes [library review](#library-review) and [page turns](#page-turns) from 0.29.0. See the [0.30.0 notes](RELEASE_0.30.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.29.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.30.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -44,7 +44,7 @@ Select **Details** beside the reading button or below a book’s cover. On the r
 
 **Find online** runs a search on [Open Library](https://openlibrary.org/) using the displayed title and author. Select a different result or change either search field and try again. The publication year and edition count help distinguish results. Check the title and author you want to save. Tap a cover to select it, or use **More covers** to explore additional designs. Press **Apply selection** to save. You can keep an existing title or cover independently. Use **Edit book details** to reset the text or restore the original artwork.
 
-**Automatic lookup** is off by default. Turn it on inside the details page to search whenever you open a book’s details on this device. Enabling it also searches the current book if the search panel is closed. The [Search API](https://openlibrary.org/dev/docs/api/search) receives the search title and author. Requests for works and [cover art](https://openlibrary.org/dev/docs/api/covers) use public record or image IDs and may load images from the Internet Archive. The app keeps a short-lived in-memory cache and stores selected artwork locally. It never sends book files, notes, listening positions or library credentials to the catalog provider. Accepted edits use normal book detail sync. Looking up a book does not modify it.
+**Automatic lookup** is off by default. Turn it on inside the details page to search whenever you open a book’s details on this device. Enabling it also searches the current book if the search panel is closed. The [Search API](https://openlibrary.org/dev/docs/api/search) receives the search title and author. Requests for works and [cover art](https://openlibrary.org/dev/docs/api/covers) use public record or image IDs and may load images from the Internet Archive. The app keeps a short-lived in-memory cache and stores selected artwork locally. It never sends book files, notes, listening positions or library credentials to the catalog provider. Accepted edits use normal book detail sync. The search inside Details only saves your selection when you apply it.
 
 ## Possible duplicates
 
@@ -91,7 +91,24 @@ Open **Library tools → Library review** or select the checklist beside **My li
 - **Check sync** flags conflicting details, status, audio saves or edition identities. Check the edition before resolving differences.
 - **Linked** shows the individual members of groups available on this device, including members without outstanding issues.
 
-The review runs locally. Online metadata lookup follows your separate lookup preference in Details.
+The review runs locally. Choose **Edit metadata & covers** to start with the displayed editions selected.
+
+## Metadata and covers
+
+Open **Library tools → Metadata & covers**. On the Reading desk you can also select installed books in **Browse covers** and use **Edit selected covers**. Search by title, author or ID and choose **Select shown**. Selection carries across filters. **Clear all** starts over. On phones and smaller tablets the extra actions are under **Cover tools** (⋯).
+
+- **Fill from linked editions** works locally. It checks the linked authors, series and volume numbers, and custom artwork. If the linked copies disagree on a field, that field is skipped. An edited blank author is preserved.
+- **Find missing** checks linked editions first and then Open Library for a missing author or jacket. The catalog must return one exact title match after case and punctuation are normalized. A known author must match too. Ambiguous and truncated result sets are skipped. Use **Details → Find online** to choose among other results.
+- **Match cover files** accepts multiple images. Use a book ID, title, **title – author** or **author – title** as the filename before the extension. If two editions have the same title, select one or use the ID. Multiple files aimed at one edition are skipped. Select one edition to **Choose one cover** with any filename.
+- **Find replacement covers** asks Open Library for new artwork, even when a book already has a cover. **Restore original covers** clears custom artwork to show the embedded image or the illustrated jacket again.
+
+Review the proposed changes. Deselect any items you want to skip, then choose **Apply**. **Undo last batch** is available while this page stays open. Changed or conflicting editions are skipped for review. Saved details use the existing library sync. Cover files are converted to bounded PNG thumbnails, and original files are left alone.
+
+### Automatic lookup on import
+
+Enable this separately in **Metadata & covers** under **Lookup & cover options** on narrow screens. It starts off on every device. New single imports, bulk imports and watched folders can fill missing authors and covers in the background. The same exact-match checks apply. Existing authors, custom covers and embedded illustrations are protected. Opening the shelf, reimporting an installed book or downloading a VPS title does not request enrichment. This preference is independent of **Automatic lookup** inside Details.
+
+The online actions send titles and available author names to Open Library and request images by cover ID. Automatic work is best effort while DoBooks is running. After an interruption or network failure use **Find missing** to try again. Turn the setting off to stop queued lookups.
 
 ## Linked editions
 
@@ -102,7 +119,15 @@ The review runs locally. Online metadata lookup follows your separate lookup pre
 
 **Copy reading position** looks for the same paragraph, allowing for differences in whitespace and preceding material. Repeated text requires a unique match using a neighboring paragraph. **Copy listening position** checks track count, titles on multi-track recordings and durations within one second per track. Duration checks cannot identify a narrator or distinguish all cuts. Verify the recording before accepting. The preview shows the old and new positions. Copying updates only the selected position on the destination. Close an active mini-player for either edition first.
 
-Linking keeps each format independent. Use Windows preparation with your original EPUB and recording for synchronized word highlighting. Link the resulting **Read & Listen** edition, then copy the reading and listening positions separately. [Library sync](REMOTE_LIBRARY.md#book-details-and-collections) shares links when both devices have matching editions.
+Linking keeps each format independent. The new [preparation workflow](#prepare-linked-books) can create a synchronized edition from two linked formats. [Library sync](REMOTE_LIBRARY.md#book-details-and-collections) shares links when both devices have matching editions.
+
+## Prepare linked books
+
+1. On Windows, install a standalone ebook and its matching standalone audiobook in full. Close the mini-player. Open **Editions** and link the pair. Resolve any outstanding details conflicts first.
+2. Choose **Prepare Read & Listen**. If several installed ebooks or narrations qualify, pick the two sources. Check the track list and use matching, unabridged material. Choose your preparation mode and language and save the new portable `.abook` outside any watched folder.
+3. Choose **Import and link** to put the new edition on the shelf. It inherits the ebook title, the available author, series and custom jacket, and the audiobook narrator. The installed text, inline formatting, illustrations, ordered track names and embedded audio chapters carry over. The output gets a new identity. If an automatic upload target is configured, the new linked edition follows that preference.
+
+The originals keep their independent positions, notes and bookmarks. Use the position copy actions above if desired. To read on Android, upload the new edition or transfer its package. The original EPUB and audio file workflow is still available in **Add books**.
 
 ## Transfers
 
@@ -337,9 +362,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.29.0/DoBooks-0.29.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.30.0/DoBooks-0.30.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.29.0/DoBooks-Preview-0.29.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.30.0/DoBooks-Preview-0.30.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

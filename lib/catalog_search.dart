@@ -71,10 +71,14 @@ class LookupSetting {
   final File file;
   LookupSetting(Directory root)
     : file = File('${root.parent.path}/open-library-lookup');
+  LookupSetting.imports(Directory root)
+    : file = File('${root.parent.path}/open-library-imports');
   Future<bool> read() async {
     try {
       return await file.exists() && await file.readAsString() == 'on';
     } on FileSystemException {
+      return false;
+    } on FormatException {
       return false;
     }
   }
@@ -206,15 +210,36 @@ class OpenLibrary {
     throw unavailable;
   }
 
+  Future<Map<String, dynamic>> _search(String title, String author) =>
+      _json('/search.json', {
+        'title': title.trim(),
+        if (author.trim().isNotEmpty) 'author': author.trim(),
+        'fields':
+            'key,title,author_name,first_publish_year,cover_i,edition_count',
+        'limit': '6',
+      });
+
+  /// Automatic suggestions need one exact match across a complete result.
+  /// The normal search can still show partial or fuzzy results for review.
+  Future<CatalogWork?> exact(String title, String author) async {
+    if (bookNameKey(title, author) == null ||
+        title.length > 512 ||
+        author.length > 512) {
+      return null;
+    }
+    final data = await _search(title, author);
+    final works = CatalogWork.parse(data);
+    if ((data['numFound'] ?? data['num_found']) != works.length ||
+        data['numFoundExact'] == false) {
+      return null;
+    }
+    final hits = works.where((work) => work.matches(title, author)).toList();
+    return hits.length == 1 ? hits.single : null;
+  }
+
   Future<List<CatalogWork>> search(String title, String author) async {
     if (title.trim().isEmpty) return [];
-    final data = await _json('/search.json', {
-      'title': title.trim(),
-      if (author.trim().isNotEmpty) 'author': author.trim(),
-      'fields':
-          'key,title,author_name,first_publish_year,cover_i,edition_count',
-      'limit': '6',
-    });
+    final data = await _search(title, author);
     final works = CatalogWork.parse(data);
     return [
       ...works.where((w) => w.matches(title, author)),

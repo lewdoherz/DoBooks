@@ -76,6 +76,7 @@ Future<void> _check(List<ImportFile> files) => Isolate.run(() {
 class ImportQueue extends ChangeNotifier {
   final BookLibrary library;
   final VoidCallback? onImported;
+  final ValueChanged<String>? onNewBook;
   final Future<void> Function(String key, String id)? publish;
   final Map<String, String> publishing = {};
   final List<ImportJob> jobs = [];
@@ -100,6 +101,7 @@ class ImportQueue extends ChangeNotifier {
   ImportQueue(
     this.library, {
     this.onImported,
+    this.onNewBook,
     this.publish,
     this.quiet = const Duration(seconds: 15),
     DateTime Function()? clock,
@@ -576,6 +578,7 @@ class ImportQueue extends ChangeNotifier {
             }
             job.bookId = book.id;
             job.duplicate = !existing.add(book.id);
+            if (!job.duplicate && !stopped()) onNewBook?.call(book.id);
             job.group = ImportGroup(files, book.title);
             completed++;
             // Write the local installation receipt before handing it to the upload queue.

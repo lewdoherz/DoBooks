@@ -12,6 +12,7 @@ void main() {
   late Directory tmp, sources;
   late BookLibrary library;
   late ImportQueue q;
+  final additions = <String>[];
   late DateTime now;
   late File a, b;
   Future<File> track(String name) async {
@@ -37,11 +38,12 @@ void main() {
 
   Future<void> restart() async {
     q.dispose();
-    q = ImportQueue(library, clock: () => now);
+    q = ImportQueue(library, clock: () => now, onNewBook: additions.add);
     await q.load(automatic: false);
   }
 
   setUp(() async {
+    additions.clear();
     now = DateTime.utc(2026);
     tmp = await Directory.systemTemp.createTemp('queue-');
     sources = await Directory(p.join(tmp.path, 'in')).create();
@@ -127,6 +129,7 @@ void main() {
     await q.approveReady();
     await settle();
     expect(q.jobs.last.duplicate, isTrue);
+    expect(additions, [(await library.books()).single.id]);
     expect(await library.books(), hasLength(1));
     await q.cancel(q.jobs.first);
     await q.clearFinished();

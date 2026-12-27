@@ -10,11 +10,18 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'preparation_models.dart';
+import 'linked_preparation.dart';
 
 class PreparationScreen extends StatefulWidget {
+  final LinkedPreparation? linked;
   final String? ebook;
   final List<String> recordings;
-  const PreparationScreen({super.key, this.ebook, this.recordings = const []});
+  const PreparationScreen({
+    super.key,
+    this.linked,
+    this.ebook,
+    this.recordings = const [],
+  });
   @override
   State<PreparationScreen> createState() => _PreparationScreenState();
 }
@@ -42,8 +49,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
   @override
   void initState() {
     super.initState();
-    _ebook = widget.ebook;
-    _audio.addAll(widget.recordings);
+    _ebook = widget.linked?.ebook ?? widget.ebook;
+    _audio.addAll(widget.linked?.recordings ?? widget.recordings);
     _initialize();
   }
 
@@ -174,7 +181,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
           dialogTitle: 'Choose folder for the portable reading book',
         );
         if (folder == null || !mounted) return;
-        final stem = p.basenameWithoutExtension(_ebook!);
+        final stem =
+            widget.linked?.filename ?? p.basenameWithoutExtension(_ebook!);
         final name = switch (_engine) {
           'fast' => '$stem (Fast)',
           'hybrid' => '$stem (Hybrid)',
@@ -229,6 +237,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
           jsonEncode({
             'ebook': _ebook,
             'audio': _audio,
+            if (widget.linked case final pair?) 'linked': pair.request,
             'output': output,
             'engine': _engine,
             'language': language,
@@ -351,67 +360,99 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Choose an EPUB and its matching audiobook. All three modes work locally and preserve the original ebook text and formatting.',
-              ),
-              const SizedBox(height: 24),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _pickEbook,
-                    icon: const Icon(Icons.menu_book),
-                    label: const Text('Choose EPUB'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _pickAudio,
-                    icon: const Icon(Icons.library_music),
-                    label: const Text('Add audio files'),
-                  ),
-                ],
-              ),
-              if (_ebook != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(_ebook!),
+              if (widget.linked case final pair?) ...[
+                Text(
+                  'Make a new synchronized edition. Both originals, notes and positions stay separate. Choose matching, unabridged recordings for the best timing.',
                 ),
-              if (_audio.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('Audio order — adjust before preparing'),
-                for (var index = 0; index < _audio.length; index++)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Text('${index + 1}'),
-                    title: Text(p.basename(_audio[index])),
-                    subtitle: Text(
-                      _audio[index],
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Move earlier',
-                          onPressed: _busy || index == 0
-                              ? null
-                              : () => setState(() {
-                                  final value = _audio.removeAt(index);
-                                  _audio.insert(index - 1, value);
-                                }),
-                          icon: const Icon(Icons.arrow_upward),
-                        ),
-                        IconButton(
-                          tooltip: 'Remove audio',
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() => _audio.removeAt(index)),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.menu_book),
+                  title: Text(pair.text.title),
+                  subtitle: Text(pair.author),
+                ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.headphones),
+                  title: Text(pair.sound.title),
+                  subtitle: Text(
+                    [
+                      if (pair.sound.details.narrator.isNotEmpty)
+                        pair.sound.details.narrator,
+                      '${_audio.length} recordings in playback order',
+                    ].join(' · '),
                   ),
+                  children: [
+                    for (final (index, track)
+                        in pair.sound.local!.tracks.indexed)
+                      ListTile(
+                        leading: Text('${index + 1}'),
+                        title: Text(track.title),
+                      ),
+                  ],
+                ),
+              ] else ...[
+                const Text(
+                  'Choose an EPUB and its matching audiobook. All three modes work locally and preserve the original ebook text and formatting.',
+                ),
+                const SizedBox(height: 24),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _pickEbook,
+                      icon: const Icon(Icons.menu_book),
+                      label: const Text('Choose EPUB'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _pickAudio,
+                      icon: const Icon(Icons.library_music),
+                      label: const Text('Add audio files'),
+                    ),
+                  ],
+                ),
+                if (_ebook != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(_ebook!),
+                  ),
+                if (_audio.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('Audio order — adjust before preparing'),
+                  for (var index = 0; index < _audio.length; index++)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Text('${index + 1}'),
+                      title: Text(p.basename(_audio[index])),
+                      subtitle: Text(
+                        _audio[index],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Move earlier',
+                            onPressed: _busy || index == 0
+                                ? null
+                                : () => setState(() {
+                                    final value = _audio.removeAt(index);
+                                    _audio.insert(index - 1, value);
+                                  }),
+                            icon: const Icon(Icons.arrow_upward),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove audio',
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() => _audio.removeAt(index)),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ],
               const Divider(height: 40),
               Text(
@@ -452,7 +493,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 ),
               if (_fast)
                 const Text(
-                  'Experimental · Matches speech patterns to the ebook offline, with no model download. Best for unabridged books in Latin or Cyrillic scripts. Auto uses the EPUB language. Use Precision for short recordings or if word timing drifts.',
+                  'Experimental · Matches speech patterns to the ebook offline, with no model download. Best for unabridged books in Latin or Cyrillic scripts. For linked books, set the language below if needed. Use Precision for short recordings or if word timing drifts.',
                 )
               else ...[
                 const Text(
@@ -608,7 +649,11 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 FilledButton.icon(
                   onPressed: () => Navigator.pop(context, _completed),
                   icon: const Icon(Icons.auto_stories),
-                  label: const Text('Import and read'),
+                  label: Text(
+                    widget.linked == null
+                        ? 'Import and read'
+                        : 'Import and link',
+                  ),
                 ),
               ] else
                 FilledButton.icon(

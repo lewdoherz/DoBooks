@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'linked_preparation.dart';
+import 'preparation.dart';
 import 'book.dart';
 import 'book_names.dart';
 import 'bookshelf.dart';
@@ -27,28 +29,59 @@ class LinkedFormats extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 6, 8, 10),
       margin: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
-        color: c.secondaryContainer.withValues(alpha: .46),
-        borderRadius: BorderRadius.circular(18),
+        color: c.surfaceContainerLow,
+        border: Border.all(color: c.outlineVariant.withValues(alpha: .72)),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.link_rounded, size: 20, color: c.primary),
-              const SizedBox(width: 8),
+              SizedBox(
+                width: members.length > 2 ? 48 : 38,
+                height: 42,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    for (final (i, b)
+                        in members.take(3).indexed.toList().reversed)
+                      Positioned(
+                        left: 11.0 * i,
+                        child: Transform.rotate(
+                          angle: (i - 1) * .07,
+                          child: SizedBox(
+                            width: 24,
+                            child: FittedBox(child: ShelfCover(book: b)),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
               Expanded(
-                child: Text('Linked editions', style: t.textTheme.titleSmall),
+                child: Text(
+                  'Linked editions',
+                  style: t.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'ReaderSerif',
+                  ),
+                ),
               ),
               TextButton(onPressed: manage, child: const Text('Manage')),
             ],
           ),
+          const SizedBox(height: 4),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
               for (final b in members.skip(1).take(3))
                 FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: c.secondaryContainer.withValues(alpha: .7),
+                  ),
                   onPressed: open == null ? null : () => open!(b),
                   icon: Icon(_icon(b), size: 18),
                   label: Text(
@@ -84,9 +117,11 @@ class EditionsPage extends StatefulWidget {
     super.key,
     required this.model,
     required this.initial,
+    this.onPrepared,
     this.playing,
     this.player,
   });
+  final void Function(LinkedPreparation, String)? onPrepared;
   final Editions model;
   final ShelfItem initial;
   final String? playing;
@@ -108,6 +143,104 @@ class _EditionsPageState extends State<EditionsPage> {
     search.dispose();
     scroll.dispose();
     super.dispose();
+  }
+
+  Future<ShelfItem?> _choose(List<ShelfItem> options, String kind) async {
+    if (options.length == 1) return options.single;
+    return showDialog<ShelfItem>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Choose $kind'),
+        children: [
+          for (final b in options)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, b),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: SizedBox(
+                  width: 36,
+                  height: 54,
+                  child: FittedBox(child: ShelfCover(book: b)),
+                ),
+                title: Text(b.title),
+                subtitle: Text([b.editionInfo, b.id].join('\n')),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _prepare(List<ShelfItem> members) {
+    final texts = members.where((b) => b.format == BookFormat.ebook).toList();
+    final recordings = members
+        .where((b) => b.format == BookFormat.audiobook)
+        .toList();
+    if (texts.isEmpty || recordings.isEmpty) return const SizedBox.shrink();
+    final ebooks = texts.where(LinkedPreparation.available).toList();
+    final audio = recordings.where(LinkedPreparation.available).toList();
+    final ready =
+        widget.onPrepared != null && ebooks.isNotEmpty && audio.isNotEmpty;
+    return Card(
+      elevation: 0,
+      color: Theme.of(context).colorScheme.secondaryContainer
+          .withValues(alpha: .56),
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Read & Listen',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontFamily: 'ReaderSerif',
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              ready
+                  ? 'Align the installed text and recordings as a new edition. Your originals stay separate.'
+                  : widget.playing != null && widget.onPrepared == null
+                  ? 'Close playback before preparing a new edition on Windows.'
+                  : 'To prepare a synchronized edition, download a full ebook and audiobook on Windows and resolve any details conflicts.',
+            ),
+            if (ready) ...[
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => run(() async {
+                        final text = await _choose(ebooks, 'an ebook');
+                        if (!mounted || text == null) return null;
+                        final sound = await _choose(audio, 'an audiobook');
+                        if (!mounted || sound == null) return null;
+                        final pair = await LinkedPreparation.select(
+                          text,
+                          sound,
+                        );
+                        if (!mounted) return null;
+                        final output = await Navigator.push<String>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PreparationScreen(linked: pair),
+                          ),
+                        );
+                        if (mounted && output != null) {
+                          widget.onPrepared!(pair, output);
+                          Navigator.pop(context);
+                        }
+                        return null;
+                      }),
+                icon: const Icon(Icons.graphic_eq),
+                label: const Text('Prepare Read & Listen'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void select(ShelfItem b) {
@@ -504,6 +637,7 @@ class _EditionsPageState extends State<EditionsPage> {
               ),
             ),
           ),
+        _prepare(members),
         for (final b in members)
           Semantics(container: true, explicitChildNodes: true, child: card(b)),
         if (members.length == 1 && focus.group != null)
