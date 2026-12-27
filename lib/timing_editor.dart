@@ -13,6 +13,7 @@ class TimingEditor extends StatefulWidget {
     super.key,
     required this.draft,
     required this.install,
+    this.shareWith,
     this.track = 0,
     this.position = 0,
     this.parent,
@@ -21,7 +22,8 @@ class TimingEditor extends StatefulWidget {
   final TimingDraft draft;
   final int track, position;
   final TimingDraft? parent;
-  final Future<void> Function() install;
+  final Future<void> Function(bool share) install;
+  final String? shareWith;
   final bool Function()? canRun;
   @override
   State<TimingEditor> createState() => _TimingEditorState();
@@ -134,12 +136,31 @@ class _TimingEditorState extends State<TimingEditor>
 
   Future<void> install() async {
     sample.stop();
+    var share = false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Save a corrected edition?'),
-        content: Text(
-          'Create a local copy with changes in ${d.count} ${d.count == 1 ? "chapter" : "chapters"} and link it to the original. The copy has its own positions and notes. Allow space for two copies during installation.',
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Link a new copy with changes in ${d.count} ${d.count == 1 ? "chapter" : "chapters"}. Allow space for two copies during installation. Use Editions → Review upgrade to bring over positions and notes.',
+            ),
+            if (widget.shareWith case final name?)
+              StatefulBuilder(
+                builder: (_, refresh) => CheckboxListTile(
+                  value: share,
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (v) => refresh(() => share = v!),
+                  title: Text('Upload to $name'),
+                  subtitle: const Text(
+                    'Queue the complete book and corrected timing in Transfers.',
+                  ),
+                ),
+              ),
+          ],
         ),
         actions: [
           TextButton(
@@ -159,7 +180,7 @@ class _TimingEditorState extends State<TimingEditor>
       error = null;
     });
     try {
-      await widget.install();
+      await widget.install(share);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {

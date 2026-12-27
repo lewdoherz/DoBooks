@@ -238,6 +238,16 @@ class PassageStore extends ChangeNotifier {
     return task;
   }
 
+  // Preserve IDs, including their ink and bookmark flags. A tombstone on
+  // this edition is an intentional deletion and must never be resurrected.
+  Map<String, Passage> missingPassages(Map<String, Passage> incoming) => {
+    for (final entry in incoming.entries)
+      if (!_data.records.containsKey(entry.key)) entry.key: entry.value,
+  };
+
+  Future<void> addMissing(Map<String, Passage> incoming) =>
+      _commit((data) => data.addAll(missingPassages(incoming)));
+
   Future<String> save(
     Passage mark, {
     String? replace,

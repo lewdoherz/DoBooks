@@ -36,6 +36,19 @@ class Editions {
     ...shelf.items.where((b) => b != item && item.related(b)),
   ];
 
+  bool preferred(ShelfItem item) =>
+      item.canLink && shelf.defaults.matches(item.group, item.detailsKey);
+
+  Future<void> toggleDefault(ShelfItem item) async {
+    _check(item);
+    final group = item.group;
+    final key = item.detailsKey;
+    if (group == null || key == null) {
+      throw const FormatException('Link and verify this edition first.');
+    }
+    await shelf.defaults.set(group, preferred(item) ? null : key);
+  }
+
   List<ShelfItem> fold(List<ShelfItem> books, String? selected) {
     final keep = <String, ShelfItem>{};
     for (final b in books) {
@@ -44,7 +57,8 @@ class Editions {
       final was = keep[group];
       if (was == null ||
           b.key == selected ||
-          (was.key != selected && b.key == shelf.recent)) {
+          (was.key != selected &&
+              (preferred(b) || (!preferred(was) && b.key == shelf.recent)))) {
         keep[group] = b;
       }
     }
@@ -99,7 +113,9 @@ class Editions {
   // in this group, even when just one other book is installed here.
   Future<void> unlink(ShelfItem item) async {
     _check(item);
+    final clear = preferred(item), group = item.group;
     await shelf.saveDetails(item, item.details.linked(null));
+    if (clear) await shelf.defaults.set(group!, null);
   }
 
   Future<void> fill(EditionSuggestions edits, Set<String> selected) async {

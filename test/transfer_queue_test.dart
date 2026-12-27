@@ -1,6 +1,12 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:audiosubs_reader/timing_draft.dart';
+import 'package:audiosubs_reader/editions.dart';
+import 'package:audiosubs_reader/correction_upgrade.dart';
+import 'package:audiosubs_reader/passage_store.dart';
+import 'package:audiosubs_reader/reading_plan.dart';
+import 'package:audiosubs_reader/unified_shelf.dart';
 import 'package:audiosubs_reader/library.dart';
 import 'package:audiosubs_reader/transfer_queue.dart';
 import 'package:audiosubs_reader/import_queue.dart';
@@ -88,6 +94,60 @@ void main() {
     await server.stop();
     await root.delete(recursive: true);
   });
+  test('publish a correction then review on another device and sync its independent place and notebook', () async {
+    final original = await library.importPackage(
+      (await serverPackage(source)).path,
+    );
+    final draft = TimingDraft(original);
+    await draft.open(library);
+    draft.shift(0, 0, TimingScope.word, 125);
+    final revised = await draft.install(library);
+    final pc = UnifiedShelf(library);
+    await pc.merge([original, revised], remote);
+    await Editions(pc).link(pc.items.first, pc.items.last);
+    await queue.enqueue(key, [original, revised]);
+    await settle();
+    expect(queue.failed, 0);
+    await pc.refresh(remote, [original, revised], () {});
+    final tabLib = BookLibrary(
+      await Directory('${root.path}/tablet/books').create(recursive: true),
+      freeSpaceProvider: () async => 1 << 34,
+    );
+    final tab = await RemoteLibrary.open(tabLib);
+    addTearDown(tab.close);
+    final connected = await tab.pair(
+      name: 'Tablet',
+      baseUrl: dest.baseUrl,
+      code: server.generatePairingCode().code,
+      allowHttp: true,
+    );
+    for (final entry in await tab.refresh(connected)) {
+      await tab.downloadBook(connected, entry);
+    }
+    final tablet = UnifiedShelf(tabLib);
+    await tablet.refresh(tab, await tabLib.books(), () {});
+    final model = Editions(tablet);
+    final a = tablet.items.firstWhere((i) => i.id == original.id);
+    final b = tablet.items.firstWhere((i) => i.id == revised.id);
+    expect(correctionOf(a, b), true);
+    await tablet.changePlan(a, (p) => p.atText(const TextPlace(0, 1)));
+    final marks = await PassageStore.open(tabLib, a.local!, a.source);
+    await marks.save(marks.page(0, 1)!.withNote('On the tablet'), ebook: true);
+    await marks.sync();
+    await marks.close();
+    final review = await CorrectionUpgrade.review(model, a, b);
+    expect(review.passages, hasLength(1));
+    await review.apply(read: true, listen: false, notebook: true);
+    await tablet.refresh(tab, await tabLib.books(), () {});
+    await pc.refresh(remote, [original, revised], () {});
+    final target = pc.items.firstWhere((i) => i.id == revised.id);
+    expect(target.plan.textPlace, const TextPlace(0, 1));
+    final synced = await PassageStore.open(library, revised, target.source);
+    await synced.sync();
+    expect(synced.entries.single.value.note, 'On the tablet');
+    await synced.close();
+  });
+
   test('prepared books publish serially after restart with no original, preserving manifest and omitting private files', () async {
     for (final id in ['first', 'second']) {
       final package = await serverPackage(

@@ -5,6 +5,7 @@ import 'book.dart';
 import 'book_details.dart';
 import 'book_names.dart';
 import 'details_store.dart';
+import 'edition_defaults.dart';
 import 'library.dart';
 import 'reading_sync.dart';
 import 'reading_plan.dart';
@@ -275,6 +276,7 @@ class UnifiedShelf {
     }
   }
 
+  late final defaults = EditionDefaults(library);
   late final _details = DetailsStore(library);
   late final _plans = PlanStore(library);
 
@@ -623,6 +625,7 @@ class UnifiedShelf {
     await _serial;
     final havePlans = _plans.directory.existsSync();
     final haveDetails = _details.directory.existsSync();
+    if (haveDetails) await defaults.load();
     for (final item in next) {
       if (epoch != _epoch) return;
       final old = previous[item.key];

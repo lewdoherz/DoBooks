@@ -1677,10 +1677,19 @@ class _LibraryScreenState extends State<LibraryScreen>
         reference = TimingDraft(old);
       }
       if (!mounted) return false;
+      final src = item.source;
+      final destination =
+          src != null &&
+              item.canSync &&
+              src.entry.editionLinks &&
+              _remote?.canUpload(src.server) == true
+          ? src.server
+          : null;
       return await Navigator.push<bool>(
             context,
             MaterialPageRoute(
               builder: (_) => TimingEditor(
+                shareWith: destination?.name,
                 draft: draft,
                 parent: reference,
                 track: track,
@@ -1688,7 +1697,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 canRun: Platform.isWindows
                     ? () => _preparations.active == null
                     : null,
-                install: () async {
+                install: (share) async {
                   if (_shelf.live(item)?.canLink != true) {
                     throw const FormatException(
                       'Resolve the changes in Details before linking a corrected copy.',
@@ -1709,7 +1718,25 @@ class _LibraryScreenState extends State<LibraryScreen>
                         source.details.linked(null),
                       );
                       await Editions(_shelf).link(source, added);
-                      notice = 'Corrected edition linked locally. Positions and notes stay with each edition.';
+                      notice = 'Corrected edition linked. Open Editions to review the upgrade.';
+                      if (share && destination != null) {
+                        try {
+                          final key = destinationKey(destination);
+                          if (_remote?.servers.any(
+                                (s) =>
+                                    destinationKey(s) == key &&
+                                    _remote!.canUpload(s),
+                              ) !=
+                              true) {
+                            throw const FormatException();
+                          }
+                          await _transfers.enqueue(key, [copy]);
+                          notice =
+                              'Corrected edition linked and queued for ${destination.name}.';
+                        } catch (_) {
+                          notice = 'Corrected edition linked locally. Retry the upload in Transfers.';
+                        }
+                      }
                     } catch (_) {
                       /* Installation succeeded. The user can link later. */
                     }
@@ -2062,6 +2089,9 @@ class _LibraryScreenState extends State<LibraryScreen>
           builder: (page) => EditionsPage(
             model: Editions(_shelf),
             initial: item,
+            onDefault: (book) {
+              if (mounted) setState(() => _selected = book.key);
+            },
             onPrepared: Platform.isWindows && !_mini
                 ? (pair, output) => prepared = (pair, output)
                 : null,
@@ -2993,6 +3023,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (current != null && members.length > 1)
           LinkedFormats(
             members,
+            preferred: members.where(editions.preferred).firstOrNull,
             open: _canRead
                 ? (b) {
                     setState(() => _selected = b.key);

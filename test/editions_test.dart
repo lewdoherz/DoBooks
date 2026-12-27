@@ -190,6 +190,24 @@ void main() {
       await tester.enterText(find.byType(TextField), 'missing');
       await tester.pump();
       expect(find.text('No other editions found.'), findsOneWidget);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 940),
+              textScaler: const TextScaler.linear(1.4),
+            ),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: LinkedFormats(shelf.items, preferred: shelf.items.last),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Selected'), findsOneWidget);
+      expect(find.textContaining('Default'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

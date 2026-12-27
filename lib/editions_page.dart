@@ -6,6 +6,7 @@ import 'book.dart';
 import 'book_names.dart';
 import 'bookshelf.dart';
 import 'editions.dart';
+import 'correction_upgrade.dart';
 import 'reading_sync.dart';
 import 'unified_shelf.dart';
 
@@ -17,7 +18,14 @@ IconData _icon(ShelfItem book) => switch (book.format) {
 
 /// One compact switcher shared by the Bookshelf and Reading desk.
 class LinkedFormats extends StatelessWidget {
-  const LinkedFormats(this.members, {super.key, this.open, this.manage});
+  const LinkedFormats(
+    this.members, {
+    super.key,
+    this.open,
+    this.manage,
+    this.preferred,
+  });
+  final ShelfItem? preferred;
   final List<ShelfItem> members;
   final ValueChanged<ShelfItem>? open;
   final VoidCallback? manage;
@@ -72,40 +80,101 @@ class LinkedFormats extends StatelessWidget {
               TextButton(onPressed: manage, child: const Text('Manage')),
             ],
           ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final b in members.skip(1).take(3))
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: c.secondaryContainer.withValues(alpha: .7),
-                  ),
-                  onPressed: open == null ? null : () => open!(b),
-                  icon: Icon(_icon(b), size: 18),
-                  label: Text(
-                    [
-                      b.format.label,
-                      if (b.format.text && b.plan.textPlace != null)
-                        '${b.plan.textPlace!.percent}% read'
-                      else if (b.started)
-                        'Track ${b.progress.track + 1}'
-                      else if (MediaQuery.sizeOf(context).width >= 620 &&
-                          b.details.narrator.isNotEmpty)
-                        b.details.narrator,
-                    ].join('  ·  '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              if (members.length > 4)
-                TextButton(
-                  onPressed: manage,
-                  child: Text('+${members.length - 4} more'),
-                ),
-            ],
-          ),
+          if (members.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 6, 6, 4),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  for (final (i, b) in members.take(4).indexed)
+                    Material(
+                      color: i == 0 ? c.primaryContainer : c.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                        side: BorderSide(
+                          color: i == 0
+                              ? c.primary.withValues(alpha: .42)
+                              : c.outlineVariant,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: open == null ? null : () => open!(b),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _icon(b),
+                                size: 18,
+                                color: i == 0
+                                    ? c.onPrimaryContainer
+                                    : c.primary,
+                              ),
+                              const SizedBox(width: 9),
+                              Flexible(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      b.local?.alignment['engine'] ==
+                                              'corrected'
+                                          ? 'Corrected timing'
+                                          : members.any(
+                                              (c) => correctionOf(b, c),
+                                            )
+                                          ? 'Original'
+                                          : b.format.label,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.textTheme.labelLarge?.copyWith(
+                                        color: i == 0
+                                            ? c.onPrimaryContainer
+                                            : c.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      [
+                                        if (i == 0) 'Selected',
+                                        if (b == preferred) 'Default',
+                                        if (b.format.text &&
+                                            b.plan.textPlace != null)
+                                          '${b.plan.textPlace!.percent}% read'
+                                        else if (b.started)
+                                          'Track ${b.progress.track + 1}'
+                                        else if (i != 0)
+                                          b.location,
+                                      ].join(' · '),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.textTheme.labelSmall?.copyWith(
+                                        color: i == 0
+                                            ? c.onPrimaryContainer
+                                            : c.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (members.length > 4)
+                    TextButton(
+                      onPressed: manage,
+                      child: Text('+${members.length - 4} more'),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -118,11 +187,13 @@ class EditionsPage extends StatefulWidget {
     required this.model,
     required this.initial,
     this.onPrepared,
+    this.onDefault,
     this.playing,
     this.player,
   });
   final void Function(LinkedPreparation, String)? onPrepared;
   final Editions model;
+  final ValueChanged<ShelfItem>? onDefault;
   final ShelfItem initial;
   final String? playing;
   final Widget? player;
@@ -356,6 +427,88 @@ class _EditionsPageState extends State<EditionsPage> {
         : 'Position copied to ${to.title} · ${to.format.label}.';
   });
 
+  Future<void> upgrade(ShelfItem from, ShelfItem to) => run(() async {
+    setState(
+      () => notice = 'Verifying the text and recording. Large audiobooks can take a moment.',
+    );
+    if (scroll.hasClients) scroll.jumpTo(0);
+    final update = await CorrectionUpgrade.review(model, from, to);
+    if (!mounted) return null;
+    if (update.empty) {
+      return 'No missing positions or saved passages to copy. Existing positions stay in place.';
+    }
+    var read = update.reading != null,
+        listen = update.listening != null,
+        notes = update.passages.isNotEmpty;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: const Text('Continue in corrected edition'),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(to.title, style: Theme.of(ctx).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              const Text(
+                'Text and recording verified. Choose what to copy from the original. Existing positions and notes stay in place.',
+              ),
+              if (update.reading case final copy?)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: read,
+                  onChanged: (v) => refresh(() => read = v!),
+                  title: const Text('Reading position'),
+                  subtitle: Text(copy.reading!.label),
+                ),
+              if (update.listening case final copy?)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: listen,
+                  onChanged: (v) => refresh(() => listen = v!),
+                  title: const Text('Listening position'),
+                  subtitle: Text(recordingPlace(copy.listening!)),
+                ),
+              if (update.passages.isNotEmpty)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: notes,
+                  onChanged: (v) => refresh(() => notes = v!),
+                  title: const Text('Notebook'),
+                  subtitle: Text(
+                    '${update.passages.length} new saved ${update.passages.length == 1 ? "passage" : "passages"}',
+                  ),
+                ),
+              Text(
+                to.source == null
+                    ? 'Copies stay on this device until this edition is shared.'
+                    : 'Changes to this edition will sync with ${to.source!.server.name}.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: read || listen || notes
+                  ? () => Navigator.pop(ctx, true)
+                  : null,
+              child: const Text('Copy selected'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || ok != true) return null;
+    await update.apply(read: read, listen: listen, notebook: notes);
+    if (mounted) focus = to;
+    return 'Copied to the corrected edition. The original is unchanged.';
+  });
+
   Future<void> fill(EditionSuggestions edits) => run(() async {
     final choices = edits.fields;
     final checked = choices.keys.toSet();
@@ -433,6 +586,8 @@ class _EditionsPageState extends State<EditionsPage> {
       ),
     );
     final playing = widget.playing == b.id || widget.playing == focus.id;
+    final forward = correctionOf(focus, b);
+    final revision = forward || correctionOf(b, focus);
     final canCopy = !busy && !playing && b.canLink && focus.canLink;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -521,6 +676,14 @@ class _EditionsPageState extends State<EditionsPage> {
                     BookFormat.paired => 'Read & Listen',
                   }),
                 ),
+              if (!candidate && !selected && revision)
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.upgrade_rounded),
+                  onPressed: canCopy
+                      ? () => upgrade(forward ? focus : b, forward ? b : focus)
+                      : null,
+                  label: const Text('Review upgrade'),
+                ),
               if (!candidate && !selected && edits.fields.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: busy || !b.canLink || !focus.canLink
@@ -533,6 +696,28 @@ class _EditionsPageState extends State<EditionsPage> {
                 TextButton(
                   onPressed: busy ? null : () => select(b),
                   child: Text(candidate ? 'Manage' : 'Use as source'),
+                ),
+              if (!candidate && b.group != null && b.detailsKey != null)
+                TextButton.icon(
+                  onPressed: busy || !b.canLink
+                      ? null
+                      : () => run(() async {
+                          await model.toggleDefault(b);
+                          if (model.preferred(b)) {
+                            widget.onDefault?.call(b);
+                            return 'This edition is the default on this device.';
+                          }
+                          return 'This device will use your most recent edition.';
+                        }),
+                  icon: Icon(
+                    model.preferred(b)
+                        ? Icons.push_pin_rounded
+                        : Icons.push_pin_outlined,
+                    size: 17,
+                  ),
+                  label: Text(
+                    model.preferred(b) ? 'Clear default' : 'Make default',
+                  ),
                 ),
               if (!candidate && b.group != null)
                 TextButton(

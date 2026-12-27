@@ -233,7 +233,8 @@ void main() {
         MaterialApp(
           home: TimingEditor(
             draft: d,
-            install: () async {},
+            shareWith: 'Home library',
+            install: (_) async {},
             canRun: () => true,
           ),
         ),
@@ -266,6 +267,16 @@ void main() {
       expect(find.text('Stop'), findsOneWidget);
       await t.tap(find.text('Stop'));
       await t.pumpAndSettle();
+      await tap(find.text('Save copy'));
+      final option = find.widgetWithText(
+        CheckboxListTile,
+        'Upload to Home library',
+      );
+      expect(t.widget<CheckboxListTile>(option).value, false);
+      await tap(find.text('Upload to Home library'));
+      expect(t.widget<CheckboxListTile>(option).value, true);
+      await tap(find.text('Cancel'));
+      expect(d.count, greaterThan(0));
       expect(t.takeException(), isNull);
     });
   }
