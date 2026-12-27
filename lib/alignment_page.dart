@@ -1,7 +1,7 @@
-import 'dart:async';
+import 'timing_sample.dart';
+
 import 'dart:math' as math;
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import 'alignment_review.dart';
@@ -13,11 +13,13 @@ class AlignmentPage extends StatefulWidget {
     super.key,
     required this.paths,
     this.approve,
+    this.edit,
     this.canPlay = true,
   });
   final AlignmentReview review;
   final List<String> paths;
   final bool canPlay;
+  final Future<bool> Function(int, int)? edit;
   final Future<void> Function()? approve;
   @override
   State<AlignmentPage> createState() => _AlignmentPageState();
@@ -29,8 +31,17 @@ class _AlignmentPageState extends State<AlignmentPage>
   int index = 0, position = 0;
   TrackReview get track => r.tracks[index];
   int get duration => math.max(track.track.durationMs, 1);
-  AudioPlayer? player;
-  Timer? timer;
+  late final sample = TimingSample(
+    () {
+      if (mounted) setState(() {});
+    },
+    (ms) {
+      if (mounted) setState(() => position = ms);
+    },
+    (s) {
+      if (mounted) setState(() => error = s);
+    },
+  );
   bool busy = false;
   String? error;
   final scroll = ScrollController();
@@ -55,12 +66,10 @@ class _AlignmentPageState extends State<AlignmentPage>
     super.dispose();
   }
 
-  void stop({bool refresh = true}) {
-    timer?.cancel();
-    final p = player;
-    player = null;
-    if (p != null) unawaited(p.dispose().catchError((Object _) {}));
-    if (refresh && mounted) setState(() {});
+  void stop({bool refresh = true}) => sample.stop(refresh: refresh);
+  Future<void> listen() {
+    error = null;
+    return sample.listen(widget.paths[index], position, duration);
   }
 
   void jump(int value) {
@@ -69,51 +78,6 @@ class _AlignmentPageState extends State<AlignmentPage>
       position = value.clamp(0, duration);
       error = null;
     });
-  }
-
-  Future<void> listen() async {
-    if (player != null) {
-      stop();
-      return;
-    }
-    final path = widget.paths[index];
-    final start = math.max(0, position - 1500);
-    try {
-      final p = player = AudioPlayer();
-      p.positionUpdater = TimerPositionUpdater(
-        interval: const Duration(milliseconds: 70),
-        getPosition: p.getCurrentPosition,
-      );
-      setState(() => error = null);
-      p.onPositionChanged.listen((d) {
-        if (!mounted || p != player) return;
-        if (d.inMilliseconds >= start + 12000) {
-          stop();
-          return;
-        }
-        setState(() => position = d.inMilliseconds.clamp(0, duration));
-      });
-      p.onPlayerComplete.listen((_) {
-        if (p == player) stop();
-      });
-      await p.setReleaseMode(ReleaseMode.stop);
-      if (p != player) return;
-      await p.setSource(DeviceFileSource(path));
-      if (p != player) return;
-      if (start > 0) await p.seek(Duration(milliseconds: start));
-      if (p != player) return;
-      await p.resume();
-      if (p != player) return;
-      timer = Timer(const Duration(seconds: 13), stop);
-    } catch (_) {
-      if (mounted) {
-        stop();
-        setState(
-          () => error =
-              'Could not play this sample. Check the original recording.',
-        );
-      }
-    }
   }
 
   Future<void> approve() async {
@@ -219,11 +183,11 @@ class _AlignmentPageState extends State<AlignmentPage>
                 FilledButton.icon(
                   onPressed: widget.canPlay ? listen : null,
                   icon: Icon(
-                    player == null
+                    !sample.playing
                         ? Icons.play_arrow_rounded
                         : Icons.stop_rounded,
                   ),
-                  label: Text(player == null ? 'Listen to sample' : 'Stop'),
+                  label: Text(!sample.playing ? 'Listen to sample' : 'Stop'),
                 ),
                 Text(reviewTime(position), style: t.textTheme.labelLarge),
               ],
@@ -374,6 +338,24 @@ class _AlignmentPageState extends State<AlignmentPage>
                     Text(
                       'Prepare again before importing.',
                       style: TextStyle(color: c.error),
+                    ),
+                  if (widget.edit != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.tune_rounded),
+                          label: const Text('Correct timing'),
+                          onPressed: () async {
+                            stop();
+                            final saved = await widget.edit!(index, position);
+                            if (saved && context.mounted) {
+                              Navigator.pop(context);
+                            }
+                          },
+                        ),
+                      ),
                     ),
                   if (r.warnings.isNotEmpty)
                     ExpansionTile(

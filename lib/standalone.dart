@@ -1,3 +1,5 @@
+import 'remote_models.dart' show remoteBookId;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -38,6 +40,59 @@ String _clean(String? value) =>
 
 /// Encode only referenced media and book.json. Device progress, picker paths
 /// and the original EPUB container are never sent to a library.
+class LocalEdition {
+  final List<int> manifest;
+  final Map<String, File> assets;
+  final int bytes;
+  LocalEdition(this.manifest, this.assets, this.bytes);
+}
+
+// Never include private progress, receipt files, or unrelated files under
+// the book directory. Preserve the original manifest bytes for edition sync.
+Future<LocalEdition> inspectLocalEdition(
+  String root,
+  String id,
+  String hash,
+) async {
+  final dir = p.join(root, remoteBookId(id));
+  Future<File> asset(String path) async {
+    final file = File(p.joinAll([dir, ...safeBookPath(path).split('/')]));
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        !p.equals(
+          await file.resolveSymbolicLinks(),
+          p.normalize(file.absolute.path),
+        )) {
+      throw const FormatException('A book file is missing or linked.');
+    }
+    return file;
+  }
+
+  final file = await asset('book.json');
+  if (await file.length() > 64 * 1024 * 1024) {
+    throw const FormatException();
+  }
+  final bytes = await file.readAsBytes();
+  if (sha256.convert(bytes).toString() != hash) {
+    throw const FormatException('Edition changed.');
+  }
+  final book = ReaderBook.fromJson(jsonDecode(utf8.decode(bytes)), dir);
+  if (book.id != id) {
+    throw const FormatException('Edition changed.');
+  }
+  final assets = <String, File>{};
+  var size = bytes.length;
+  for (final name in {
+    ...book.tracks.map((t) => t.path),
+    ...book.blocks.map((b) => b.image).nonNulls,
+  }) {
+    final f = await asset(name);
+    size += await f.length();
+    assets[name] = f;
+  }
+  return LocalEdition(bytes, assets, size);
+}
+
 Future<void> writePortableBook(
   File target,
   Map<String, dynamic> doc,

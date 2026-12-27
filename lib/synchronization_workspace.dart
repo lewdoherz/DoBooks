@@ -140,11 +140,13 @@ enum _View {
 class SynchronizationWorkspace extends StatefulWidget {
   const SynchronizationWorkspace({
     super.key,
+    this.correct,
     required this.queue,
     required this.shelf,
     required this.imports,
     required this.refresh,
   });
+  final Future<void> Function(ShelfItem)? correct;
   final PreparationQueue queue;
   final UnifiedShelf shelf;
   final ImportQueue imports;
@@ -186,6 +188,72 @@ class _WorkspaceState extends State<SynchronizationWorkspace> {
       notice =
           'Added $n ${n == 1 ? "book" : "books"}.${q.paused ? " Resume when ready." : ""}';
     }
+  }
+
+  Future<void> chooseInstalled() async {
+    final books = widget.shelf.items
+        .where((b) => b.local?.format == BookFormat.paired)
+        .toList();
+    if (books.isEmpty) {
+      notice = 'Install a Read & Listen edition before correcting its timing.';
+      return;
+    }
+    String query = '';
+    final result = await showDialog<ShelfItem>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          final shown = books
+              .where(
+                (b) => '${b.title} ${b.author}'.toLowerCase().contains(query),
+              )
+              .toList();
+          return AlertDialog(
+            title: const Text('Correct timing'),
+            content: SizedBox(
+              width: 580,
+              height: 460,
+              child: Column(
+                children: [
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Book or author',
+                    ),
+                    onChanged: (s) =>
+                        refresh(() => query = s.trim().toLowerCase()),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: shown.length,
+                      itemBuilder: (ctx, i) {
+                        final b = shown[i];
+                        return ListTile(
+                          title: Text(b.title),
+                          subtitle: Text('${b.editionInfo}\n${b.id}'),
+                          leading: SizedBox(
+                            width: 38,
+                            child: FittedBox(child: ShelfCover(book: b)),
+                          ),
+                          onTap: () => Navigator.pop(ctx, b),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (result != null && mounted) await widget.correct!(result);
   }
 
   Future<void> choose() async {
@@ -589,6 +657,12 @@ class _WorkspaceState extends State<SynchronizationWorkspace> {
         icon: const Icon(Icons.add),
         label: const Text('Add files'),
       ),
+      if (widget.correct != null)
+        OutlinedButton.icon(
+          onPressed: busy ? null : () => run(chooseInstalled),
+          icon: const Icon(Icons.tune_rounded),
+          label: const Text('Correct timing'),
+        ),
       if (q.paused || q.active != null || waiting > 0)
         TextButton.icon(
           onPressed: busy ? null : () => run(() => q.setPaused(!q.paused)),

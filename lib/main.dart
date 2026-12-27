@@ -48,6 +48,8 @@ import 'recent_books.dart';
 import 'preparation.dart';
 import 'preparation_queue.dart';
 import 'synchronization_workspace.dart';
+import 'timing_draft.dart';
+import 'timing_editor.dart';
 import 'alignment_page.dart';
 import 'alignment_review.dart';
 import 'reader.dart';
@@ -1627,6 +1629,11 @@ class _LibraryScreenState extends State<LibraryScreen>
       MaterialPageRoute(
         builder: (_) => SynchronizationWorkspace(
           queue: _preparations,
+          correct: _opening
+              ? null
+              : (item) async {
+                  await _correctTiming(item, 0, 0);
+                },
           shelf: _shelf,
           imports: _imports,
           refresh: _refresh,
@@ -1634,6 +1641,98 @@ class _LibraryScreenState extends State<LibraryScreen>
       ),
     );
   });
+
+  Future<bool> _correctTiming(ShelfItem item, int track, int position) async {
+    final book = _shelf.live(item)?.local;
+    if (book == null || _opening) return false;
+    try {
+      final draft = TimingDraft(book);
+      await draft.open(widget.library);
+      TimingDraft? reference;
+      final old = _shelf.items
+          .where((b) => b.id == book.alignment['parent'])
+          .firstOrNull
+          ?.local;
+      if (old != null &&
+          old.format == BookFormat.paired &&
+          await RemoteLibrary.manifestHash(old) ==
+              book.alignment['parentHash'] &&
+          old.blocks.length == book.blocks.length &&
+          old.blocks.indexed.every(
+            (e) =>
+                e.$2.id == book.blocks[e.$1].id &&
+                e.$2.chapter == book.blocks[e.$1].chapter &&
+                e.$2.text == book.blocks[e.$1].text,
+          ) &&
+          old.tracks.length == book.tracks.length &&
+          old.tracks.indexed.every(
+            (e) => e.$2.durationMs == book.tracks[e.$1].durationMs,
+          )) {
+        reference = TimingDraft(old);
+      }
+      if (!mounted) return false;
+      return await Navigator.push<bool>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => TimingEditor(
+                draft: draft,
+                parent: reference,
+                track: track,
+                position: position,
+                canRun: Platform.isWindows
+                    ? () => _preparations.active == null
+                    : null,
+                install: () async {
+                  if (_shelf.live(item)?.canLink != true) {
+                    throw const FormatException(
+                      'Resolve the changes in Details before linking a corrected copy.',
+                    );
+                  }
+                  final copy = await draft.install(widget.library);
+                  await _refresh();
+                  final source = _shelf.live(item);
+                  final added = _shelf.items
+                      .where((b) => b.id == copy.id && b.local != null)
+                      .firstOrNull;
+                  var notice =
+                      'Corrected edition saved locally. Link it in Editions.';
+                  if (source != null && added != null) {
+                    try {
+                      await _shelf.saveDetails(
+                        added,
+                        source.details.linked(null),
+                      );
+                      await Editions(_shelf).link(source, added);
+                      notice = 'Corrected edition linked locally. Positions and notes stay with each edition.';
+                    } catch (_) {
+                      /* Installation succeeded. The user can link later. */
+                    }
+                  }
+                  try {
+                    await draft.clearSaved();
+                  } catch (_) {
+                    notice += ' Draft cleanup failed.';
+                  }
+                  if (mounted) {
+                    setState(() => _selected = added?.key);
+                    _message(notice);
+                  }
+                },
+              ),
+            ),
+          ) ??
+          false;
+    } catch (e) {
+      if (mounted) {
+        _message(
+          e is FormatException
+              ? e.message
+              : 'Could not open the timing draft. Check the installed files.',
+        );
+      }
+      return false;
+    }
+  }
 
   Future<void> _alignment(ShelfItem item) => _organize(() async {
     final book = _shelf.live(item)?.local;
@@ -1643,6 +1742,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       MaterialPageRoute(
         builder: (_) => AlignmentPage(
           AlignmentReview(book),
+          edit: (track, ms) => _correctTiming(item, track, ms),
           paths: [for (final t in book.tracks) book.resolve(t.path)],
         ),
       ),
@@ -2837,6 +2937,15 @@ class _LibraryScreenState extends State<LibraryScreen>
           TimingShortcut(
             book: current,
             open: _locked ? null : () => _alignment(current),
+            edit: _locked
+                ? null
+                : () => _organize(() async {
+                    await _correctTiming(
+                      current,
+                      current.progress.track,
+                      current.progress.positionMs,
+                    );
+                  }),
           ),
         if (current != null && companions.isNotEmpty)
           Padding(

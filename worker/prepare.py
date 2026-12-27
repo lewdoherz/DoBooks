@@ -137,6 +137,36 @@ def audio_chunks(path: Path, seconds: int = 90):
             yield emitted / rate, buffer[:filled]
 
 
+def chapter_chunks(path: Path, start_ms: int, end_ms: int, seconds: int):
+    """Clip on the same 16 kHz sample clock as full preparation.
+
+    Stream past the prefix rather than trusting approximate container seeks.
+    Return offsets relative to the cut. Never pass adjacent audio to ASR.
+    """
+    low, high = start_ms * 16, end_ms * 16
+    # Keep the first inference window full even when a cut lands close to
+    # a decoder chunk boundary.
+    import numpy as np
+    buf = np.empty(min(seconds * 16000, high - low), dtype=np.float32)
+    count = written = 0
+    for offset, samples in audio_chunks(path, seconds=10):
+        base = round(offset * 16000)
+        left, right = max(0, low - base), min(len(samples), high - base)
+        while left < right:
+            take = min(right - left, len(buf) - count)
+            buf[count:count + take] = samples[left:left + take]
+            left += take
+            count += take
+            if count == len(buf):
+                yield written / 16000, buf
+                written += count
+                count = 0
+        if base + len(samples) >= high:
+            break
+    if count:
+        yield written / 16000, buf[:count]
+
+
 def transcribe(paths: list[Path], durations: list[int], request: dict,
                secondary: list[list[dict]] | None = None) -> list[list[dict]]:
     transcript = request.get("transcript")
@@ -193,7 +223,13 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
         words = []
         acoustic_track = []
         known_english = timing_available and (language == "en" or not engine.model.is_multilingual)
-        for offset, samples in audio_chunks(path, seconds=180 if known_english else 90):
+        seconds = 180 if known_english else 90
+        if request.get("action") == "chapter":
+            start, end = request["ranges"][track]
+            chunks = chapter_chunks(path, start, end, seconds)
+        else:
+            chunks = audio_chunks(path, seconds=seconds)
+        for offset, samples in chunks:
             chunk_words = []
             precise = known_english
             if timing_available and not known_english:
@@ -288,10 +324,41 @@ def publish_archive(output: Path, book: dict, audio: list[Path], images: dict[st
     return adjusted
 
 
+def reprocess_chapter(request: dict):
+    """Return relative cue offsets only. The client validates and merges them."""
+    if request.get("engine") != "precision" or request.get("transcript"):
+        raise PreparationError("Chapter processing requires local Precision inference")
+    output = required_path(request.get("output"), "output")
+    audio, ranges, blocks = (request.get(name) for name in ("audio", "ranges", "blocks"))
+    if (output.suffix != ".json" or output.exists()
+            or not all(isinstance(v, list) and v for v in (audio, ranges, blocks))
+            or len(audio) != len(ranges)):
+        raise PreparationError("Expected chapter text and one range per recording")
+    paths = [required_path(p, "recording") for p in audio]
+    durations = []
+    for path, span in zip(paths, ranges):
+        if (not isinstance(span, list) or len(span) != 2
+                or not all(type(t) is int for t in span)
+                or not 0 <= span[0] < span[1] <= audio_duration(path) + 1000):
+            raise PreparationError("Invalid chapter range")
+        durations.append(span[1] - span[0])
+    secondary = []
+    transcripts = transcribe(paths, durations, request, secondary)
+    progress("Matching the selected chapter", 0.9)
+    cues, summary = align_transcripts(blocks, transcripts, secondary)
+    if not cues:
+        raise PreparationError("No matches in this chapter. Previous timings kept.")
+    with output.open("x", encoding="utf-8") as result:
+        json.dump({"cues": cues, "summary": summary}, result, separators=(",", ":"))
+    emit("done", output=str(output))
+
+
 def prepare(request_path: Path):
     request = json.loads(request_path.read_text(encoding="utf-8-sig"))
     if not isinstance(request, dict):
         raise PreparationError("request must be a JSON object")
+    if request.get("action") == "chapter":
+        return reprocess_chapter(request)
     ebook_path = required_path(request.get("ebook"), "ebook")
     output = required_path(request.get("output"), "output")
     if output.suffix.lower() != ".abook":

@@ -32,6 +32,9 @@ class _Availability extends StatelessWidget {
         ? 'Review edits'
         : conflict
         ? 'Choose position'
+        : item.local?.alignment['engine'] == 'corrected' &&
+              !item.differentEdition
+        ? 'Corrected  ·  ${item.location}'
         : item.location;
     final icon =
         item.detailsError ||
@@ -1758,9 +1761,14 @@ class _BookLandscape extends CustomPainter {
 }
 
 class TimingShortcut extends StatelessWidget {
-  const TimingShortcut({super.key, required this.book, required this.open});
+  const TimingShortcut({
+    super.key,
+    required this.book,
+    required this.open,
+    this.edit,
+  });
   final ShelfItem book;
-  final VoidCallback? open;
+  final VoidCallback? open, edit;
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context), c = t.colorScheme;
@@ -1771,46 +1779,115 @@ class TimingShortcut extends StatelessWidget {
         : seconds >= 60
         ? '${seconds ~/ 60} min'
         : '$seconds sec';
+    final edited = book.local!.alignment['engine'] == 'corrected';
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: c.primary.withValues(alpha: .15)),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: c.primary.withValues(alpha: .14)),
         ),
-        color: c.secondaryContainer.withValues(alpha: .34),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: open,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
+        color: c.secondaryContainer.withValues(alpha: .32),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final inline =
+                box.maxWidth > 525 * MediaQuery.textScalerOf(context).scale(1);
+            final info = Row(
               children: [
-                Icon(Icons.graphic_eq_rounded, color: c.primary, size: 23),
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: c.primary.withValues(alpha: .10),
+                  child: Icon(
+                    edited
+                        ? Icons.playlist_add_check_circle_outlined
+                        : Icons.graphic_eq_rounded,
+                    color: c.primary,
+                    size: 21,
+                  ),
+                ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    '${tracks.length} ${tracks.length == 1 ? "track" : "tracks"}  ·  $time',
-                    style: t.textTheme.labelLarge,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        edited ? 'Corrected edition' : 'Word timing',
+                        style: t.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        '${tracks.length} ${tracks.length == 1 ? "track" : "tracks"}  ·  $time',
+                        style: t.textTheme.bodySmall?.copyWith(
+                          color: c.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      'Review timing',
-                      style: t.textTheme.labelLarge?.copyWith(
-                        color: c.primary,
-                        fontWeight: FontWeight.bold,
+              ],
+            );
+            if (!inline &&
+                box.maxWidth >
+                    295 * MediaQuery.textScalerOf(context).scale(1)) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: open,
+                        icon: Icon(
+                          edited
+                              ? Icons.playlist_add_check_circle_outlined
+                              : Icons.graphic_eq_rounded,
+                          size: 19,
+                        ),
+                        label: const Text('Review timing'),
                       ),
                     ),
-                  ),
+                    SizedBox(
+                      height: 21,
+                      child: VerticalDivider(color: c.outlineVariant),
+                    ),
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: edit,
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('Correct timing'),
+                      ),
+                    ),
+                  ],
                 ),
-                Icon(Icons.chevron_right_rounded, color: c.primary, size: 20),
+              );
+            }
+            final buttons = Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton(onPressed: open, child: const Text('Review timing')),
+                TextButton.icon(
+                  onPressed: edit,
+                  icon: const Icon(Icons.tune_rounded, size: 18),
+                  label: const Text('Correct timing'),
+                ),
               ],
-            ),
-          ),
+            );
+            return Padding(
+              padding: EdgeInsets.fromLTRB(14, 10, 10, inline ? 10 : 2),
+              child: inline
+                  ? Row(
+                      children: [
+                        Expanded(child: info),
+                        buttons,
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [info, buttons],
+                    ),
+            );
+          },
         ),
       ),
     );

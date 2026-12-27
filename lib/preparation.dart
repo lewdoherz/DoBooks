@@ -16,6 +16,7 @@ import 'preparation_models.dart';
 import 'linked_preparation.dart';
 
 class PreparationScreen extends StatefulWidget {
+  final String? chapter;
   final PreparationQueue? queue;
   final List<PreparationInput> batch;
   final LinkedPreparation? linked;
@@ -23,6 +24,7 @@ class PreparationScreen extends StatefulWidget {
   final List<String> recordings;
   const PreparationScreen({
     super.key,
+    this.chapter,
     this.linked,
     this.queue,
     this.batch = const [],
@@ -127,7 +129,9 @@ class _PreparationScreenState extends State<PreparationScreen> {
     final language = _language.text.trim().toLowerCase();
     final timing = _models?.timingFor(model);
     if (!download) {
-      if ((widget.batch.isEmpty && (_ebook == null || _audio.isEmpty)) ||
+      if ((widget.chapter == null &&
+              widget.batch.isEmpty &&
+              (_ebook == null || _audio.isEmpty)) ||
           (!_fast && model.isEmpty)) {
         setState(
           () => _error = _fast
@@ -151,6 +155,21 @@ class _PreparationScreenState extends State<PreparationScreen> {
           return;
         }
       }
+      final options = <String, dynamic>{
+        'engine': _engine,
+        'language': language,
+        if (!_fast) ...{
+          'device': _device,
+          'computeType': _compute,
+          'model': model,
+          if (timing != null && (language == 'en' || language == 'auto'))
+            'englishTimingModel': timing,
+        },
+      };
+      if (widget.chapter != null) {
+        Navigator.pop(context, options);
+        return;
+      }
       if (widget.queue case final queue?) {
         try {
           setState(() {
@@ -166,17 +185,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
                     ..._audio.map(ImportFile.stat),
                   ]),
                 ];
-          final n = await queue.add(inputs, {
-            'engine': _engine,
-            'language': language,
-            if (!_fast) ...{
-              'device': _device,
-              'computeType': _compute,
-              'model': model,
-              if (timing != null && (language == 'auto' || language == 'en'))
-                'englishTimingModel': timing,
-            },
-          });
+          final n = await queue.add(inputs, options);
           if (!mounted) return;
           if (n > 0) {
             Navigator.pop(context, n);
@@ -366,7 +375,9 @@ class _PreparationScreenState extends State<PreparationScreen> {
     child: Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.queue == null
+          widget.chapter != null
+              ? 'Reprocess chapter'
+              : widget.queue == null
               ? 'Prepare a reading book'
               : 'Preparation settings',
         ),
@@ -382,7 +393,12 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 8),
-              if (widget.batch.isNotEmpty) ...[
+              if (widget.chapter case final chapter?) ...[
+                Text(chapter, style: Theme.of(context).textTheme.titleLarge),
+                const Text(
+                  'Precision will match only this chapter using the local recordings. You can compare the result before keeping it.',
+                ),
+              ] else if (widget.batch.isNotEmpty) ...[
                 const Text(
                   'These books will run one at a time on this PC. Each finished book waits for your review.',
                 ),
@@ -492,35 +508,38 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 ],
               ],
               const Divider(height: 40),
-              Text(
-                'Preparation mode',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 12),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(
-                    value: 'precision',
-                    label: Text('Precision'),
-                    icon: Icon(Icons.graphic_eq),
-                  ),
-                  ButtonSegment(
-                    value: 'fast',
-                    label: Text('Fast'),
-                    icon: Icon(Icons.bolt_outlined),
-                  ),
-                  ButtonSegment(
-                    value: 'hybrid',
-                    label: Text('Hybrid'),
-                    icon: Icon(Icons.auto_fix_high),
-                  ),
-                ],
-                selected: {_engine},
-                onSelectionChanged: _busy
-                    ? null
-                    : (selection) => setState(() => _engine = selection.single),
-              ),
-              const SizedBox(height: 12),
+              if (widget.chapter == null) ...[
+                Text(
+                  'Preparation mode',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 'precision',
+                      label: Text('Precision'),
+                      icon: Icon(Icons.graphic_eq),
+                    ),
+                    ButtonSegment(
+                      value: 'fast',
+                      label: Text('Fast'),
+                      icon: Icon(Icons.bolt_outlined),
+                    ),
+                    ButtonSegment(
+                      value: 'hybrid',
+                      label: Text('Hybrid'),
+                      icon: Icon(Icons.auto_fix_high),
+                    ),
+                  ],
+                  selected: {_engine},
+                  onSelectionChanged: _busy
+                      ? null
+                      : (selection) =>
+                            setState(() => _engine = selection.single),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (_engine == 'hybrid')
                 const Padding(
                   padding: EdgeInsets.only(bottom: 12),
@@ -697,7 +716,9 @@ class _PreparationScreenState extends State<PreparationScreen> {
                   onPressed: () => _start(download: false),
                   icon: const Icon(Icons.auto_awesome),
                   label: Text(
-                    widget.queue == null
+                    widget.chapter != null
+                        ? 'Run Precision'
+                        : widget.queue == null
                         ? 'Create reading book'
                         : 'Add to queue',
                   ),

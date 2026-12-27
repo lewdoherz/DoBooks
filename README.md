@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.31.0 Preview** adds the [Windows synchronization workspace](#synchronization-workspace), batch preparation and [alignment review](#alignment-review). It includes [metadata and covers](#metadata-and-covers) and [preparation from linked books](#prepare-linked-books) from 0.30.0. See the [0.31.0 notes](RELEASE_0.31.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.32.0 Preview** adds [timing corrections](#timing-corrections), chapter reprocessing and comparisons on a shared timeline. It includes the [synchronization workspace](#synchronization-workspace) and [alignment review](#alignment-review) from 0.31.0. See the [0.32.0 notes](RELEASE_0.32.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.31.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.32.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -140,6 +140,25 @@ Select **Review timing** under an installed Read & Listen book on the Bookshelf 
 - The diagram shows word timing across the selected track. A flag marks a missing track alignment or a gap of at least 15 seconds, including leading and trailing gaps. Pauses, introductions, credits and music can explain them.
 - Choose a recording and use the slider, **Start**, **Middle**, **End** or one of its longest gaps. **Listen to sample** plays up to 12 seconds with highlighted words and a short lead-in. It uses the source recording and leaves reading position, listening progress and activity history alone. Keep the source recordings available until review.
 - Precision reports matched recognized words. Fast reports the fraction of audio mapped. Neither is a timing accuracy score. Sample different chapters and a few difficult passages before approving a book. If the editions differ or the timing drifts, check the recording order and language, then prepare again with appropriate settings.
+
+## Timing corrections
+
+Open **Correct timing** below an installed Read & Listen book on the Bookshelf or Reading desk. The shortcut starts near your listening position. You can also open **Review timing** and choose **Correct timing** at the current sample. On Windows, **Synchronization → Correct timing** lists installed editions. Approve a queued preparation first. Close the active reader or mini-player before editing.
+
+1. Choose a chapter by title or number. Step through timed words with the arrows, use the slider or tap the timeline near a word. The upper lane shows the original and the lower lane shows your draft. Both use the same recording. **Listen & compare** plays up to 12 seconds, including a short lead-in. It leaves your saved positions and activity unchanged.
+2. Choose word, paragraph or chapter. Set the step in milliseconds and tap **Earlier** if the highlight lags the voice, or **Later** if it leads. For one word, adjust either edge individually or move both together. Shifts that cross a recording boundary, reverse a word or increase an overlap are refused.
+3. Check shifted, added and removed counts. Tap **Next change** to step between shifted or newly matched words. Counts describe differences, not timing accuracy. Undo and redo retain up to 30 steps in the current session. **Reset chapter** restores that chapter to the installed timings.
+4. **Save copy → Save & link copy** installs another local edition. Keep room for the temporary portable package and the installed copy. Both editions have their own progress, bookmarks and notes. Group membership uses the existing details sync. Use Transfers to publish the new book. With both copies installed, open the corrected copy and turn on **Compare with parent edition** to compare it with the source.
+
+Edits save automatically on this device under `timing-drafts`, keyed to the installed manifest. They survive a restart and clear when the corrected copy is installed. The original package and audio remain unchanged. Drafts do not travel through the VPS.
+
+### Reprocess one chapter on Windows
+
+Choose **Reprocess chapter**, review the recording intervals, pick a local speech model and language, and select **Run Precision**. You can download a model in the settings. Wait for any active batch preparation to finish first. Cancel to leave the existing draft alone.
+
+The worker matches only the selected chapter's text. It uses the recordings spanned by its timed words, bounded by adjacent chapter cues or recording edges. It may decode the prefix of a long recording to locate the exact samples. Only the selected intervals reach recognition. A chapter with missing or interleaved anchors may require full preparation. A single-section book can use all of its recordings.
+
+Compare the result with the current draft, then **Keep in draft** or **Discard result**. Keeping the result replaces timings in that chapter, including manual adjustments. Other chapters remain unchanged. Leaving the preview without keeping it discards that result.
 
 ## Prepare linked books
 
@@ -382,9 +401,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.31.0/DoBooks-0.31.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.32.0/DoBooks-0.32.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.31.0/DoBooks-Preview-0.31.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.32.0/DoBooks-Preview-0.32.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

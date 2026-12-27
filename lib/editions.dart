@@ -19,6 +19,7 @@ extension Edition on ShelfItem {
       (source == null || canSync);
   String get editionInfo => [
     format.label,
+    if (local?.alignment['engine'] == 'corrected') 'Corrected timing',
     location,
     if (details.narrator.isNotEmpty) details.narrator,
   ].join('  ·  ');
