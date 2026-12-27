@@ -40,22 +40,28 @@ String _clean(String? value) =>
 Future<void> writePortableBook(
   File target,
   Map<String, dynamic> doc,
-  Map<String, File> assets,
-) async {
+  Map<String, File> assets, {
+  List<int>? originalManifest,
+}) async {
   ReaderBook.fromJson(doc, '');
-  final manifest = utf8.encode(jsonEncode(doc));
+  final manifest = originalManifest ?? utf8.encode(jsonEncode(doc));
   if (manifest.length > 64 * 1024 * 1024) {
     throw const FormatException('Book text exceeds 64 MiB.');
   }
   final zip = ZipFileEncoder()
     ..create(target.path, modified: DateTime(2000, 1, 1));
   try {
-    zip.addArchiveFile(ArchiveFile.bytes('book.json', manifest));
+    // A repeat export must have the same digest for byte-range resume.
+    final fixed = DateTime(2000, 1, 1).millisecondsSinceEpoch ~/ 1000;
+    zip.addArchiveFile(
+      ArchiveFile.bytes('book.json', manifest)..lastModTime = fixed,
+    );
     for (final file in assets.entries) {
       final input = InputFileStream(file.value.path);
       try {
         zip.addArchiveFile(
           ArchiveFile.stream(safeBookPath(file.key), input)
+            ..lastModTime = fixed
             ..compression = CompressionType.none,
         );
       } finally {

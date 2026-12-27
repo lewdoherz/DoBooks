@@ -152,36 +152,52 @@ class CoverTile extends StatelessWidget {
     required this.open,
     required this.details,
     required this.queue,
+    this.select,
+    this.selected = false,
+    this.selecting = false,
   });
   final ShelfItem book;
-  final VoidCallback? open, details, queue;
+  final VoidCallback? open, details, queue, select;
+  final bool selected, selecting;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Material(
-      color: Colors.transparent,
+      color: selected
+          ? colors.primaryContainer.withValues(alpha: .65)
+          : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(15),
+        side: selected
+            ? BorderSide(color: colors.primary, width: 1.5)
+            : BorderSide.none,
+      ),
       child: InkWell(
-        onTap: open,
-        onLongPress: details,
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
-                    child: FittedBox(child: ShelfCover(book: book)),
-                  ),
-                  if (book.readableOffline)
+        onTap: selecting ? select : open,
+        onLongPress: select ?? details,
+        borderRadius: BorderRadius.circular(15),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: selecting ? 7 : 2,
+            vertical: selecting ? 6 : 0,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
+                      child: FittedBox(child: ShelfCover(book: book)),
+                    ),
                     Positioned(
-                      left: 2,
-                      bottom: 5,
+                      left: 5,
+                      bottom: 7,
                       child: Tooltip(
-                        message: 'Available offline',
+                        message: book.location,
                         child: Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
@@ -189,98 +205,117 @@ class CoverTile extends StatelessWidget {
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
-                            Icons.offline_pin_rounded,
+                            book.local != null
+                                ? book.source == null
+                                      ? Icons.devices_rounded
+                                      : Icons.offline_pin_rounded
+                                : book.readableOffline
+                                ? Icons.menu_book_rounded
+                                : Icons.cloud_outlined,
                             size: 15,
                             color: colors.primary,
                           ),
                         ),
                       ),
                     ),
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: IconButton.filledTonal(
-                      icon: Icon(
-                        book.queued
-                            ? Icons.playlist_add_check_rounded
-                            : Icons.playlist_add_rounded,
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      child: selecting
+                          ? IconButton.filledTonal(
+                              tooltip: selected
+                                  ? 'Deselect book'
+                                  : 'Select for upload',
+                              onPressed: select,
+                              icon: Icon(
+                                selected
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked_rounded,
+                              ),
+                            )
+                          : IconButton.filledTonal(
+                              icon: Icon(
+                                book.queued
+                                    ? Icons.playlist_add_check_rounded
+                                    : Icons.playlist_add_rounded,
+                              ),
+                              tooltip: book.queued
+                                  ? 'Remove from Up Next'
+                                  : 'Add to Up Next',
+                              style: IconButton.styleFrom(
+                                backgroundColor: colors.surfaceContainerHigh,
+                                foregroundColor: colors.primary,
+                              ),
+                              onPressed: queue,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: 10, child: Center(child: ShelfMeter(book))),
+              SizedBox(
+                height: MediaQuery.textScalerOf(context).scale(16) * 2.4,
+                child: Text(
+                  book.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'ReaderSerif',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    height: 1.14,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                book.author,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Tooltip(
+                    message: book.format.label,
+                    child: Icon(
+                      !book.format.audio
+                          ? Icons.auto_stories_rounded
+                          : !book.format.text
+                          ? Icons.headphones_rounded
+                          : Icons.library_music_outlined,
+                      size: 15,
+                      color: colors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      book.readingLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.primary,
                       ),
-                      tooltip: book.queued
-                          ? 'Remove from Up Next'
-                          : 'Add to Up Next',
-                      style: IconButton.styleFrom(
-                        backgroundColor: colors.surfaceContainerHigh,
-                        foregroundColor: colors.primary,
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Book details',
+                    child: InkWell(
+                      onTap: details,
+                      child: const Padding(
+                        padding: EdgeInsets.all(5),
+                        child: Icon(Icons.more_horiz_rounded, size: 19),
                       ),
-                      onPressed: queue,
                     ),
                   ),
                 ],
               ),
-            ),
-            SizedBox(height: 10, child: Center(child: ShelfMeter(book))),
-            SizedBox(
-              height: MediaQuery.textScalerOf(context).scale(16) * 2.4,
-              child: Text(
-                book.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'ReaderSerif',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  height: 1.14,
-                ),
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              book.author,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Tooltip(
-                  message: book.format.label,
-                  child: Icon(
-                    !book.format.audio
-                        ? Icons.auto_stories_rounded
-                        : !book.format.text
-                        ? Icons.headphones_rounded
-                        : Icons.library_music_outlined,
-                    size: 15,
-                    color: colors.primary,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    book.readingLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.primary,
-                    ),
-                  ),
-                ),
-                Tooltip(
-                  message: 'Book details',
-                  child: InkWell(
-                    onTap: details,
-                    child: const Padding(
-                      padding: EdgeInsets.all(5),
-                      child: Icon(Icons.more_horiz_rounded, size: 19),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

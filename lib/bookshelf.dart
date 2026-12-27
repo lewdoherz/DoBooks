@@ -54,6 +54,7 @@ class _Availability extends StatelessWidget {
         ? colors.error
         : colors.primary;
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Tooltip(
           message: item.format.label,
@@ -1159,8 +1160,12 @@ class ContinueBook extends StatelessWidget {
                               child: TextButton(
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
+                                    horizontal: 9,
                                   ),
+                                  backgroundColor: colors.surface.withValues(
+                                    alpha: .65,
+                                  ),
+                                  minimumSize: const Size(40, 32),
                                   foregroundColor:
                                       book.planRecord.conflict != null
                                       ? colors.error
@@ -1225,15 +1230,15 @@ class ContinueBook extends StatelessWidget {
                             ),
                           ),
                           child: Transform.rotate(
-                            angle: wide ? -.015 : -.020,
+                            angle: wide ? -.025 : -.018,
                             child: SizedBox(
                               width: compact
-                                  ? 82
+                                  ? 84
                                   : wide
-                                  ? 164
+                                  ? 176
                                   : active
                                   ? 90
-                                  : 118,
+                                  : 122,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(9),
@@ -1272,9 +1277,10 @@ class ContinueBook extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontFamily: 'ReaderSerif',
-                                  fontSize: wide ? 29 : 22,
-                                  height: 1.16,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: wide ? 30 : 22,
+                                  letterSpacing: wide ? -.45 : -.22,
+                                  height: 1.14,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
                               if (book.author.isNotEmpty) ...[
@@ -1297,9 +1303,26 @@ class ContinueBook extends StatelessWidget {
                                     color: colors.onSurfaceVariant,
                                   ),
                                 ),
-                              const SizedBox(height: 12),
-                              _Availability(book),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: colors.surface.withValues(
+                                      alpha: .74,
+                                    ),
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 5,
+                                    ),
+                                    child: _Availability(book),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
                               _BookProgress(book),
                               if (!active &&
                                   place != null &&

@@ -10,6 +10,8 @@ import 'import_planner.dart';
 import 'import_queue.dart';
 import 'preparation.dart';
 import 'standalone.dart';
+import 'remote_library.dart';
+import 'transfer_queue.dart';
 
 class ImportPulse extends StatelessWidget {
   const ImportPulse(this.queue, this.open, {super.key});
@@ -64,8 +66,10 @@ class ImportPulse extends StatelessWidget {
 enum _Filter { all, review, queue, history }
 
 class ImportsPage extends StatefulWidget {
-  const ImportsPage(this.queue, {super.key});
+  const ImportsPage(this.queue, {super.key, this.remote, this.transfers});
   final ImportQueue queue;
+  final RemoteLibrary? remote;
+  final VoidCallback? transfers;
   @override
   State<ImportsPage> createState() => _ImportsPageState();
 }
@@ -75,6 +79,85 @@ class _ImportsPageState extends State<ImportsPage> {
   _Filter filter = _Filter.all;
   final _selected = <ImportJob>{};
   bool _picking = false;
+  List<RemoteServerConfig> get _servers =>
+      widget.remote?.servers.where(widget.remote!.canUpload).toList() ?? [];
+  Future<String?> _destination({
+    String? folder,
+  }) => showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 540),
+    builder: (ctx) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+        children: [
+          Text(
+            folder == null ? 'Import and upload' : 'Automatic publishing',
+            style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+              fontFamily: 'ReaderSerif',
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            folder == null
+                ? 'Choose a destination for every ready book. Items awaiting review stay here.'
+                : 'New books in “${p.basename(folder)}” and its subfolders will upload after import. Existing imports and groups that need review stay local.',
+          ),
+          const SizedBox(height: 12),
+          if (folder != null)
+            ListTile(
+              leading: const Icon(Icons.computer_outlined),
+              title: const Text('This device only'),
+              onTap: () => Navigator.pop(ctx, ''),
+            ),
+          for (final s in _servers)
+            ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: Text(s.name),
+              subtitle: Text(Uri.tryParse(s.baseUrl)?.host ?? ''),
+              onTap: () => Navigator.pop(ctx, destinationKey(s)),
+            ),
+          if (_servers.isEmpty)
+            const Text('Refresh an upload-enabled library in Transfers.'),
+        ],
+      ),
+    ),
+  );
+  Widget _watchDestination(String folder) {
+    final target = q.publishing[folder];
+    final server = widget.remote?.servers
+        .where((s) => destinationKey(s) == target)
+        .firstOrNull;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () async {
+          final key = await _destination(folder: folder);
+          if (mounted && key != null) {
+            await q.setPublishing(folder, key.isEmpty ? null : key);
+          }
+        },
+        icon: Icon(
+          target == null
+              ? Icons.computer_outlined
+              : Icons.cloud_upload_outlined,
+          size: 18,
+        ),
+        label: Text(
+          target == null
+              ? 'This device only'
+              : server == null
+              ? 'Library unavailable'
+              : 'Publish to ${server.name}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
+  }
 
   Future<void> _choose({bool folder = false, bool watch = false}) async {
     setState(() => _picking = true);
@@ -165,7 +248,7 @@ class _ImportsPageState extends State<ImportsPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: q,
+    listenable: Listenable.merge([q, widget.remote]),
     builder: (context, _) {
       final t = Theme.of(context), c = t.colorScheme;
       final wide = MediaQuery.sizeOf(context).width >= 865;
@@ -222,7 +305,7 @@ class _ImportsPageState extends State<ImportsPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Review groups and track order. Bulk imports stay on this device. Originals stay in place.',
+                  'Review groups and track order. Imports stay on this device unless you choose to upload.',
                   style: t.textTheme.bodyMedium?.copyWith(height: 1.45),
                 ),
                 const SizedBox(height: 14),
@@ -286,7 +369,13 @@ class _ImportsPageState extends State<ImportsPage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      subtitle: Text(q.folderStatus[f] ?? 'Waiting to scan'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(q.folderStatus[f] ?? 'Waiting to scan'),
+                          if (widget.remote != null) _watchDestination(f),
+                        ],
+                      ),
                       trailing: IconButton(
                         tooltip: 'Stop watching',
                         onPressed: () => q.forget(f),
@@ -397,10 +486,31 @@ class _ImportsPageState extends State<ImportsPage> {
               (filter == _Filter.all || filter == _Filter.review))
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: FilledButton.icon(
-                onPressed: q.storageError == null ? q.approveReady : null,
-                icon: const Icon(Icons.playlist_add_check_rounded),
-                label: Text('Import ready ($ready)'),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.icon(
+                    onPressed: q.storageError == null
+                        ? () => q.approveReady()
+                        : null,
+                    icon: const Icon(Icons.playlist_add_check_rounded),
+                    label: Text('Import ready ($ready)'),
+                  ),
+                  if (_servers.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: q.storageError == null
+                          ? () async {
+                              final key = await _destination();
+                              if (key != null && mounted) {
+                                await q.approveReady(destination: key);
+                              }
+                            }
+                          : null,
+                      icon: const Icon(Icons.cloud_upload_outlined),
+                      label: const Text('Import and upload'),
+                    ),
+                ],
               ),
             ),
           const SizedBox(height: 14),
@@ -450,7 +560,17 @@ class _ImportsPageState extends State<ImportsPage> {
         },
       );
       return Scaffold(
-        appBar: AppBar(title: const Text('Imports')),
+        appBar: AppBar(
+          title: const Text('Imports'),
+          actions: [
+            if (widget.transfers != null)
+              IconButton(
+                tooltip: 'Transfers',
+                onPressed: widget.transfers,
+                icon: const Icon(Icons.swap_vert_rounded),
+              ),
+          ],
+        ),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(

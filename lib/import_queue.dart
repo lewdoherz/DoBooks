@@ -16,7 +16,7 @@ enum ImportStatus { ready, review, waiting, running, failed, done, cancelled }
 class ImportJob {
   ImportGroup group;
   ImportStatus status;
-  String? error, bookId;
+  String? error, bookId, destination, watchRoot;
   bool duplicate = false;
   ImportJob(this.group, this.status);
   bool get finished =>
@@ -30,6 +30,8 @@ class ImportJob {
     'status': status.name,
     'error': error,
     'bookId': bookId,
+    'destination': destination,
+    'watchRoot': watchRoot,
     'duplicate': duplicate,
   };
   factory ImportJob.fromJson(Map row) {
@@ -47,6 +49,8 @@ class ImportJob {
       )
       ..error = row['error']
       ..bookId = row['bookId']
+      ..destination = row['destination']
+      ..watchRoot = row['watchRoot']
       ..duplicate = row['duplicate'] == true;
   }
 }
@@ -72,6 +76,8 @@ Future<void> _check(List<ImportFile> files) => Isolate.run(() {
 class ImportQueue extends ChangeNotifier {
   final BookLibrary library;
   final VoidCallback? onImported;
+  final Future<void> Function(String key, String id)? publish;
+  final Map<String, String> publishing = {};
   final List<ImportJob> jobs = [];
   final List<String> folders = [];
   final Map<String, String> folderStatus = {};
@@ -94,6 +100,7 @@ class ImportQueue extends ChangeNotifier {
   ImportQueue(
     this.library, {
     this.onImported,
+    this.publish,
     this.quiet = const Duration(seconds: 15),
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now;
@@ -130,6 +137,7 @@ class ImportQueue extends ChangeNotifier {
         }
         jobs.addAll((data['jobs'] as List).cast<Map>().map(ImportJob.fromJson));
         folders.addAll((data['folders'] as List).cast<String>());
+        publishing.addAll(Map<String, String>.from(data['publishing'] ?? {}));
         _seen.addAll(Map<String, String>.from(data['seen']));
         paused = data['paused'] == true;
       }
@@ -158,6 +166,7 @@ class ImportQueue extends ChangeNotifier {
       'paused': paused,
       'jobs': jobs,
       'folders': folders,
+      'publishing': publishing,
       'seen': _seen,
     });
     final future = _writing = _writing.then((_) async {
@@ -322,6 +331,11 @@ class ImportQueue extends ChangeNotifier {
               : ImportStatus.ready,
         ),
       );
+      if (watch != null && warning == null) {
+        jobs.last
+          ..watchRoot = watch
+          ..destination = publishing[watch];
+      }
       for (final f in group.files) {
         if (!picked) _seen[f.key] = f.stamp;
       }
@@ -358,7 +372,26 @@ class ImportQueue extends ChangeNotifier {
     if (storageError == null) await scanWatched();
   }
 
+  void _detach(String folder) {
+    publishing.remove(folder);
+    for (final job in jobs.where((j) => !j.finished && j.watchRoot == folder)) {
+      job.destination = null;
+    }
+  }
+
+  Future<void> setPublishing(String folder, String? key) async {
+    final existing = folders
+        .where((item) => pathKey(item) == pathKey(folder))
+        .firstOrNull;
+    if (existing == null) return;
+    folder = existing;
+    _detach(folder);
+    if (key != null) publishing[folder] = key;
+    await _save();
+  }
+
   Future<void> forget(String folder) async {
+    _detach(folder);
     folders.remove(folder);
     _samples.remove(folder);
     folderStatus.remove(folder);
@@ -403,9 +436,12 @@ class ImportQueue extends ChangeNotifier {
     await persist();
   }
 
-  Future<void> approveReady() async {
+  Future<void> approveReady({String? destination}) async {
     for (final job in jobs) {
-      if (job.status == ImportStatus.ready) job.status = ImportStatus.waiting;
+      if (job.status == ImportStatus.ready) {
+        job.status = ImportStatus.waiting;
+        job.destination = destination;
+      }
     }
     await persist();
   }
@@ -515,33 +551,48 @@ class ImportQueue extends ChangeNotifier {
         if (stopped()) continue;
         final files = job.group.files;
         try {
-          await _check(files);
-          existing ??= await library.root
-              .list(followLinks: false)
-              .where((e) => e is Directory)
-              .map((e) => p.basename(e.path))
-              .toSet();
-          if (stopped()) continue;
-          final ReaderBook book;
-          if (files.first.ext == '.abook') {
-            book = await library.importPackage(
-              files.single.path,
-              isCancelled: stopped,
-              beforeCommit: () => _check(files),
-            );
-          } else {
-            book = await importStandalone(
-              library,
-              files.map((f) => BookInput.drop(f.path)).toList(),
-              isCancelled: stopped,
-              beforeInstall: () => _check(files),
-            );
+          if (job.bookId == null) {
+            await _check(files);
+            existing ??= await library.root
+                .list(followLinks: false)
+                .where((e) => e is Directory)
+                .map((e) => p.basename(e.path))
+                .toSet();
+            if (stopped()) continue;
+            final ReaderBook book;
+            if (files.first.ext == '.abook') {
+              book = await library.importPackage(
+                files.single.path,
+                isCancelled: stopped,
+                beforeCommit: () => _check(files),
+              );
+            } else {
+              book = await importStandalone(
+                library,
+                files.map((f) => BookInput.drop(f.path)).toList(),
+                isCancelled: stopped,
+                beforeInstall: () => _check(files),
+              );
+            }
+            job.bookId = book.id;
+            job.duplicate = !existing.add(book.id);
+            job.group = ImportGroup(files, book.title);
+            completed++;
+            // Write the local installation receipt before handing it to the upload queue.
+            if (job.destination != null && !stopped()) await _save();
           }
-          job.status = ImportStatus.done;
-          job.bookId = book.id;
-          job.duplicate = !existing.add(book.id);
-          job.group = ImportGroup(files, book.title);
-          completed++;
+          if (!stopped()) {
+            final key = job.destination;
+            if (key != null) {
+              if (publish == null || storageError != null) {
+                throw const FileSystemException(
+                  'Saved locally. Retry to queue the upload.',
+                );
+              }
+              await publish!(key, job.bookId!);
+            }
+            job.status = ImportStatus.done;
+          }
         } catch (e) {
           if (!stopped()) {
             job.status = ImportStatus.failed;

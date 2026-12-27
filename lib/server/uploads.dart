@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'auth.dart';
 import 'library_index.dart';
 
 class UploadFailure implements Exception {
@@ -17,6 +18,7 @@ class _Transfer {
   final String owner, digest;
   final int size;
   final File file;
+  DateTime updated = DateTime.now().toUtc();
   _Transfer(this.owner, this.digest, this.size, this.file);
 }
 
@@ -39,19 +41,112 @@ class Uploads {
         !p.equals(await folder.resolveSymbolicLinks(), folder.path)) {
       throw const FormatException('Invalid uploads directory');
     }
-    // The server owner lock is held. Only reclaim this service's interrupted transfer.
-    final old = File(p.join(folder.path, '.dobooks-partial'));
-    if (await FileSystemEntity.type(old.path, followLinks: false) ==
-        FileSystemEntityType.file) {
-      await old.delete();
-    }
     return folder;
   }
 
-  Future<void> close() async {
+  static const retention = Duration(hours: 24);
+  static const reserved = Duration(minutes: 30);
+  File get _checkpoint => File(p.join(folder.path, '.dobooks-resume.json'));
+  File get _partial => File(p.join(folder.path, '.dobooks-partial'));
+  Future<void> _save(_Transfer transfer, int offset) async {
+    final now = DateTime.now().toUtc();
+    await privateAtomicWrite(
+      _checkpoint,
+      jsonEncode({
+        'owner': transfer.owner,
+        'sha256': transfer.digest,
+        'bytes': transfer.size,
+        'offset': offset,
+        'updated': now.millisecondsSinceEpoch,
+      }),
+    );
+    transfer.updated = now;
+  }
+
+  // Only flushed chunks with a committed checkpoint are resumable. A crash
+  // during the following request may leave an unacknowledged suffix.
+  Future<void> restore() async {
+    final file = _partial, meta = _checkpoint;
+    for (final path in [file.path, meta.path]) {
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.notFound) {
+        throw const FormatException('Unexpected upload staging entry.');
+      }
+    }
+    if (!await file.exists() ||
+        !await meta.exists() ||
+        await meta.length() > 4096) {
+      await close();
+      return;
+    }
+    try {
+      final row = jsonDecode(await meta.readAsString());
+      if (row is! Map) throw const FormatException();
+      final digest = row['sha256'],
+          owner = row['owner'],
+          size = row['bytes'],
+          offset = row['offset'],
+          time = row['updated'];
+      final hex = RegExp(r'^[0-9a-f]{64}$');
+      if (digest is! String ||
+          owner is! String ||
+          !hex.hasMatch(owner) ||
+          !hex.hasMatch(digest) ||
+          time is! int ||
+          size is! int ||
+          size <= 0 ||
+          size > min(index.limits.packageBytes, 8 * 1024 * 1024 * 1024) ||
+          offset is! int ||
+          offset <= 0 ||
+          offset > size ||
+          offset > await file.length()) {
+        throw const FormatException();
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (time > now || now - time >= retention.inMilliseconds) {
+        throw const FormatException();
+      }
+      if (await file.length() != offset) {
+        final out = await file.open(mode: FileMode.append);
+        try {
+          await out.truncate(offset);
+          await out.flush();
+        } finally {
+          await out.close();
+        }
+      }
+      _pending = _Transfer(owner, digest, size, file)
+        ..updated = DateTime.fromMillisecondsSinceEpoch(time, isUtc: true);
+      _schedule();
+    } on FormatException {
+      await close();
+    }
+  }
+
+  void _schedule() {
     _expiry?.cancel();
-    final file = _pending?.file;
-    if (file != null && await file.exists()) await file.delete();
+    final pending = _pending;
+    if (pending != null) {
+      _expiry = Timer(
+        pending.updated.add(retention).difference(DateTime.now()),
+        _expire,
+      );
+    }
+  }
+
+  void suspend() {
+    _expiry?.cancel();
+  }
+
+  Future<void> close() async {
+    suspend();
+    for (final f in [_partial, _checkpoint]) {
+      if (await FileSystemEntity.type(f.path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        await f.delete();
+      }
+    }
     _pending = null;
   }
 
@@ -100,8 +195,26 @@ class Uploads {
         }
       }
       var current = _pending;
+      if (current != null &&
+          DateTime.now().difference(current.updated) >= retention) {
+        await close();
+        current = null;
+      }
       if (current != null && current.owner != owner) {
-        throw const UploadFailure(423);
+        if (DateTime.now().difference(current.updated) < reserved) {
+          throw const UploadFailure(423);
+        }
+        if (request.method == 'GET') {
+          return {'offset': 0};
+        }
+        if (request.method != 'PUT' ||
+            request.headers.value('x-dobooks-offset') != '0' ||
+            request.contentLength <= 0 ||
+            request.contentLength > min(size, maxChunk)) {
+          throw const UploadFailure(423);
+        }
+        await close();
+        current = null;
       }
       if (current != null &&
           (current.digest != digest || current.size != size)) {
@@ -131,7 +244,7 @@ class Uploads {
           }
           if (current == null) {
             await reserveUploadSpace(folder, size * 2);
-            final file = File(p.join(folder.path, '.dobooks-partial'));
+            final file = _partial;
             await file.create(exclusive: true);
             current = _pending = _Transfer(owner, digest, size, file);
           }
@@ -152,6 +265,7 @@ class Uploads {
             }
             if (received != length) throw const UploadFailure(400);
             await output.flush();
+            await _save(current, offset + length);
           } catch (_) {
             await output.truncate(offset);
             rethrow;
@@ -165,6 +279,13 @@ class Uploads {
           try {
             final book = await index.publish(current.file, digest, authorized);
             _pending = null;
+            // Publication already succeeded. A stale receipt without its staging
+            // file is harmless and will be reclaimed on startup.
+            try {
+              if (await _checkpoint.exists()) await _checkpoint.delete();
+            } on FileSystemException {
+              /* Reclaim on restart. */
+            }
             return {'published': true, 'revision': book.revision};
           } on UploadConflict {
             await close();
@@ -184,9 +305,7 @@ class Uploads {
       throw const UploadFailure(507);
     } finally {
       _busy = false;
-      if (_pending != null) {
-        _expiry = Timer(const Duration(minutes: 30), _expire);
-      }
+      _schedule();
     }
   }
 }

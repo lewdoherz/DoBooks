@@ -245,7 +245,11 @@ class LibraryServer {
       http.autoCompress = false;
       http.idleTimeout = const Duration(seconds: 15);
       final server = LibraryServer._(options, auth, index, http);
-      if (options.allowUploads) server._uploads = Uploads(index, uploads!);
+      if (options.allowUploads) {
+        final transfers = Uploads(index, uploads!);
+        await transfers.restore();
+        server._uploads = transfers;
+      }
       http.listen(server._accept, onError: (Object _) {});
       return server;
     } catch (_) {
@@ -914,7 +918,7 @@ class LibraryServer {
     }
     await Future.wait(_requests.toList());
     try {
-      await _uploads?.close();
+      _uploads?.suspend();
       await _index.close();
     } finally {
       await _auth.close();

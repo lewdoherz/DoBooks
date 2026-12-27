@@ -28,6 +28,8 @@ import 'branding.dart';
 import 'add_books.dart';
 import 'import_queue.dart';
 import 'imports_page.dart';
+import 'transfer_queue.dart';
+import 'transfers_page.dart';
 import 'standalone.dart';
 import 'library.dart';
 import 'listening.dart';
@@ -143,9 +145,78 @@ class _LibraryScreenState extends State<LibraryScreen>
   bool _busy = true, _managing = false, _foreground = true;
   String? _selected, _error, _uploadTo;
   bool _includeStandalone = false;
+  late final _transfers = TransferQueue(
+    widget.library,
+    onPublished: _didPublish,
+  );
+  Timer? _uploadRefresh;
+  void _didPublish() {
+    if (!mounted) return;
+    _uploadRefresh?.cancel();
+    _uploadRefresh = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) unawaited(_sync());
+    });
+  }
+
+  final _selectedUploads = <String>{};
+  bool _selectCovers = false;
+  bool get _pickingBooks => _selectCovers || _selectedUploads.isNotEmpty;
+  void _endSelection() {
+    _selectCovers = false;
+    _selectedUploads.clear();
+  }
+
+  void _toggleUpload(ShelfItem b) => setState(() {
+    if (!_selectedUploads.add(b.id)) _selectedUploads.remove(b.id);
+  });
+  Future<void> _showTransfers({bool uploads = false}) async {
+    await _connect();
+    if (!mounted) return;
+    final api = _remote;
+    if (api == null) {
+      _message('Could not open your saved libraries.');
+      return;
+    }
+    final initial = Set<String>.of(_selectedUploads);
+    if (_pickingBooks) setState(_endSelection);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransfersPage(
+          queue: _transfers,
+          remote: api,
+          imports: _imports,
+          showQueue: uploads,
+          initial: initial,
+          locals: () => _books,
+          openImports: () async {
+            await _imports.load();
+            if (mounted) {
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (page) => ImportsPage(
+                    _imports,
+                    remote: api,
+                    transfers: () => Navigator.pop(page),
+                  ),
+                ),
+              );
+            }
+          },
+          connect: _remoteLibraries,
+          openDownloads: _offlineLibrary,
+          downloadCount: () => _downloads?.selected.length ?? 0,
+        ),
+      ),
+    );
+    if (mounted) unawaited(_sync());
+  }
+
   late final _imports = ImportQueue(
     widget.library,
     onImported: _importsChanged,
+    publish: _transfers.enqueueInstalled,
   );
   Timer? _importRefresh;
   void _importsChanged() {
@@ -165,7 +236,10 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (paths != null) unawaited(_imports.addPaths(paths));
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(builder: (_) => ImportsPage(_imports)),
+      MaterialPageRoute(
+        builder: (_) =>
+            ImportsPage(_imports, remote: _remote, transfers: _showTransfers),
+      ),
     );
   }
 
@@ -184,7 +258,9 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   File get _preference =>
       File('${widget.library.root.parent.path}/upload-after-preparation.json');
-  bool get _transfer => _remote?.download != null || _remote?.upload != null;
+  bool get _manualUpload =>
+      _remote?.upload != null && _remote?.upload != _transfers.operation;
+  bool get _transfer => _remote?.download != null || _manualUpload;
   PlaybackSession? _session;
   Widget? _activeReader;
   bool get _mini => _session?.collapsed == true;
@@ -225,14 +301,16 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _importRefresh?.cancel();
+    _remote?.removeListener(_changed);
     _imports.dispose();
+    _uploadRefresh?.cancel();
+    _transfers.dispose();
     _downloads?.dispose();
     _session?.finish();
     if (Platform.isWindows) _drop.setMethodCallHandler(null);
     _listening.onGoalChanged = null;
     _search.dispose();
     unawaited(_shelf.suspend());
-    _remote?.removeListener(_changed);
     unawaited(_remote?.close());
     super.dispose();
   }
@@ -268,6 +346,8 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
       _remote = remote;
       remote.addListener(_changed);
+      await _transfers.attach(remote);
+      if (!mounted) return;
       if (Platform.isWindows && await _preference.exists()) {
         try {
           final data = jsonDecode(await _preference.readAsString());
@@ -377,7 +457,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   OfflineQueue? _downloads;
   bool get _batch => _downloads?.running == true;
   bool get _canRead =>
-      !_busy && !_managing && (!_opening || _mini) && _remote?.upload == null;
+      !_busy && !_managing && (!_opening || _mini) && !_manualUpload;
   bool get _canManageQueue => !_locked || (_batch && !_managing && !_busy);
 
   OfflineQueue _queue(RemoteLibrary remote) {
@@ -691,7 +771,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
-  Future<void> _publish(String path, {bool standalone = false}) async {
+  Future<void> _publish(ReaderBook book, {bool standalone = false}) async {
     final remote = _remote;
     if (remote == null || _uploadTo == null) return;
     final server = remote.servers.where((s) => s.id == _uploadTo).firstOrNull;
@@ -704,15 +784,20 @@ class _LibraryScreenState extends State<LibraryScreen>
           preference['id'] != server.id) {
         return;
       }
-      if (!remote.canUpload(server)) await remote.refresh(server);
-      final added = await remote.uploadBook(server, File(path));
+      await _queueUpload(book, server);
+    } catch (_) {
+      _message('Saved locally. Retry in Transfers.');
+    }
+  }
+
+  Future<void> _queueUpload(ReaderBook book, RemoteServerConfig server) async {
+    try {
+      final n = await _transfers.enqueue(destinationKey(server), [book]);
       _message(
-        added ? 'Added to ${server.name}.' : 'Already in ${server.name}.',
+        n == 0 ? 'Already in the upload queue.' : 'Queued for ${server.name}.',
       );
     } catch (_) {
-      _message(
-        'Saved locally. Retry from Details for standalone books or Online library for a prepared package.',
-      );
+      _message('Could not queue this book. Check Transfers.');
     }
   }
 
@@ -749,15 +834,13 @@ class _LibraryScreenState extends State<LibraryScreen>
         ? files
         : await reviewTracks(context, files);
     if (!mounted || sources == null) return;
-    await _import(
-      () => importStandalone(
-        widget.library,
-        sources,
-        publish: Platform.isWindows && _uploadTo != null && _includeStandalone
-            ? (path) => _publish(path, standalone: true)
-            : null,
-      ),
-    );
+    await _import(() async {
+      final book = await importStandalone(widget.library, sources);
+      if (Platform.isWindows && _includeStandalone && mounted) {
+        await _publish(book, standalone: true);
+      }
+      return book;
+    });
   }
 
   Future<void> _addBooks() async {
@@ -832,7 +915,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     try {
       await _shelf.suspend();
       imported = await operation();
-      if (prepared != null && mounted) await _publish(prepared);
+      if (prepared != null && mounted) await _publish(imported);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -1638,6 +1721,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           Icons.offline_pin_outlined,
           _canManageQueue ? _offlineLibrary : null,
         ),
+        link('Transfers', Icons.swap_vert_rounded, _showTransfers),
         const Divider(height: 22),
       ],
     );
@@ -1699,7 +1783,6 @@ class _LibraryScreenState extends State<LibraryScreen>
               destinations:
                   current.local != null &&
                       current.source == null &&
-                      current.format != BookFormat.paired &&
                       _remote != null
                   ? _remote!.servers.where(_remote!.canUpload).toList()
                   : const [],
@@ -1744,23 +1827,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             !remote.canUpload(server)) {
           return;
         }
-        await _organize(() async {
-          final staging = await widget.library.root.parent.createTemp(
-            '.upload-',
-          );
-          try {
-            final package = File('${staging.path}/standalone.abook');
-            await exportStandalone(book, package);
-            final added = await remote.uploadBook(server, package);
-            _message(
-              added ? 'Added to ${server.name}.' : 'Already in ${server.name}.',
-            );
-          } on RemoteLibraryException catch (e) {
-            _message(e.message);
-          } finally {
-            await staging.delete(recursive: true);
-          }
-        });
+        await _queueUpload(book, server);
       case DetailAction.notebook:
         await _discover(true, only: target.book);
       case DetailAction.readEbook:
@@ -2102,6 +2169,18 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ),
                   ),
                 ),
+                if (desk && !_sideNavigation)
+                  IconButton(
+                    tooltip: 'Transfers',
+                    onPressed: _showTransfers,
+                    icon: const Icon(Icons.swap_vert_rounded),
+                  ),
+                if (desk && _coverDesk && !_pickingBooks && _books.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Select books to upload',
+                    onPressed: () => setState(() => _selectCovers = true),
+                    icon: const Icon(Icons.checklist_rounded),
+                  ),
                 if (desk && _coverDesk)
                   IconButton(
                     tooltip: widget.appearance.value.compactCovers
@@ -2573,7 +2652,19 @@ class _LibraryScreenState extends State<LibraryScreen>
           ],
         ),
         actions: [
-          if (_shelf.items.isNotEmpty) ...actions,
+          if (_pickingBooks) ...[
+            TextButton.icon(
+              onPressed: _selectedUploads.isEmpty ? null : _showTransfers,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: Text('Upload (${_selectedUploads.length})'),
+            ),
+            IconButton(
+              tooltip: 'Clear selection',
+              onPressed: () => setState(_endSelection),
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ] else if (_shelf.items.isNotEmpty)
+            ...actions,
           IconButton(
             tooltip: 'Appearance',
             onPressed: () => showAppearancePanel(context, widget.appearance),
@@ -2598,6 +2689,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 return;
               }
               switch (action) {
+                case 'transfers':
+                  unawaited(_showTransfers());
                 case 'imports':
                   unawaited(_showImports());
                 case 'discover':
@@ -2626,6 +2719,17 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'transfers',
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.swap_vert_rounded),
+                    SizedBox(width: 10),
+                    Flexible(child: Text('Transfers')),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'imports',
                 enabled: !_locked,
@@ -2764,6 +2868,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
                   slivers: [
                     SliverToBoxAdapter(
+                      child: UploadStrip(
+                        _transfers,
+                        () => _showTransfers(uploads: true),
+                      ),
+                    ),
+                    SliverToBoxAdapter(
                       child: ImportPulse(
                         _imports,
                         _locked ? null : _showImports,
@@ -2876,6 +2986,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                             itemBuilder: (ctx, i) {
                               final b = visible[i];
                               return CoverTile(
+                                selected: _selectedUploads.contains(b.id),
+                                selecting: _pickingBooks,
+                                select: b.local == null || _locked
+                                    ? null
+                                    : () => _toggleUpload(b),
                                 book: b,
                                 open: _canRead
                                     ? () => setState(() {
@@ -3123,6 +3238,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                               itemBuilder: (ctx, i) {
                                 final b = others[i];
                                 return CoverTile(
+                                  selected: _selectedUploads.contains(b.id),
+                                  selecting: _pickingBooks,
+                                  select: b.local == null || _locked
+                                      ? null
+                                      : () => _toggleUpload(b),
                                   book: b,
                                   open: _canRead ? () => _readItem(b) : null,
                                   details: _locked ? null : () => _details(b),

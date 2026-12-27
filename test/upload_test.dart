@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audiosubs_reader/library.dart';
@@ -153,4 +154,58 @@ void main() {
       expect((await app.refresh(remote)).length, 1);
     },
   );
+  for (final expired in [false, true]) {
+    test(
+      'server restores only confirmed upload bytes after restart, expired=$expired',
+      () async {
+        final file = await serverPackage(root);
+        final bytes = await file.readAsBytes();
+        final digest = sha256.convert(bytes).toString();
+        final client = serverTestClient();
+        addTearDown(() => client.close(force: true));
+        final configBefore = remote;
+        final q = await client.putUrl(
+          Uri.parse('http://127.0.0.1:${server.port}/v1/uploads/$digest'),
+        );
+        q.headers.set('authorization', 'Bearer ${remote.token}');
+        q.headers.set('x-dobooks-size', bytes.length);
+        q.headers.set('x-dobooks-offset', 0);
+        q.contentLength = 37;
+        q.add(bytes.take(37).toList());
+        final r = await q.close();
+        await r.drain<void>();
+        expect(r.statusCode, 200);
+        final dir = server.privateDirectory;
+        await server.stop();
+        final state = File('${dir.path}/uploads/.dobooks-resume.json');
+        final checkpoint = await state.readAsString();
+        expect(checkpoint, isNot(contains(remote.token)));
+        if (expired) {
+          final meta = jsonDecode(checkpoint);
+          meta['updated'] = 0;
+          await state.writeAsString(jsonEncode(meta));
+        }
+        await File('${dir.path}/uploads/.dobooks-partial')
+            .writeAsBytes([5, 6, 7], mode: FileMode.append);
+        await start(true);
+        final old = RemoteServerConfig(
+          id: configBefore.id,
+          serverId: configBefore.serverId,
+          token: configBefore.token,
+          name: 'Old',
+          baseUrl: remote.baseUrl,
+          allowHttp: true,
+        );
+        await app.saveServer(old);
+        await app.refresh(old);
+        final offsets = <int>[];
+        app.addListener(() {
+          if (app.upload?.phase == 'Uploading') offsets.add(app.upload!.sent);
+        });
+        expect(await app.uploadBook(old, file), isTrue);
+        expect(offsets.first, expired ? 0 : 37);
+        expect(await state.exists(), isFalse);
+      },
+    );
+  }
 }

@@ -15,6 +15,7 @@ class RemoteUpload {
   RemoteUpload(this.server, this.file, this.notify);
 
   String phase = 'Checking book';
+  String? digestSent;
   int total = 0, sent = 0;
   bool committing = false, cancelled = false;
 
@@ -65,7 +66,12 @@ class RemoteUpload {
           'The server needs more disk space before it can accept this book.',
         _ => null,
       };
-      if (reason != null) throw RemoteLibraryException('upload', reason);
+      if (reason != null) {
+        throw RemoteLibraryException(
+          response.statusCode == 423 ? 'busy' : 'upload',
+          reason,
+        );
+      }
       throw remoteHttpFailure(response.statusCode);
     }
     return RemoteTransport.readJson(response, 4096);
@@ -98,6 +104,7 @@ class RemoteUpload {
                 )
                 .first)
             .toString();
+    digestSent = digest;
     final state = await _call('GET', digest);
     if (state['published'] == true) return false;
     final offset = state['offset'];
