@@ -1756,3 +1756,63 @@ class _BookLandscape extends CustomPainter {
   @override
   bool shouldRepaint(_BookLandscape oldDelegate) => oldDelegate.dark != dark;
 }
+
+class TimingShortcut extends StatelessWidget {
+  const TimingShortcut({super.key, required this.book, required this.open});
+  final ShelfItem book;
+  final VoidCallback? open;
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context), c = t.colorScheme;
+    final tracks = book.local!.tracks;
+    final seconds = tracks.fold<int>(0, (n, b) => n + b.durationMs) ~/ 1000;
+    final time = seconds >= 3600
+        ? '${seconds ~/ 3600} hr ${seconds ~/ 60 % 60} min'
+        : seconds >= 60
+        ? '${seconds ~/ 60} min'
+        : '$seconds sec';
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Material(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: c.primary.withValues(alpha: .15)),
+        ),
+        color: c.secondaryContainer.withValues(alpha: .34),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: open,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(Icons.graphic_eq_rounded, color: c.primary, size: 23),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${tracks.length} ${tracks.length == 1 ? "track" : "tracks"}  ·  $time',
+                    style: t.textTheme.labelLarge,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Review timing',
+                      style: t.textTheme.labelLarge?.copyWith(
+                        color: c.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: c.primary, size: 20),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

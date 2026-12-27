@@ -1,3 +1,6 @@
+import 'preparation_runtime.dart';
+import 'preparation_queue.dart';
+import 'import_planner.dart';
 import 'standalone.dart' show naturalFileOrder;
 
 import 'dart:async';
@@ -13,12 +16,16 @@ import 'preparation_models.dart';
 import 'linked_preparation.dart';
 
 class PreparationScreen extends StatefulWidget {
+  final PreparationQueue? queue;
+  final List<PreparationInput> batch;
   final LinkedPreparation? linked;
   final String? ebook;
   final List<String> recordings;
   const PreparationScreen({
     super.key,
     this.linked,
+    this.queue,
+    this.batch = const [],
     this.ebook,
     this.recordings = const [],
   });
@@ -79,39 +86,6 @@ class _PreparationScreenState extends State<PreparationScreen> {
     }
   }
 
-  Future<(String, List<String>)> _invocation() async {
-    final executable = File(Platform.resolvedExecutable).parent;
-    final packaged = File(
-      p.join(executable.path, 'preparation_runtime', 'prepare.exe'),
-    );
-    if (await packaged.exists()) return (packaged.path, <String>[]);
-    final visited = <String>{};
-    for (final start in [Directory.current, executable]) {
-      var root = start;
-      for (var depth = 0; depth < 10; depth++) {
-        if (visited.add(root.path)) {
-          final bundled = File(
-            p.join(root.path, 'worker', 'runtime', 'prepare', 'prepare.exe'),
-          );
-          if (await bundled.exists()) return (bundled.path, <String>[]);
-          final python = File(
-            p.join(root.path, 'worker', '.venv', 'Scripts', 'python.exe'),
-          );
-          final script = File(p.join(root.path, 'worker', 'prepare.py'));
-          if (await python.exists() && await script.exists()) {
-            return (python.path, ['-u', script.path]);
-          }
-        }
-        final parent = root.parent;
-        if (parent.path == root.path) break;
-        root = parent;
-      }
-    }
-    throw StateError(
-      'Preparation runtime is not installed. Run scripts/setup_worker.ps1 from the project folder.',
-    );
-  }
-
   Future<void> _pickEbook() async {
     try {
       final result = await FilePicker.pickFile(
@@ -153,7 +127,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
     final language = _language.text.trim().toLowerCase();
     final timing = _models?.timingFor(model);
     if (!download) {
-      if (_ebook == null || _audio.isEmpty || (!_fast && model.isEmpty)) {
+      if ((widget.batch.isEmpty && (_ebook == null || _audio.isEmpty)) ||
+          (!_fast && model.isEmpty)) {
         setState(
           () => _error = _fast
               ? 'Choose an EPUB and audio files.'
@@ -175,6 +150,47 @@ class _PreparationScreenState extends State<PreparationScreen> {
           );
           return;
         }
+      }
+      if (widget.queue case final queue?) {
+        try {
+          setState(() {
+            _busy = true;
+            _error = null;
+            _cancelled = false;
+          });
+          final inputs = widget.batch.isNotEmpty
+              ? widget.batch
+              : [
+                  PreparationInput(p.basenameWithoutExtension(_ebook!), [
+                    ImportFile.stat(_ebook!),
+                    ..._audio.map(ImportFile.stat),
+                  ]),
+                ];
+          final n = await queue.add(inputs, {
+            'engine': _engine,
+            'language': language,
+            if (!_fast) ...{
+              'device': _device,
+              'computeType': _compute,
+              'model': model,
+              if (timing != null && (language == 'auto' || language == 'en'))
+                'englishTimingModel': timing,
+            },
+          });
+          if (!mounted) return;
+          if (n > 0) {
+            Navigator.pop(context, n);
+            return;
+          }
+          _error = 'These books are already queued or waiting for review.';
+        } catch (e) {
+          _error = e is FormatException
+              ? e.message
+              : 'Check the source files and available storage.';
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+        return;
       }
       try {
         final folder = await FilePicker.getDirectoryPath(
@@ -212,7 +228,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
     var stderr = '';
     var done = false;
     try {
-      final invocation = await _invocation();
+      final invocation = await preparationInvocation();
       final arguments = [...invocation.$2];
       if (download) {
         if (_models == null) {
@@ -348,7 +364,13 @@ class _PreparationScreenState extends State<PreparationScreen> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: Scaffold(
-      appBar: AppBar(title: const Text('Prepare a reading book')),
+      appBar: AppBar(
+        title: Text(
+          widget.queue == null
+              ? 'Prepare a reading book'
+              : 'Preparation settings',
+        ),
+      ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 900),
@@ -360,7 +382,22 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 8),
-              if (widget.linked case final pair?) ...[
+              if (widget.batch.isNotEmpty) ...[
+                const Text(
+                  'These books will run one at a time on this PC. Each finished book waits for your review.',
+                ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text('${widget.batch.length} selected'),
+                  children: [
+                    for (final b in widget.batch)
+                      ListTile(
+                        title: Text(b.title),
+                        subtitle: Text('${b.files.length - 1} recordings'),
+                      ),
+                  ],
+                ),
+              ] else if (widget.linked case final pair?) ...[
                 Text(
                   'Make a new synchronized edition. Both originals, notes and positions stay separate. Choose matching, unabridged recordings for the best timing.',
                 ),
@@ -659,7 +696,11 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 FilledButton.icon(
                   onPressed: () => _start(download: false),
                   icon: const Icon(Icons.auto_awesome),
-                  label: const Text('Create reading book'),
+                  label: Text(
+                    widget.queue == null
+                        ? 'Create reading book'
+                        : 'Add to queue',
+                  ),
                 ),
               if (_error != null)
                 Padding(

@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.30.0 Preview** adds [automatic metadata and bulk covers](#metadata-and-covers) and [synchronized editions from linked books](#prepare-linked-books). It includes [library review](#library-review) and [page turns](#page-turns) from 0.29.0. See the [0.30.0 notes](RELEASE_0.30.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.31.0 Preview** adds the [Windows synchronization workspace](#synchronization-workspace), batch preparation and [alignment review](#alignment-review). It includes [metadata and covers](#metadata-and-covers) and [preparation from linked books](#prepare-linked-books) from 0.30.0. See the [0.31.0 notes](RELEASE_0.31.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.30.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.31.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -120,6 +120,26 @@ The online actions send titles and available author names to Open Library and re
 **Copy reading position** looks for the same paragraph, allowing for differences in whitespace and preceding material. Repeated text requires a unique match using a neighboring paragraph. **Copy listening position** checks track count, titles on multi-track recordings and durations within one second per track. Duration checks cannot identify a narrator or distinguish all cuts. Verify the recording before accepting. The preview shows the old and new positions. Copying updates only the selected position on the destination. Close an active mini-player for either edition first.
 
 Linking keeps each format independent. The new [preparation workflow](#prepare-linked-books) can create a synchronized edition from two linked formats. [Library sync](REMOTE_LIBRARY.md#book-details-and-collections) shares links when both devices have matching editions.
+
+## Synchronization workspace
+
+On Windows, open **Add books → Synchronization** or **Library tools → Synchronization**. The Reading desk has a shortcut with the sound wave icon. Close any active mini-player before starting a listening review.
+
+1. **Choose pairs** lists fully installed, linked standalone ebooks and audiobooks alongside possible pairs waiting for review in Imports. Multiple narrators or versions appear as separate choices. Search for the title or narrator, check the source names, and select the combinations you want. **Add files** lets you queue an EPUB and ordered recordings directly.
+2. Choose settings once for the selection. Precision needs a local speech model. Fast works offline without a model download and requires at least 2 minutes 15 seconds of audio. Use **Add to queue**. To use different settings for different books, add another batch.
+3. One book runs at a time. Keep DoBooks open. You can leave the workspace and read or listen. The shelf shows the current book and pending reviews. Open **Job details** for source paths, attempt number and recent worker messages.
+4. **Pause after current** keeps the active job running. **Cancel** stops a single job. **Retry** restarts a failed or cancelled job from the beginning. Other books continue after a failure. After a restart, resume waiting jobs manually and retry interrupted ones. A queue entry checks the source sizes and modification times. If files changed, remove that job and select the sources again.
+5. Open **Review alignment** and check the result. **Approve & import** verifies the package and installs it locally. A linked pair creates a new member of the existing group. A matching Imports entry is marked done. Original files, bookmarks and positions remain separate. A result without word timings cannot be approved.
+
+The workspace keeps a private portable copy beside the local library until you remove the job. Allow room for that copy and the installed book. Use **Save a copy** on an imported job to export the package. Removing a job deletes its workspace copy only. To publish the approved edition, use **Transfers**. The workspace uses manual publishing even if automatic uploads are enabled for the original single-book workflow.
+
+## Alignment review
+
+Select **Review timing** under an installed Read & Listen book on the Bookshelf or Reading desk. On Windows you can also review pending jobs before import.
+
+- The diagram shows word timing across the selected track. A flag marks a missing track alignment or a gap of at least 15 seconds, including leading and trailing gaps. Pauses, introductions, credits and music can explain them.
+- Choose a recording and use the slider, **Start**, **Middle**, **End** or one of its longest gaps. **Listen to sample** plays up to 12 seconds with highlighted words and a short lead-in. It uses the source recording and leaves reading position, listening progress and activity history alone. Keep the source recordings available until review.
+- Precision reports matched recognized words. Fast reports the fraction of audio mapped. Neither is a timing accuracy score. Sample different chapters and a few difficult passages before approving a book. If the editions differ or the timing drifts, check the recording order and language, then prepare again with appropriate settings.
 
 ## Prepare linked books
 
@@ -362,9 +382,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.30.0/DoBooks-0.30.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.31.0/DoBooks-0.31.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.30.0/DoBooks-Preview-0.30.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.31.0/DoBooks-Preview-0.31.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

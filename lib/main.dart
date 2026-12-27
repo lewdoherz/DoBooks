@@ -46,6 +46,10 @@ import 'shelf_activity.dart';
 import 'activity_panel.dart';
 import 'recent_books.dart';
 import 'preparation.dart';
+import 'preparation_queue.dart';
+import 'synchronization_workspace.dart';
+import 'alignment_page.dart';
+import 'alignment_review.dart';
 import 'reader.dart';
 import 'playback_session.dart';
 import 'reading_sync.dart';
@@ -248,6 +252,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
+  late final _preparations = PreparationQueue(widget.library.root);
   late final _imports = ImportQueue(
     widget.library,
     onImported: _importsChanged,
@@ -339,6 +344,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     _importRefresh?.cancel();
     _remote?.removeListener(_changed);
     _enrichment.dispose();
+    _preparations.dispose();
     _imports.dispose();
     _uploadRefresh?.cancel();
     _transfers.dispose();
@@ -370,6 +376,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     } else {
       await _refresh();
     }
+    if (mounted && Platform.isWindows) unawaited(_preparations.load());
     if (mounted) unawaited(_imports.load());
     if (mounted) await _connect();
   }
@@ -885,6 +892,13 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _addBooks() async {
     final choice = await showAddBooks(context);
     if (!mounted || choice == null) return;
+    if (choice == AddChoice.synchronization) {
+      if (_opening) {
+        _message('Close the mini-player before opening Synchronization.');
+        return;
+      }
+      return _synchronization();
+    }
     if (choice == AddChoice.bulk) return _showImports();
     if (choice == AddChoice.prepared) return _choosePackage();
     if (choice == AddChoice.pair) return _prepare();
@@ -1604,6 +1618,36 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
+  Future<void> _synchronization() => _organize(() async {
+    await _preparations.load();
+    await _imports.load();
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SynchronizationWorkspace(
+          queue: _preparations,
+          shelf: _shelf,
+          imports: _imports,
+          refresh: _refresh,
+        ),
+      ),
+    );
+  });
+
+  Future<void> _alignment(ShelfItem item) => _organize(() async {
+    final book = _shelf.live(item)?.local;
+    if (book == null || book.format != BookFormat.paired || _opening) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AlignmentPage(
+          AlignmentReview(book),
+          paths: [for (final t in book.tracks) book.resolve(t.path)],
+        ),
+      ),
+    );
+  });
   Future<void> _prepare({
     String? ebook,
     List<String> recordings = const [],
@@ -1734,7 +1778,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_mini || MediaQuery.sizeOf(context).height < 780)
+        if (_mini || MediaQuery.sizeOf(context).height < 900)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
@@ -1776,12 +1820,42 @@ class _LibraryScreenState extends State<LibraryScreen>
           Icons.mic_none_rounded,
           () => _explore(BrowseKind.narrator),
         ),
-        link(
-          'Downloads',
-          Icons.offline_pin_outlined,
-          _canManageQueue ? _offlineLibrary : null,
-        ),
-        link('Transfers', Icons.swap_vert_rounded, _showTransfers),
+        if (_mini || MediaQuery.sizeOf(context).height < 900)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                tooltip: 'Downloads',
+                icon: const Icon(Icons.offline_pin_outlined),
+                onPressed: _canManageQueue ? _offlineLibrary : null,
+              ),
+              IconButton(
+                tooltip: 'Transfers',
+                icon: const Icon(Icons.swap_vert_rounded),
+                onPressed: _showTransfers,
+              ),
+              if (Platform.isWindows)
+                IconButton(
+                  tooltip: 'Synchronization',
+                  icon: const Icon(Icons.graphic_eq_rounded),
+                  onPressed: _locked || _opening ? null : _synchronization,
+                ),
+            ],
+          )
+        else ...[
+          link(
+            'Downloads',
+            Icons.offline_pin_outlined,
+            _canManageQueue ? _offlineLibrary : null,
+          ),
+          link('Transfers', Icons.swap_vert_rounded, _showTransfers),
+          if (Platform.isWindows)
+            link(
+              'Synchronization',
+              Icons.graphic_eq_rounded,
+              _locked || _opening ? null : _synchronization,
+            ),
+        ],
         const Divider(height: 22),
       ],
     );
@@ -2757,6 +2831,13 @@ class _LibraryScreenState extends State<LibraryScreen>
     Widget after(bool side) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (current != null &&
+            current.local?.format == BookFormat.paired &&
+            !_opening)
+          TimingShortcut(
+            book: current,
+            open: _locked ? null : () => _alignment(current),
+          ),
         if (current != null && companions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -2925,6 +3006,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                   return;
                 }
                 switch (action) {
+                  case 'synchronization':
+                    unawaited(_synchronization());
                   case 'metadata':
                     unawaited(_metadata());
                   case 'review-library':
@@ -2985,6 +3068,19 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ],
                   ),
                 ),
+                if (Platform.isWindows)
+                  PopupMenuItem(
+                    value: 'synchronization',
+                    enabled: !_locked && !_opening,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.graphic_eq_rounded),
+                        SizedBox(width: 10),
+                        Flexible(child: Text('Synchronization')),
+                      ],
+                    ),
+                  ),
                 PopupMenuItem(
                   value: 'editions',
                   enabled: current != null && !_locked,
@@ -3147,6 +3243,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                         : 'bookshelf',
                   ),
                   slivers: [
+                    if (Platform.isWindows)
+                      SliverToBoxAdapter(
+                        child: PreparationStrip(
+                          _preparations,
+                          _locked || _opening ? null : _synchronization,
+                        ),
+                      ),
                     SliverToBoxAdapter(
                       child: UploadStrip(
                         _transfers,

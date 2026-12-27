@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'standalone.dart';
 
-enum AddChoice { ebook, audio, pair, prepared, bulk }
+enum AddChoice { ebook, audio, pair, prepared, bulk, synchronization }
 
 Future<AddChoice?> showAddBooks(BuildContext context) =>
     showModalBottomSheet<AddChoice>(
@@ -119,6 +119,15 @@ Future<AddChoice?> showAddBooks(BuildContext context) =>
                   colors.primaryContainer,
                   colors.onPrimaryContainer,
                 ),
+                if (Platform.isWindows)
+                  option(
+                    AddChoice.synchronization,
+                    Icons.graphic_eq_rounded,
+                    'Synchronization',
+                    'Prepare multiple pairs and review timing',
+                    colors.secondaryContainer,
+                    colors.onSecondaryContainer,
+                  ),
                 const SizedBox(height: 8),
                 Text(
                   Platform.isWindows
