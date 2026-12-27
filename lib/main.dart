@@ -2489,7 +2489,13 @@ class _LibraryScreenState extends State<LibraryScreen>
       'Audiobooks only',
       'Paired books',
     ];
-    final possible = ShelfItem.duplicateItems(_shelf.items).length;
+    final possible =
+        _filter == ShelfFilter.all &&
+            _collection == null &&
+            _series == null &&
+            _search.text.isEmpty
+        ? ShelfItem.duplicateItems(_shelf.items).length
+        : 0;
     final inlineGroups =
         desk &&
         (_sideNavigation || MediaQuery.sizeOf(context).width >= 1150) &&
@@ -2730,11 +2736,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ],
         ),
         if (!inlineGroups) ...[const SizedBox(height: 6), _groups()],
-        if (possible > 0 &&
-            _filter == ShelfFilter.all &&
-            _collection == null &&
-            _series == null &&
-            _search.text.isEmpty)
+        if (possible > 0)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(

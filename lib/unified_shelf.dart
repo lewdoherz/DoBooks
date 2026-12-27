@@ -69,8 +69,9 @@ class ShelfItem {
 
   BookFormat get format => local?.format ?? source!.entry.format;
   String get id => local?.id ?? source!.entry.id;
-  String get key =>
-      local != null ? 'local:$id' : 'online:${source!.server.id}:$id';
+  late final String key = local != null
+      ? 'local:$id'
+      : 'online:${source!.server.id}:$id';
   PlanRecord planRecord = const PlanRecord();
   bool planError = false;
   ReadingPlan get plan => planRecord.value;
@@ -132,12 +133,19 @@ class ShelfItem {
         : 'Stream';
   }
 
-  Set<String> get _matchKeys => <String>{
-    'id:$id',
-    ?bookNameKey(originalTitle, originalAuthor),
-    if (title != originalTitle || author != originalAuthor)
-      ?bookNameKey(title, author),
-  };
+  // Keep normalized strings across shelf repaints. Catalog metadata is
+  // immutable for the lifetime of a row. Edits replace the details object.
+  _ShelfLabels? _labels;
+  _ShelfLabels get _index {
+    final cached = _labels;
+    if (cached != null && identical(cached.details, details)) return cached;
+    return _labels = _ShelfLabels(this);
+  }
+
+  String get normalizedTitle => _index.normalizedTitle;
+  String get normalizedAuthor => _index.normalizedAuthor;
+  String? get familyKey => _index.family;
+  Set<String> get _matchKeys => _index.keys;
 
   /// Group candidates without pairwise comparisons across the entire shelf.
   static Set<ShelfItem> duplicateItems(List<ShelfItem> items) {
@@ -185,7 +193,11 @@ class ShelfItem {
     String? collection,
     String? series,
   }) {
-    final terms = query.trim().toLowerCase().split(RegExp(r'\s+'));
+    final needle = query.trim().toLowerCase();
+    final terms = needle.isEmpty
+        ? const <String>[]
+        : needle.split(RegExp(r'\s+'));
+    final seriesName = series?.toLowerCase();
     final duplicates = filter == ShelfFilter.duplicates
         ? duplicateItems(items)
         : null;
@@ -207,23 +219,14 @@ class ShelfItem {
         ShelfFilter.onDevice => item.readableOffline,
         ShelfFilter.online => item.source != null,
       };
+      if (!match) return false;
       if (collection != null && !item.details.contains(collection)) {
         return false;
       }
-      if (series != null &&
-          item.details.series.toLowerCase() != series.toLowerCase()) {
+      if (series != null && item._index.series != seriesName) {
         return false;
       }
-      final text = [
-        item.title,
-        item.author,
-        item.originalTitle,
-        item.originalAuthor,
-        item.details.seriesLabel,
-        item.details.narrator,
-        ...item.details.collections,
-      ].join(' ').toLowerCase();
-      return match && terms.every(text.contains);
+      return terms.isEmpty || terms.every(item._index.search.contains);
     }).toList();
     visible.sort((a, b) {
       if (filter == ShelfFilter.upNext) return compareQueue(a, b);
@@ -232,7 +235,7 @@ class ShelfItem {
         if (x.series.isEmpty != y.series.isEmpty) {
           return x.series.isEmpty ? 1 : -1;
         }
-        final order = x.series.toLowerCase().compareTo(y.series.toLowerCase());
+        final order = a._index.series.compareTo(b._index.series);
         if (order != 0) return order;
         final volume = (x.number ?? double.infinity).compareTo(
           y.number ?? double.infinity,
@@ -245,14 +248,49 @@ class ShelfItem {
         if (a.started != b.started) return a.started ? -1 : 1;
       }
       if (sort == ShelfSort.author) {
-        final diff = a.author.toLowerCase().compareTo(b.author.toLowerCase());
+        final diff = a._index.writer.compareTo(b._index.writer);
         if (diff != 0) return diff;
       }
-      final diff = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      final diff = a._index.name.compareTo(b._index.name);
       return diff != 0 ? diff : a.key.compareTo(b.key);
     });
     return visible;
   }
+}
+
+/// Derived lazily. No references to the shelf, recording or network client.
+class _ShelfLabels {
+  _ShelfLabels(ShelfItem item)
+    : id = item.id,
+      originalTitle = item.originalTitle,
+      originalAuthor = item.originalAuthor,
+      details = item.details;
+  final String id, originalTitle, originalAuthor;
+  final BookDetails details;
+  String get title => details.title ?? originalTitle;
+  String get author => details.author ?? originalAuthor;
+  late final name = title.toLowerCase();
+  late final writer = author.toLowerCase();
+  late final series = details.series.toLowerCase();
+  late final names = CatalogNames(title, author);
+  String get normalizedTitle => names.normalizedTitle;
+  String get normalizedAuthor => names.normalizedAuthor;
+  String? get family => names.family;
+  late final keys = <String>{
+    'id:$id',
+    if (title != originalTitle || author != originalAuthor)
+      ?bookNameKey(originalTitle, originalAuthor),
+    ?names.key,
+  };
+  late final search = [
+    title,
+    author,
+    originalTitle,
+    originalAuthor,
+    details.seriesLabel,
+    details.narrator,
+    ...details.collections,
+  ].join(' ').toLowerCase();
 }
 
 class UnifiedShelf {
@@ -626,6 +664,17 @@ class UnifiedShelf {
     final havePlans = _plans.directory.existsSync();
     final haveDetails = _details.directory.existsSync();
     if (haveDetails) await defaults.load();
+    final large =
+        next.length >= 128 && (reload || previous.length < next.length);
+    final planKeys = large && havePlans
+        ? await BookLibrary.recordNames(_plans.directory)
+        : null;
+    final detailKeys = large && haveDetails
+        ? await BookLibrary.recordNames(_details.directory)
+        : null;
+    final positionKeys = large && next.any((b) => b.local == null)
+        ? await library.positionCandidates()
+        : null;
     for (final item in next) {
       if (epoch != _epoch) return;
       final old = previous[item.key];
@@ -637,6 +686,10 @@ class UnifiedShelf {
         item.planRecord = old.planRecord;
         item.planError = old.planError;
         item.record = old.record;
+        if (old.originalTitle == item.originalTitle &&
+            old.originalAuthor == item.originalAuthor) {
+          item._labels = old._labels;
+        }
         item.detailsKey = old.detailsKey;
         item.detailsConflict = old.detailsConflict;
         item.detailsError = old.detailsError;
@@ -649,19 +702,30 @@ class UnifiedShelf {
       } else {
         if (havePlans && item.canPlan) {
           try {
-            item.planRecord = await _plans.read(await _key(item));
+            final key = await _key(item);
+            if (planKeys == null || planKeys.contains(key)) {
+              item.planRecord = await _plans.read(key);
+            }
           } catch (_) {
             item.planError = true;
           }
         }
         if (haveDetails) {
           try {
-            item.record = await _details.read(await _key(item));
+            final key = item.detailsKey ?? await _key(item);
+            if (detailKeys == null || detailKeys.contains(key)) {
+              item.record = await _details.read(key);
+            }
           } catch (_) {
             item.detailsError = true;
           }
         }
         if (item.differentEdition) continue;
+        if (item.local == null &&
+            positionKeys != null &&
+            !positionKeys.contains(item.id.toLowerCase())) {
+          continue;
+        }
         try {
           item.progress = item.local != null
               ? await library.progress(item.local!)

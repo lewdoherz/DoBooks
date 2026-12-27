@@ -70,15 +70,15 @@ class Editions {
   }
 
   static bool suggested(ShelfItem a, ShelfItem b) {
-    final title = catalogName(a.title);
+    final title = a.normalizedTitle;
     if (title.isEmpty || title == 'untitled' || title == 'unknown') {
       return false;
     }
-    if (title != catalogName(b.title)) {
-      final key = editionFamily(a.title, a.author);
-      return key != null && key == editionFamily(b.title, b.author);
+    if (title != b.normalizedTitle) {
+      final key = a.familyKey;
+      return key != null && key == b.familyKey;
     }
-    final author = catalogName(a.author), other = catalogName(b.author);
+    final author = a.normalizedAuthor, other = b.normalizedAuthor;
     return author == other || author.isEmpty || other.isEmpty;
   }
 

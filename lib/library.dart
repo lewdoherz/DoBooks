@@ -221,11 +221,54 @@ class BookLibrary {
   Future<String?> mostRecent(List<ReaderBook> books) =>
       mostRecentId(books.map((book) => book.id));
 
+  /// For a large library most IDs have no saved state. Take one directory
+  /// snapshot per refresh instead of probing the disk for each missing file.
+  /// A failed listing falls back to the ordinary per-book checks.
+  static Future<Set<String>?> recordNames(Directory folder) async {
+    try {
+      final keys = <String>{};
+      if (!await folder.exists()) return keys;
+      await for (final entry in folder.list(followLinks: false)) {
+        final name = p.basename(entry.path).toLowerCase();
+        if (name.endsWith('.json')) {
+          keys.add(name.substring(0, name.length - 5));
+        }
+      }
+      return keys;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<Set<String>?> _progressNames() =>
+      recordNames(Directory(p.join(root.parent.path, 'progress')));
+
+  /// Include legacy local book folders so streamed books can still migrate
+  /// their old progress. Never cache this listing across refreshes.
+  Future<Set<String>?> positionCandidates() => _progressOperation(() async {
+    final keys = await _progressNames();
+    if (keys == null) return null;
+    try {
+      if (await root.exists()) {
+        await for (final entry in root.list(followLinks: false)) {
+          keys.add(p.basename(entry.path).toLowerCase());
+        }
+      }
+      return keys;
+    } on FileSystemException {
+      return null;
+    }
+  });
+
   Future<String?> mostRecentId(Iterable<String> ids) async {
     String? id;
     DateTime? latest;
-    for (final bookId in ids) {
-      final stat = await _progressFile(bookId).stat();
+    final books = ids.toList(growable: false);
+    final keys = books.length >= 128 ? await _progressNames() : null;
+    for (final bookId in books) {
+      final file = _progressFile(bookId);
+      if (keys != null && !keys.contains(bookId.toLowerCase())) continue;
+      final stat = await file.stat();
       if (stat.type == FileSystemEntityType.file &&
           (latest == null || stat.modified.isAfter(latest))) {
         latest = stat.modified;
