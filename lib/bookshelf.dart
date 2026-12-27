@@ -853,7 +853,9 @@ class DeskRail extends StatelessWidget {
     required this.onSelect,
     this.width,
     this.navigation,
+    this.review,
   });
+  final VoidCallback? review;
   final double? width;
   final Widget? navigation;
   final List<ShelfItem> books;
@@ -882,7 +884,9 @@ class DeskRail extends StatelessWidget {
                   children: [
                     ?navigation,
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 8, 14),
+                      padding: review == null
+                          ? const EdgeInsets.fromLTRB(12, 4, 8, 14)
+                          : const EdgeInsets.fromLTRB(12, 0, 8, 4),
                       child: Row(
                         children: [
                           Expanded(
@@ -896,6 +900,25 @@ class DeskRail extends StatelessWidget {
                                   ),
                             ),
                           ),
+                          if (review != null)
+                            SizedBox(
+                              height: 36,
+                              width: 36,
+                              child: IconButton(
+                                tooltip: 'Library review',
+                                onPressed: review,
+                                icon: const Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 19,
+                                ),
+                                padding: EdgeInsets.zero,
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 36,
+                                  height: 30,
+                                ),
+                              ),
+                            ),
                           Text(
                             '${items.length}',
                             style: Theme.of(context).textTheme.labelLarge

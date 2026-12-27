@@ -45,6 +45,25 @@ enum LetterSpacing {
   const LetterSpacing(this.em);
 }
 
+enum PageTaps {
+  off(0),
+  standard(.18),
+  wide(.3);
+
+  const PageTaps(this.fraction);
+  final double fraction;
+  int step(
+    double x,
+    double width, {
+    required bool rtl,
+    required bool reversed,
+  }) {
+    if (width <= 0 || this == PageTaps.off || x < 0 || x > width) return 0;
+    if (x >= width * fraction && x <= width * (1 - fraction)) return 0;
+    return ((x > width / 2) != rtl) != reversed ? 1 : -1;
+  }
+}
+
 enum TimelineMode { book, chapter, file }
 
 @immutable
@@ -54,6 +73,8 @@ class ReaderPreferences {
   final PageLayout readLayout, combinedLayout;
   final int margin, paragraphGap;
   final bool justify;
+  final PageTaps pageTaps;
+  final bool swipePages, reverseTaps, pinControls;
   PageLayout layoutFor(ReaderMode mode) =>
       mode == ReaderMode.read ? readLayout : combinedLayout;
   final ReadingPalette palette;
@@ -82,6 +103,10 @@ class ReaderPreferences {
     this.margin = 20,
     this.paragraphGap = 14,
     this.justify = false,
+    this.pageTaps = PageTaps.standard,
+    this.swipePages = true,
+    this.reverseTaps = false,
+    this.pinControls = false,
     this.palette = ReadingPalette.classic,
     this.font = ReaderFont.serif,
     this.fontSize = 19,
@@ -109,6 +134,10 @@ class ReaderPreferences {
     int? margin,
     int? paragraphGap,
     bool? justify,
+    PageTaps? pageTaps,
+    bool? swipePages,
+    bool? reverseTaps,
+    bool? pinControls,
     ReadingPalette? palette,
     ReaderFont? font,
     double? fontSize,
@@ -134,6 +163,10 @@ class ReaderPreferences {
     margin: (margin ?? this.margin).clamp(8, 48),
     paragraphGap: (paragraphGap ?? this.paragraphGap).clamp(0, 32),
     justify: justify ?? this.justify,
+    pageTaps: pageTaps ?? this.pageTaps,
+    swipePages: swipePages ?? this.swipePages,
+    reverseTaps: reverseTaps ?? this.reverseTaps,
+    pinControls: pinControls ?? this.pinControls,
     palette: palette ?? this.palette,
     font: font ?? this.font,
     fontSize: _safeFontSize(fontSize ?? this.fontSize),
@@ -177,6 +210,14 @@ class ReaderPreferences {
           ? (json['paragraphGap'] as int).clamp(0, 32)
           : 14,
       justify: json['justify'] == true,
+      pageTaps: _enumValue(
+        PageTaps.values,
+        json['pageTaps'],
+        PageTaps.standard,
+      ),
+      swipePages: json['swipePages'] != false,
+      reverseTaps: json['reverseTaps'] == true,
+      pinControls: json['pinControls'] == true,
       themeMode: _enumValue(
         ThemeMode.values,
         json['themeMode'],
@@ -243,6 +284,10 @@ class ReaderPreferences {
     'margin': margin,
     'paragraphGap': paragraphGap,
     'justify': justify,
+    'pageTaps': pageTaps.name,
+    'swipePages': swipePages,
+    'reverseTaps': reverseTaps,
+    'pinControls': pinControls,
     'palette': palette.name,
     'font': font.name,
     'fontSize': _safeFontSize(fontSize),

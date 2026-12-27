@@ -1162,7 +1162,8 @@ class _ReaderScreenState extends State<ReaderScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final accessible = MediaQuery.of(context).accessibleNavigation;
+    final accessible =
+        MediaQuery.of(context).accessibleNavigation || _preferences.pinControls;
     if (accessible && !_accessibleNavigation && _fullscreen) {
       _controlsVisible = true;
       _fullscreenHint = false;
@@ -1174,6 +1175,15 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _appearanceChanged() {
     final next = widget.appearance.value;
+    if (next.pinControls != _preferences.pinControls) {
+      _accessibleNavigation =
+          MediaQuery.of(context).accessibleNavigation || next.pinControls;
+      if (_accessibleNavigation) {
+        _revealControls();
+      } else {
+        _scheduleControlsHide();
+      }
+    }
     final layoutChanged =
         next.font != _preferences.font ||
         next.fontSize != _preferences.fontSize ||
@@ -4262,7 +4272,21 @@ class _ReaderScreenState extends State<ReaderScreen>
                 started != null &&
                 event.timeStamp - started < const Duration(milliseconds: 450) &&
                 (event.position - origin).distanceSquared <= 144) {
-              _revealControls();
+              final edge =
+                  _paged &&
+                  _preferences.pageTaps.step(
+                        event.localPosition.dx,
+                        size.width,
+                        rtl: Directionality.of(context) == TextDirection.rtl,
+                        reversed: _preferences.reverseTaps,
+                      ) !=
+                      0;
+              if (!edge ||
+                  _accessibleNavigation ||
+                  _hasSelection ||
+                  _controlsVisible) {
+                _revealControls();
+              }
             }
           },
           onPointerCancel: (event) {

@@ -56,11 +56,12 @@ class Editions {
 
   static bool suggested(ShelfItem a, ShelfItem b) {
     final title = catalogName(a.title);
-    if (title.isEmpty ||
-        title == 'untitled' ||
-        title == 'unknown' ||
-        title != catalogName(b.title)) {
+    if (title.isEmpty || title == 'untitled' || title == 'unknown') {
       return false;
+    }
+    if (title != catalogName(b.title)) {
+      final key = editionFamily(a.title, a.author);
+      return key != null && key == editionFamily(b.title, b.author);
     }
     final author = catalogName(a.author), other = catalogName(b.author);
     return author == other || author.isEmpty || other.isEmpty;

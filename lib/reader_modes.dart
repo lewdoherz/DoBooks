@@ -159,6 +159,66 @@ Future<ModeChoice?> showReaderModes(
                     onChanged: (v) =>
                         setPanel(() => next = next.copyWith(justify: v)),
                   ),
+                  if (layout != PageLayout.scroll)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Page turns'),
+                      subtitle: Text(
+                        next.pageTaps == PageTaps.off
+                            ? (next.swipePages
+                                  ? 'Swipe or use the arrows'
+                                  : 'Arrows and keyboard only')
+                            : (next.reverseTaps
+                                  ? 'Reversed edge taps'
+                                  : 'Tap near the edges'),
+                      ),
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final setting in PageTaps.values)
+                              ChoiceChip(
+                                label: Text(switch (setting) {
+                                  PageTaps.off => 'Taps off',
+                                  PageTaps.standard => 'Standard edges',
+                                  PageTaps.wide => 'Wide edges',
+                                }),
+                                selected: next.pageTaps == setting,
+                                onSelected: (_) => setPanel(
+                                  () => next = next.copyWith(pageTaps: setting),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (next.pageTaps != PageTaps.off) ...[
+                          _TapPreview(next),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Reverse edge taps'),
+                            value: next.reverseTaps,
+                            onChanged: (v) => setPanel(
+                              () => next = next.copyWith(reverseTaps: v),
+                            ),
+                          ),
+                        ],
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Swipe to turn pages'),
+                          value: next.swipePages,
+                          onChanged: (v) => setPanel(
+                            () => next = next.copyWith(swipePages: v),
+                          ),
+                        ),
+                      ],
+                    ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Keep fullscreen controls visible'),
+                    value: next.pinControls,
+                    onChanged: (v) =>
+                        setPanel(() => next = next.copyWith(pinControls: v)),
+                  ),
                 ],
                 const SizedBox(height: 12),
                 FilledButton(
@@ -173,4 +233,59 @@ Future<ModeChoice?> showReaderModes(
       },
     ),
   );
+}
+
+class _TapPreview extends StatelessWidget {
+  const _TapPreview(this.settings);
+  final ReaderPreferences settings;
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final size = (settings.pageTaps.fraction * 100).round();
+    Widget edge(bool forward) => Expanded(
+      flex: size,
+      child: ColoredBox(
+        color: c.secondaryContainer,
+        child: Center(
+          child: Icon(
+            forward ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
+            color: c.onSecondaryContainer,
+            size: 18,
+          ),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Semantics(
+        label:
+            'Each edge covers $size percent of the page. ${settings.reverseTaps ? 'The leading edge advances.' : 'The trailing edge advances.'}',
+        child: ExcludeSemantics(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              height: 54,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  edge(settings.reverseTaps),
+                  Expanded(
+                    flex: 100 - size * 2,
+                    child: ColoredBox(
+                      color: c.surfaceContainerHigh,
+                      child: Icon(
+                        Icons.menu_book_rounded,
+                        color: c.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  edge(!settings.reverseTaps),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

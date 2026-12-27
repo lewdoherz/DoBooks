@@ -34,6 +34,7 @@ import 'transfer_queue.dart';
 import 'transfers_page.dart';
 import 'standalone.dart';
 import 'library.dart';
+import 'library_review.dart';
 import 'listening.dart';
 import 'listening_panel.dart';
 import 'offline_library.dart';
@@ -1758,6 +1759,27 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  Future<void> _reviewLibrary() async {
+    ReviewTarget? result;
+    await _organize(() async {
+      final review = LibraryReview(_shelf.items);
+      result = await Navigator.push<ReviewTarget>(
+        context,
+        MaterialPageRoute(
+          builder: (page) =>
+              LibraryReviewPage(review, player: _playerForPage(page)),
+        ),
+      );
+    });
+    final choice = result;
+    if (!mounted || choice == null) return;
+    if (choice.editions) {
+      await _editions(choice.item);
+    } else {
+      await _details(choice.item);
+    }
+  }
+
   Future<void> _editions(ShelfItem initial) async {
     ShelfItem? choice;
     await _organize(() async {
@@ -2614,9 +2636,51 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
 
     final members = current == null ? <ShelfItem>[] : editions.members(current);
+    final companions = current == null || members.length > 1 || !current.canLink
+        ? <ShelfItem>[]
+        : _shelf.items
+              .where(
+                (b) =>
+                    b != current &&
+                    b.canLink &&
+                    b.id != current.id &&
+                    Editions.suggested(current, b),
+              )
+              .take(3)
+              .toList();
     Widget after(bool side) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (current != null && companions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Material(
+              color: colors.secondaryContainer.withValues(alpha: .43),
+              borderRadius: BorderRadius.circular(16),
+              child: ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                onTap: _locked ? null : () => _editions(current),
+                leading: SizedBox(
+                  width: 34,
+                  child: FittedBox(child: ShelfCover(book: companions.first)),
+                ),
+                title: Text(
+                  companions.length == 1
+                      ? 'Review another edition'
+                      : 'Review possible editions',
+                  style: theme.textTheme.titleSmall,
+                ),
+                subtitle: Text(
+                  companions.first.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Icon(Icons.link_rounded, color: colors.primary),
+              ),
+            ),
+          ),
         if (current != null && members.length > 1)
           LinkedFormats(
             members,
@@ -2748,6 +2812,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 return;
               }
               switch (action) {
+                case 'review-library':
+                  unawaited(_reviewLibrary());
                 case 'editions':
                   if (current != null) unawaited(_editions(current));
                 case 'transfers':
@@ -2780,6 +2846,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'review-library',
+                enabled: !_locked && _shelf.items.isNotEmpty,
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.fact_check_outlined),
+                    SizedBox(width: 10),
+                    Flexible(child: Text('Library review')),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'editions',
                 enabled: current != null && !_locked,
@@ -3085,6 +3163,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                               if (!_hideRail) ...[
                                 DeskRail(
                                   width: deskWidth,
+                                  review: _locked || _mini
+                                      ? null
+                                      : _reviewLibrary,
                                   navigation: _sideNavigation
                                       ? _deskLinks()
                                       : null,

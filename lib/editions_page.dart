@@ -410,6 +410,10 @@ class _EditionsPageState extends State<EditionsPage> {
                 ),
             ],
           ),
+          if (candidate && !available)
+            const Text(
+              'This edition belongs to another group. Manage it there to unlink it first.',
+            ),
           if (!b.canLink)
             const Text(
               'Check this edition and resolve any details conflicts before linking.',
@@ -482,7 +486,13 @@ class _EditionsPageState extends State<EditionsPage> {
     final group = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        heading(members.length > 1 ? 'Linked editions' : 'Selected edition'),
+        Semantics(
+          header: true,
+          container: true,
+          child: heading(
+            members.length > 1 ? 'Linked editions' : 'Selected edition',
+          ),
+        ),
         if (notice != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
@@ -494,7 +504,8 @@ class _EditionsPageState extends State<EditionsPage> {
               ),
             ),
           ),
-        for (final b in members) card(b),
+        for (final b in members)
+          Semantics(container: true, explicitChildNodes: true, child: card(b)),
         if (members.length == 1 && focus.group != null)
           const Text(
             'No linked companion on this device. Refresh your library or link another edition.',
@@ -515,7 +526,11 @@ class _EditionsPageState extends State<EditionsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!wide) group,
-              heading('Find another edition'),
+              Semantics(
+                header: true,
+                container: true,
+                child: heading('Find another edition'),
+              ),
               TextField(
                 controller: search,
                 onChanged: (_) => setState(() {}),

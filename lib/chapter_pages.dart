@@ -64,7 +64,13 @@ class ChapterPagesState extends State<ChapterPages> {
           width * .18,
           prefs.margin.toDouble() + (width >= 600 ? 20 : 0),
         );
-        final footer = box.maxHeight >= 180 ? 48.0 : 0.0;
+        final footer =
+            box.maxHeight >= 180 ||
+                (box.maxHeight >= 80 &&
+                    !prefs.swipePages &&
+                    prefs.pageTaps == PageTaps.off)
+            ? 48.0
+            : 0.0;
         final size = Size(
           math.max(1.0, width - margin * 2),
           math.max(1.0, box.maxHeight - footer - 24),
@@ -152,22 +158,33 @@ class ChapterPagesState extends State<ChapterPages> {
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: (_) => _distance = 0,
-                onHorizontalDragUpdate: (details) =>
-                    _distance += details.delta.dx,
-                onHorizontalDragEnd: (details) {
-                  final speed = details.primaryVelocity ?? 0;
-                  if (_distance.abs() > 42 || speed.abs() > 380) {
-                    final forward = (speed.abs() > 380 ? speed : _distance) < 0;
-                    turn(forward != rtl ? 1 : -1);
-                  }
-                },
-                onTapUp: (event) {
-                  final x = event.localPosition.dx;
-                  if (x < box.maxWidth * .18 || x > box.maxWidth * .82) {
-                    turn((x > box.maxWidth / 2) != rtl ? 1 : -1);
-                  }
-                },
+                onHorizontalDragStart: !prefs.swipePages
+                    ? null
+                    : (_) => _distance = 0,
+                onHorizontalDragUpdate: !prefs.swipePages
+                    ? null
+                    : (details) => _distance += details.delta.dx,
+                onHorizontalDragEnd: !prefs.swipePages
+                    ? null
+                    : (details) {
+                        final speed = details.primaryVelocity ?? 0;
+                        if (_distance.abs() > 42 || speed.abs() > 380) {
+                          final forward =
+                              (speed.abs() > 380 ? speed : _distance) < 0;
+                          turn(forward != rtl ? 1 : -1);
+                        }
+                      },
+                onTapUp: prefs.pageTaps == PageTaps.off
+                    ? null
+                    : (event) {
+                        final step = prefs.pageTaps.step(
+                          event.localPosition.dx,
+                          box.maxWidth,
+                          rtl: rtl,
+                          reversed: prefs.reverseTaps,
+                        );
+                        if (step != 0) turn(step);
+                      },
                 child: Stack(
                   alignment: Alignment.center,
                   fit: StackFit.expand,

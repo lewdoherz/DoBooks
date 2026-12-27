@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.28.0 Preview** adds [linked editions](#linked-editions), reviewed position copies, embedded audio chapters and adjustable letter spacing. See the [0.28.0 notes](RELEASE_0.28.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.29.0 Preview** adds [library review](#library-review), improved edition suggestions and adjustable [page turns](#page-turns). It includes [linked editions](#linked-editions) and the reader updates from 0.28.0. See the [0.29.0 notes](RELEASE_0.29.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.28.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.29.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -81,6 +81,17 @@ Choose **Add books** on Windows or the **+** button on Android. **Ebook** import
 You can also drop files onto the Windows library. A single EPUB opens as text. Drop several files or a folder to review them in Imports. To add a set of tracks as a single book directly, choose **Add books → Audiobook**. Original files stay in place. Allow free space for the temporary package, the installed book and any picker copies. Unsupported or damaged files can be rejected before import. DoBooks follows EPUB reading order, headings, emphasis, monospaced and struck-through text, common inline style declarations and supported raster illustrations. Appearance offers normal, open and wide letter spacing. External style sheets, fixed-layout reproduction and DRM removal are outside the importer.
 
 Standalone ebooks open in Read. Audiobooks open in Now listening. Use **Filter and sort** to filter by format or **Browse covers** on the desk to select a book visually. Use **Details → Upload to …** for an installed title after refreshing a paired library with uploads enabled. On Windows choose **Include standalone imports** after selecting an automatic upload target to include new single-book imports. This option starts off. Bulk imports and watched folders have separate upload controls. Both default to local storage.
+
+## Library review
+
+Open **Library tools → Library review** or select the checklist beside **My library** on the Reading desk. Select a filter to narrow the list. Select the active filter again to clear it. Search accepts a title, author or narrator. Each count refers to individual editions. One book can appear in several categories.
+
+- **Possible editions** compares titles and authors. It recognizes common labels such as Revised and Unabridged, and can suggest copies with different subtitles. Similar names are a reason to compare the books. Nothing is linked automatically.
+- **Missing author** includes blank and unknown authors. **Missing cover** includes generated jackets. Open **Book details** to review online suggestions or make your own changes.
+- **Check sync** flags conflicting details, status, audio saves or edition identities. Check the edition before resolving differences.
+- **Linked** shows the individual members of groups available on this device, including members without outstanding issues.
+
+The review runs locally. Online metadata lookup follows your separate lookup preference in Details.
 
 ## Linked editions
 
@@ -279,6 +290,12 @@ Tap **Aa** in the library or reader. The **Page** tab controls the theme, typogr
 
 The slider shows recorded time. The chapter header estimates listening time left at the current speed. If the book duration or chapter boundaries are unavailable, the slider can use file time.
 
+## Page turns
+
+In **Reading mode**, select **Pages** or **Two pages** and expand **Page turns**. The standard tap zones occupy 18% of each side. Wide zones occupy 30%. Reverse the tap directions for one-handed reading or turn taps off entirely. Horizontal swipes are independent. Page arrows and keyboard shortcuts retain their usual direction.
+
+Select **Apply** to save the controls on the device. Turn pages at the edges during fullscreen reading and tap the center to reveal the controls. **Keep fullscreen controls visible** prevents automatic hiding. Accessibility navigation takes precedence and keeps the controls available.
+
 ## Fullscreen reading
 
 Tap the fullscreen icon in the player or open **More reader options** (`⋮`) → **Fullscreen**. The book fills the display with navigation, track details and playback controls hidden. Audio, highlighting and following continue normally.
@@ -320,9 +337,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.28.0/DoBooks-0.28.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.29.0/DoBooks-0.29.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.28.0/DoBooks-Preview-0.28.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.29.0/DoBooks-Preview-0.29.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 
