@@ -1,10 +1,10 @@
 # DoBooks
 
-**DoBooks 0.33.0 Preview** adds [dual highlighting, smoother following and local timing calibration](#follow-the-narration). The Bookshelf and Reading desk keep all three modes visible on paired books. See the [0.33.0 notes](RELEASE_0.33.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
+**DoBooks 0.34.0 Preview** adds [custom reading themes and optional style sync](#reading-themes). The Bookshelf and Reading desk can show your place in the book using your reading typography. See the [0.34.0 notes](RELEASE_0.34.0.md). [DoBooks 0.8.0](https://github.com/lewdoherz/DoBooks/releases/tag/v0.8.0) is the stable release with shared reading positions, Bookshelf for phones and Reading desk for tablets and PCs. Open your existing books and resume listening without converting files. See the [upgrade guide](DOBOOKS_RENAME.md) for Windows storage and Android signing details.
 
 The reader follows the original ebook text and preserves spelling, punctuation and inline formatting. Windows can generate word cues with **Precision** speech recognition, **Fast** acoustic matching or **Hybrid** gap filling. All three produce the same portable `.abook` format.
 
-[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.33.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
+[Download DoBooks](https://github.com/lewdoherz/DoBooks/releases) or browse [earlier AudioSubs releases](https://github.com/lewdoherz/AudioSubsReader/releases). Local preview packages live in `dist/0.34.0/`. The portable Windows ZIP includes the small Fast matcher. Precision models download separately. Personal books are excluded. Android supports reading, listening and file imports.
 
 Connect once through **Online library** with an invite from a [personal Ubuntu VPS](deploy/ubuntu/README.md). On phones, use Bookshelf. On tablets and PCs, select a book in Reading desk. The shelf checks the server when it opens, on return and every 45 seconds while active. Tap the connection status to refresh sooner. Windows hosting is available under **Library tools → Host on this PC**. See the [connection guide](REMOTE_LIBRARY.md) and [0.8.0 notes](RELEASE_0.8.0.md).
 
@@ -340,6 +340,14 @@ For the CLI, set `"engine": "fast"` in the request below and omit the model, dev
 
 The [Fast implementation notes](worker/fast/README.md) describe build tools, upstream sources and verification.
 
+## Reading themes
+
+Choose **Aa → Themes** from the library or reader. Start with Paper, Dusk, Midnight or Large print, or enter your own page and accent colors. DoBooks adjusts text for contrast. Choosing a palette under **Page** clears custom colors. Adjust text weight, size and spacing there and select a highlight under **Highlight**. **Save current theme** keeps these settings together. You can name up to 20 themes and rename, update or remove each from its menu.
+
+To share the active style and saved themes, refresh the online library and select **Sync with** in Themes on each device. Pick one library running the 0.34.0 server or later with progress sync enabled. Changes are saved locally first. Styles sync after edits and when the library reconnects. If two sets differ on first connection or after competing edits, open **Aa → Themes** and choose which set to keep. This replaces the other set, including its saved themes. You can disable sync on a device and keep its current settings.
+
+Audio timing, page turns, reading modes, playback, download rules and library layout stay on this device. Personal reading backups include styles, excluding the sync connection and calibration.
+
 ## Follow the narration
 
 Choose **Read & Listen** on a paired book. Its button stays visible on the Bookshelf and Reading desk alongside **Read only** and **Listen**. The filled action resumes the preferred mode. The information icon beside availability opens book details.
@@ -419,9 +427,9 @@ Build the player-only Android APK:
 powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1
 ```
 
-The script saves `dist/0.33.0/DoBooks-0.33.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
+The script saves `dist/0.34.0/DoBooks-0.34.0-android-arm64-x86_64.apk`. The local configuration uses a development signing key. In-place Android updates require the original signing key and the same application ID.
 
-Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.33.0/DoBooks-Preview-0.33.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
+Use `powershell -ExecutionPolicy Bypass -File scripts/build_android.ps1 -Preview` to build `dist/0.34.0/DoBooks-Preview-0.34.0-android-arm64-x86_64.apk`. **DoBooks Preview** has its own library, preferences and progress. Uninstalling an existing app erases its local data.
 
 ### CUDA on Windows
 

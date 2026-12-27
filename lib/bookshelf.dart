@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'appearance.dart';
 import 'book.dart';
+import 'pagination.dart' show readerStyle;
 import 'reader_modes.dart';
 import 'reading_session.dart';
 import 'reading_sync.dart';
@@ -1181,6 +1182,8 @@ class ContinueBook extends StatelessWidget {
     this.onPlan,
     this.onQueue,
     this.afterBook,
+    this.preferences = const ReaderPreferences(),
+    this.onThemes,
     this.onMode,
     this.preferred,
     this.tint = false,
@@ -1195,6 +1198,8 @@ class ContinueBook extends StatelessWidget {
   final ValueChanged<String> onCollection;
   final bool wide, active;
   final Widget? afterBook;
+  final ReaderPreferences preferences;
+  final VoidCallback? onThemes;
   final ReaderMode? preferred;
   final bool tint;
   final ValueChanged<ReaderMode>? onMode;
@@ -1206,33 +1211,32 @@ class ContinueBook extends StatelessWidget {
     final colors = theme.colorScheme;
     final saved = book.progress;
     final local = book.local;
-    final near = wide
-        ? local?.cues
-              .where(
-                (c) => c.track == saved.track && c.endMs > saved.positionMs,
-              )
-              .firstOrNull
-        : null;
+    final primary = switch (book.format) {
+      BookFormat.ebook => ReaderMode.read,
+      BookFormat.audiobook => ReaderMode.listen,
+      BookFormat.paired => preferred ?? ReaderMode.combined,
+    };
     final place = book.plan.textPlace;
-    final reading = place == null
+    final reading = place == null || (!wide && primary != ReaderMode.read)
         ? null
         : local?.blocks.elementAtOrNull(place.block);
-    final paragraph = wide
-        ? reading ??
-              local?.blocks
+    final cueIndex = wide && reading == null && local != null
+        ? local.cueIndexAtOrBefore(saved.track, saved.positionMs)
+        : -1;
+    final near = cueIndex >= 0 ? local!.cues[cueIndex] : null;
+    final paragraph =
+        reading ??
+        (wide
+            ? local?.blocks
                   .where(
                     (b) => near == null
                         ? b.text.trim().isNotEmpty
                         : b.id == near.blockId,
                   )
                   .firstOrNull
-        : null;
+            : null);
+    final start = reading != null ? place!.offset : near?.start ?? 0;
     final compact = MediaQuery.sizeOf(context).width < 360;
-    final primary = switch (book.format) {
-      BookFormat.ebook => ReaderMode.read,
-      BookFormat.audiobook => ReaderMode.listen,
-      BookFormat.paired => preferred ?? ReaderMode.combined,
-    };
     final textOrigin = book.planRecord.base;
     final hasModes =
         onMode != null && !active && book.format == BookFormat.paired;
@@ -1624,56 +1628,97 @@ class ContinueBook extends StatelessWidget {
             ),
           ),
         ),
-        ?afterBook,
         if (paragraph != null && paragraph.text.trim().isNotEmpty) ...[
-          const SizedBox(height: 22),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
+          SizedBox(height: wide ? 14 : 10),
+          Material(
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(
+                color: colors.outlineVariant.withValues(alpha: .48),
+              ),
               borderRadius: BorderRadius.circular(18),
             ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.menu_book_rounded,
-                        size: 18,
-                        color: colors.primary,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          paragraph.chapter.isEmpty
-                              ? 'From the book'
-                              : paragraph.chapter,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: colors.primary,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onMode != null && !active
+                  ? () => onMode!(
+                      reading != null || near == null
+                          ? ReaderMode.read
+                          : ReaderMode.combined,
+                    )
+                  : onOpen,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 20 : 14,
+                  4,
+                  10,
+                  wide ? 18 : 12,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          reading != null
+                              ? Icons.bookmark_rounded
+                              : near != null
+                              ? Icons.graphic_eq_rounded
+                              : Icons.menu_book_rounded,
+                          size: 17,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            paragraph.chapter.isNotEmpty
+                                ? paragraph.chapter
+                                : reading != null
+                                ? 'Your reading place'
+                                : near != null
+                                ? 'Last heard'
+                                : 'From the book',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: colors.primary,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    reading != null &&
-                            place != null &&
-                            place.offset < paragraph.text.length &&
-                            place.offset > 0
-                        ? _excerpt(paragraph.text, place.offset)
-                        : paragraph.text,
-                    maxLines: 7,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: 'ReaderSerif',
-                      fontSize: 20,
-                      height: 1.65,
+                        if (onThemes != null)
+                          Tooltip(
+                            message: 'Reading themes',
+                            child: TextButton.icon(
+                              onPressed: onThemes,
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: const Text(
+                                'Aa',
+                                style: TextStyle(
+                                  fontFamily: 'ReaderSerif',
+                                  fontSize: 17,
+                                ),
+                              ),
+                              label: const Text('Themes'),
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
-                ],
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Text(
+                        _excerpt(paragraph.text, start),
+                        maxLines: wide ? 4 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: preferences.justify
+                            ? TextAlign.justify
+                            : TextAlign.start,
+                        style: readerStyle(theme, preferences, paragraph),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1692,6 +1737,7 @@ class ContinueBook extends StatelessWidget {
             ),
           ),
         ],
+        ?afterBook,
       ],
     );
   }

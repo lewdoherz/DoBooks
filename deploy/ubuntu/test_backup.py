@@ -46,10 +46,13 @@ class Backups(unittest.TestCase):
         plan = {'version': 1, 'value': {'rank': 10, 'status': 'want'}}
         (self.private/key).write_text(json.dumps(plan))
         (self.private/'listening-v1.json').write_text(json.dumps(history))
+        styles = {'revision': 2, 'styles': {'active': {}, 'saved': {}}}
+        (self.private/'appearance-v1.json').write_text(json.dumps(styles))
         first = self.save()
         dest = self.base/'restore'
         backup.restore(first, dest, self.identity)
         self.assertEqual(json.loads((dest/'private/listening-v1.json').read_bytes()), history)
+        self.assertEqual(json.loads((dest/'private/appearance-v1.json').read_bytes()), styles)
         self.assertEqual(json.loads((dest/'private'/key).read_bytes()), plan)
         self.assertEqual((dest/'books/One.abook').read_bytes(), b'book one')
         self.assertEqual((dest/'private/uploads/Two.abook').read_bytes(), b'book two')

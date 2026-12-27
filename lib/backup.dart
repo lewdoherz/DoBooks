@@ -79,7 +79,9 @@ class ReadingBackup {
     final bytes = utf8.encode(
       jsonEncode({
         'format': 'dobooks-reading-1',
-        'appearance': preferences.toJson()..remove('displayTiming'),
+        'appearance': preferences.toJson()
+          ..remove('displayTiming')
+          ..remove('styleLink'),
         if (history != null) 'activity': history,
         if (details.isNotEmpty) 'details': details,
         if (plans.isNotEmpty) 'plans': plans,
@@ -213,7 +215,10 @@ class ReadingBackup {
       await (log ?? ListeningLog(library.root)).restoreHistory(value);
     }
     await appearance.update(
-      preferences.copyWith(timing: appearance.value.timing),
+      preferences.copyWith(
+        timing: appearance.value.timing,
+        styleLink: appearance.value.styleLink,
+      ),
     );
     await appearance.flush();
   }

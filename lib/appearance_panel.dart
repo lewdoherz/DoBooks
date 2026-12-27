@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'appearance.dart';
 import 'reading_text.dart';
+import 'style_sync.dart';
+import 'themes_panel.dart';
 import 'timing_calibration.dart';
 import 'passage_breaks.dart';
 
@@ -11,6 +13,8 @@ Future<void> showAppearancePanel(
   BuildContext context,
   AppearanceController controller, {
   Future<void> Function()? calibrate,
+  StyleSync? styles,
+  bool openThemes = false,
   String? bookId,
 }) async {
   if (MediaQuery.sizeOf(context).width < 600) {
@@ -28,6 +32,8 @@ Future<void> showAppearancePanel(
           ),
           child: _AppearancePanel(
             controller: controller,
+            styles: styles,
+            openThemes: openThemes,
             calibrate: calibrate,
             bookId: bookId,
           ),
@@ -45,6 +51,8 @@ Future<void> showAppearancePanel(
           ),
           child: _AppearancePanel(
             controller: controller,
+            styles: styles,
+            openThemes: openThemes,
             calibrate: calibrate,
             bookId: bookId,
           ),
@@ -66,10 +74,14 @@ Future<void> showAppearancePanel(
 
 class _AppearancePanel extends StatefulWidget {
   final AppearanceController controller;
+  final StyleSync? styles;
+  final bool openThemes;
   final Future<void> Function()? calibrate;
   final String? bookId;
   const _AppearancePanel({
     required this.controller,
+    required this.openThemes,
+    this.styles,
     this.calibrate,
     this.bookId,
   });
@@ -84,12 +96,14 @@ class _AppearancePanelState extends State<_AppearancePanel> {
   String? _colorError;
   String? _saveError;
   bool _saving = false;
-  bool _showHighlight = false;
+  int _tab = 0;
+  bool get _showHighlight => _tab == 1;
   int _saveSerial = 0;
 
   @override
   void initState() {
     super.initState();
+    _tab = widget.openThemes ? 2 : 0;
     _lastArgb = widget.controller.value.highlightArgb;
     _hex = TextEditingController(text: _colorHex(_lastArgb));
     widget.controller.addListener(_preferencesChanged);
@@ -209,6 +223,8 @@ class _AppearancePanelState extends State<_AppearancePanel> {
       fontSize: preferences.fontSize,
       height: preferences.lineSpacing.height,
       letterSpacing: preferences.letterSpacing.em * preferences.fontSize,
+      wordSpacing: preferences.wordSpacing.em * preferences.fontSize,
+      fontWeight: preferences.strongText ? FontWeight.w600 : FontWeight.normal,
       color: colors.onSurface,
     );
     final sample = _Sample(
@@ -247,15 +263,15 @@ class _AppearancePanelState extends State<_AppearancePanel> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-          child: SegmentedButton<bool>(
+          child: SegmentedButton<int>(
             showSelectedIcon: false,
             segments: const [
-              ButtonSegment(value: false, label: Text('Page')),
-              ButtonSegment(value: true, label: Text('Highlight')),
+              ButtonSegment(value: 0, label: Text('Page')),
+              ButtonSegment(value: 1, label: Text('Highlight')),
+              ButtonSegment(value: 2, label: Text('Themes')),
             ],
-            selected: {_showHighlight},
-            onSelectionChanged: (value) =>
-                setState(() => _showHighlight = value.first),
+            selected: {_tab},
+            onSelectionChanged: (value) => setState(() => _tab = value.first),
           ),
         ),
         if (pinSample)
@@ -265,13 +281,19 @@ class _AppearancePanelState extends State<_AppearancePanel> {
           ),
         Flexible(
           child: SingleChildScrollView(
-            key: ValueKey(_showHighlight),
+            key: ValueKey(_tab),
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (!pinSample) sample,
-                if (!_showHighlight) ...[
+                if (_tab == 2)
+                  ThemesPanel(
+                    controller: widget.controller,
+                    change: _change,
+                    sync: widget.styles,
+                  )
+                else if (!_showHighlight) ...[
                   _choices(
                     'Theme',
                     preferences.themeMode,
@@ -301,12 +323,19 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                       for (final option in ReadingPalette.values)
                         Builder(
                           builder: (context) {
-                            final selected = preferences.palette == option;
+                            final selected =
+                                preferences.palette == option &&
+                                preferences.paperArgb == 0 &&
+                                preferences.accentArgb == 0;
                             final night =
                                 option == ReadingPalette.midnight ||
                                 option == ReadingPalette.oled;
                             final swatch = preferences
-                                .copyWith(palette: option)
+                                .copyWith(
+                                  palette: option,
+                                  paperArgb: 0,
+                                  accentArgb: 0,
+                                )
                                 .theme(
                                   night ? Brightness.dark : theme.brightness,
                                 )
@@ -338,6 +367,8 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                                   onTap: () => _change(
                                     preferences.copyWith(
                                       palette: option,
+                                      paperArgb: 0,
+                                      accentArgb: 0,
                                       themeMode: night
                                           ? ThemeMode.dark
                                           : preferences.themeMode,
@@ -397,6 +428,18 @@ class _AppearancePanelState extends State<_AppearancePanel> {
                     onChanged: (value) =>
                         _change(preferences.copyWith(fontSize: value)),
                   ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Heavier text'),
+                    value: preferences.strongText,
+                    onChanged: (v) =>
+                        _change(preferences.copyWith(strongText: v)),
+                  ),
+                  _choices('Word spacing', preferences.wordSpacing, const {
+                    WordSpacing.normal: 'Normal',
+                    WordSpacing.open: 'Open',
+                    WordSpacing.wide: 'Wide',
+                  }, (v) => _change(preferences.copyWith(wordSpacing: v))),
                   _choices(
                     'Letter spacing',
                     preferences.letterSpacing,

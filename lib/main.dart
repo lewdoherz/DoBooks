@@ -14,6 +14,7 @@ import 'desk_notebook.dart';
 import 'notebook_page.dart';
 
 import 'appearance.dart';
+import 'style_sync.dart';
 import 'appearance_panel.dart';
 import 'backup.dart';
 import 'book.dart';
@@ -149,6 +150,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   late final _shelf = UnifiedShelf(widget.library);
   late final _listening = ListeningLog(widget.library.root);
   RemoteLibrary? _remote;
+  StyleSync? _styles;
   Future<void>? _connecting;
   Timer? _timer;
   final _search = TextEditingController();
@@ -344,6 +346,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _importRefresh?.cancel();
+    _styles?.dispose();
     _remote?.removeListener(_changed);
     _enrichment.dispose();
     _preparations.dispose();
@@ -393,6 +396,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         return;
       }
       _remote = remote;
+      _styles = StyleSync(widget.appearance, remote);
       remote.addListener(_changed);
       await _transfers.attach(remote);
       if (!mounted) return;
@@ -488,6 +492,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   void _syncListening() {
     final remote = _remote;
     if (mounted && remote != null && !_managing) {
+      unawaited(_styles?.sync());
       unawaited(_listening.sync(remote, _shelf.items));
     }
   }
@@ -1382,6 +1387,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         book: book,
         progress: progress,
         appearance: widget.appearance,
+        styles: _styles,
         syncStatus: sync?.status,
         passages: passages,
         shelf: _shelf.items,
@@ -2411,6 +2417,13 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
+  void _showThemes() => showAppearancePanel(
+    context,
+    widget.appearance,
+    styles: _styles,
+    openThemes: true,
+  );
+
   Widget _controls(bool desk) {
     final theme = Theme.of(context), remote = _remote;
     final paired = remote != null && remote.servers.isNotEmpty;
@@ -3092,13 +3105,25 @@ class _LibraryScreenState extends State<LibraryScreen>
           if (!_pickingBooks)
             IconButton(
               tooltip: 'Appearance',
-              onPressed: () => showAppearancePanel(context, widget.appearance),
-              icon: const Text(
-                'Aa',
-                style: TextStyle(
-                  fontFamily: 'ReaderSerif',
-                  fontSize: 20,
-                  letterSpacing: -.7,
+              onPressed: () => showAppearancePanel(
+                context,
+                widget.appearance,
+                styles: _styles,
+                openThemes: _styles?.status == StyleStatus.review,
+              ),
+              icon: ListenableBuilder(
+                listenable: _styles ?? widget.appearance,
+                builder: (context, child) => Badge(
+                  isLabelVisible: _styles?.status == StyleStatus.review,
+                  child: child,
+                ),
+                child: const Text(
+                  'Aa',
+                  style: TextStyle(
+                    fontFamily: 'ReaderSerif',
+                    fontSize: 20,
+                    letterSpacing: -.7,
+                  ),
                 ),
               ),
             ),
@@ -3551,6 +3576,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 child: SingleChildScrollView(
                                   padding: EdgeInsets.all(rail ? 16 : 22),
                                   child: ContinueBook(
+                                    preferences: widget.appearance.value,
+                                    onThemes: _showThemes,
                                     active: _active(current),
                                     preferred: preferredMode(current),
                                     tint: widget.appearance.value.coverTints,
@@ -3623,6 +3650,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                           sliver: SliverToBoxAdapter(
                             child: ContinueBook(
+                              preferences: widget.appearance.value,
+                              onThemes: _showThemes,
                               active: _active(current),
                               preferred: preferredMode(current),
                               tint: widget.appearance.value.coverTints,

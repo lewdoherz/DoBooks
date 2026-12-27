@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'reading_style.dart';
+
 enum ReaderMode { read, combined, listen }
 
 enum PageLayout { scroll, pages, spread }
@@ -100,6 +102,15 @@ class DisplayTiming {
   }
 }
 
+enum WordSpacing {
+  normal(0),
+  open(.08),
+  wide(.16);
+
+  const WordSpacing(this.em);
+  final double em;
+}
+
 enum LetterSpacing {
   normal(0),
   open(.035),
@@ -146,6 +157,11 @@ class ReaderPreferences {
   final double fontSize;
   final LineSpacing lineSpacing;
   final LetterSpacing letterSpacing;
+  final WordSpacing wordSpacing;
+  final bool strongText;
+  final int paperArgb, accentArgb;
+  final SavedStyles savedStyles;
+  final StyleLink styleLink;
   final ReadingWidth readingWidth;
   final HighlightStyle highlightStyle;
   final bool boldHighlight;
@@ -180,6 +196,12 @@ class ReaderPreferences {
     this.font = ReaderFont.serif,
     this.fontSize = 19,
     this.letterSpacing = LetterSpacing.normal,
+    this.wordSpacing = WordSpacing.normal,
+    this.strongText = false,
+    this.paperArgb = 0,
+    this.accentArgb = 0,
+    this.savedStyles = const {},
+    this.styleLink = const StyleLink(),
     this.lineSpacing = LineSpacing.standard,
     this.readingWidth = ReadingWidth.standard,
     this.highlightStyle = HighlightStyle.background,
@@ -217,6 +239,12 @@ class ReaderPreferences {
     double? fontSize,
     LineSpacing? lineSpacing,
     LetterSpacing? letterSpacing,
+    WordSpacing? wordSpacing,
+    bool? strongText,
+    int? paperArgb,
+    int? accentArgb,
+    SavedStyles? savedStyles,
+    StyleLink? styleLink,
     ReadingWidth? readingWidth,
     HighlightStyle? highlightStyle,
     bool? boldHighlight,
@@ -250,6 +278,14 @@ class ReaderPreferences {
     font: font ?? this.font,
     fontSize: _safeFontSize(fontSize ?? this.fontSize),
     letterSpacing: letterSpacing ?? this.letterSpacing,
+    wordSpacing: wordSpacing ?? this.wordSpacing,
+    strongText: strongText ?? this.strongText,
+    paperArgb: _customColor(paperArgb ?? this.paperArgb),
+    accentArgb: _customColor(accentArgb ?? this.accentArgb),
+    savedStyles: savedStyles == null
+        ? this.savedStyles
+        : readSavedStyles(savedStyles),
+    styleLink: styleLink ?? this.styleLink,
     lineSpacing: lineSpacing ?? this.lineSpacing,
     readingWidth: readingWidth ?? this.readingWidth,
     highlightStyle: highlightStyle ?? this.highlightStyle,
@@ -314,6 +350,16 @@ class ReaderPreferences {
       ),
       font: _enumValue(ReaderFont.values, json['font'], ReaderFont.system),
       fontSize: _safeFontSize(json['fontSize']),
+      wordSpacing: _enumValue(
+        WordSpacing.values,
+        json['wordSpacing'],
+        WordSpacing.normal,
+      ),
+      strongText: json['strongText'] == true,
+      paperArgb: _customColor(json['paperArgb']),
+      accentArgb: _customColor(json['accentArgb']),
+      savedStyles: readSavedStyles(json['savedStyles'] ?? const {}),
+      styleLink: StyleLink.load(json['styleLink']),
       letterSpacing: _enumValue(
         LetterSpacing.values,
         json['letterSpacing'],
@@ -389,6 +435,12 @@ class ReaderPreferences {
     'font': font.name,
     'fontSize': _safeFontSize(fontSize),
     'letterSpacing': letterSpacing.name,
+    'wordSpacing': wordSpacing.name,
+    'strongText': strongText,
+    'paperArgb': _customColor(paperArgb),
+    'accentArgb': _customColor(accentArgb),
+    'savedStyles': savedStyles,
+    'styleLink': styleLink.toJson(),
     'lineSpacing': lineSpacing.name,
     'readingWidth': readingWidth.name,
     'highlightStyle': highlightStyle.name,
@@ -408,6 +460,17 @@ class ReaderPreferences {
     'smartResume': smartResume,
     'timelineMode': timelineMode.name,
   };
+
+  static int _customColor(Object? value) =>
+      value is int && value >= 0xff000000 && value <= 0xffffffff ? value : 0;
+
+  StyleMap get style => readStyle(toJson(), extract: true);
+  ReadingStyles get styles => ReadingStyles(style, savedStyles);
+  ReaderPreferences applyStyle(StyleMap value) =>
+      ReaderPreferences.fromJson({...toJson(), ...readStyle(value)});
+  ReaderPreferences applyStyles(ReadingStyles shared, StyleLink link) =>
+      applyStyle(shared.active)
+          .copyWith(savedStyles: shared.saved, styleLink: link);
 
   String? get fontFamily => switch (font) {
     ReaderFont.system => null,
@@ -672,6 +735,37 @@ class ReaderPreferences {
         onPrimaryContainer: const Color(0xffb7f6da),
         onSurface: const Color(0xffeff6f3),
         onSurfaceVariant: const Color(0xffbecbc6),
+      );
+    }
+    if (accentArgb != 0 || paperArgb != 0) {
+      final accent = accentArgb == 0 ? colors.primary : Color(accentArgb);
+      final custom = ColorScheme.fromSeed(
+        seedColor: accent,
+        brightness: brightness,
+      );
+      final requested = Color(paperArgb);
+      // The opposite system brightness uses a tonal companion.
+      final page =
+          paperArgb != 0 &&
+              ThemeData.estimateBrightnessForColor(requested) == brightness
+          ? requested
+          : custom.surface;
+      final ink = _contrastingInk(page);
+      final brand = _readableColor(accent, page);
+      Color lift(double amount) => Color.lerp(page, brand, amount)!;
+      colors = custom.copyWith(
+        surface: page,
+        onSurface: _readableColor(custom.onSurface, page),
+        primary: brand,
+        onPrimary: _contrastingInk(brand),
+        onSurfaceVariant: _readableColor(custom.onSurfaceVariant, page),
+        surfaceContainerLowest: page,
+        surfaceContainerLow: lift(.04),
+        surfaceContainer: lift(.07),
+        surfaceContainerHigh: lift(.10),
+        surfaceContainerHighest: lift(.13),
+        outlineVariant: Color.lerp(page, ink, .2),
+        outline: Color.lerp(page, ink, .56),
       );
     }
     return ThemeData(

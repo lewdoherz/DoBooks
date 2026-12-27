@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import 'appearance.dart';
+import 'style_sync.dart';
 import 'annotations.dart';
 import 'passage_store.dart';
 import 'passage_breaks.dart';
@@ -141,6 +142,7 @@ class ReaderScreen extends StatefulWidget {
     this.session,
     this.handoff,
     this.syncStatus,
+    this.styles,
     this.passages,
     this.switchBook,
     this.shelf = const [],
@@ -172,6 +174,7 @@ class ReaderScreen extends StatefulWidget {
   final ListeningLog? listening;
   final ValueChanged<ShelfItem>? switchBook;
   final AppearanceController appearance;
+  final StyleSync? styles;
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -1015,6 +1018,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   Future<void> _appearancePanel() => showAppearancePanel(
     context,
     widget.appearance,
+    styles: widget.styles,
     calibrate: _book.cues.isEmpty ? null : _calibrate,
     bookId: _book.cues.isEmpty ? null : _book.id,
   );
@@ -1271,6 +1275,11 @@ class _ReaderScreenState extends State<ReaderScreen>
     final layoutChanged =
         next.font != _preferences.font ||
         next.fontSize != _preferences.fontSize ||
+        next.wordSpacing != _preferences.wordSpacing ||
+        next.strongText != _preferences.strongText ||
+        next.justify != _preferences.justify ||
+        next.margin != _preferences.margin ||
+        next.paragraphGap != _preferences.paragraphGap ||
         next.letterSpacing != _preferences.letterSpacing ||
         next.lineSpacing != _preferences.lineSpacing ||
         next.readingWidth != _preferences.readingWidth ||

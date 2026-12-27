@@ -11,6 +11,8 @@ import '../book.dart';
 import '../branding.dart';
 import '../listening_data.dart';
 import 'listening_store.dart';
+import '../reading_style.dart';
+import 'style_store.dart';
 import 'auth.dart';
 import 'library_index.dart';
 import 'uploads.dart';
@@ -367,31 +369,38 @@ class LibraryServer {
       if (options.syncProgress &&
           parts.length == 2 &&
           parts[0] == 'v1' &&
-          parts[1] == 'listening') {
+          (parts[1] == 'listening' || parts[1] == 'appearance')) {
+        final appearance = parts[1] == 'appearance';
+        final limit = appearance ? styleLimit : listeningRequestLimit;
         if (request.method != 'POST') {
           await _method(response, 'POST');
           return;
         }
-        if (request.contentLength > listeningRequestLimit) {
+        if (request.contentLength > limit) {
           throw const _BodyTooLarge();
         }
         bodyReader = StreamIterator<List<int>>(request);
-        final raw = await _smallBody(bodyReader, limit: listeningRequestLimit);
+        final raw = await _smallBody(bodyReader, limit: limit);
         bodyComplete = true;
         final update = jsonDecode(utf8.decode(raw));
         final epoch = _authEpoch;
+        bool authorized() =>
+            !_stopping &&
+            epoch == _authEpoch &&
+            _auth.accepts(_header(request, HttpHeaders.authorizationHeader));
         final task = _progressWrites.then(
-          (_) => exchangeListening(
-            File(p.join(privateDirectory.path, 'listening-v1.json')),
-            _index,
-            update,
-            () =>
-                !_stopping &&
-                epoch == _authEpoch &&
-                _auth.accepts(
-                  _header(request, HttpHeaders.authorizationHeader),
+          (_) => appearance
+              ? exchangeStyles(
+                  File(p.join(privateDirectory.path, 'appearance-v1.json')),
+                  update,
+                  authorized,
+                )
+              : exchangeListening(
+                  File(p.join(privateDirectory.path, 'listening-v1.json')),
+                  _index,
+                  update,
+                  authorized,
                 ),
-          ),
         );
         _progressWrites = task.then<void>((_) {}, onError: (Object _) {});
         final result = await task;
@@ -447,6 +456,7 @@ class LibraryServer {
           if (_uploads != null) 'uploads': 1,
           if (options.syncProgress) 'listening': 1,
           if (options.syncProgress) 'activity': 1,
+          if (options.syncProgress) 'appearance': 1,
         });
         return;
       }

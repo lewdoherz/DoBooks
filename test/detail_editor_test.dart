@@ -98,13 +98,20 @@ void main() {
       }
 
       Future<void> saved() async {
-        for (var i = 0; i < 24; i++) {
+        // The editor closes before the atomic library write finishes. Wait
+        // for the shelf to re-enable editing, including on a busy build host.
+        final editable = find.byWidgetPredicate((widget) =>
+            widget is IconButton &&
+            widget.tooltip == 'Edit book details' &&
+            widget.onPressed != null);
+        for (var i = 0; i < 200 && editable.evaluate().isEmpty; i++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 6)),
           );
           await tester.pump(const Duration(milliseconds: 16));
         }
         await tester.pumpAndSettle();
+        expect(editable, findsWidgets);
       }
 
       await tap(find.byTooltip('Edit book details'));

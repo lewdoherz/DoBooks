@@ -1,5 +1,3 @@
-import 'passage_breaks.dart';
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,6 +6,7 @@ import 'appearance.dart';
 import 'book.dart';
 import 'chapters.dart';
 import 'reading_plan.dart';
+import 'passage_breaks.dart';
 
 bool headingBlock(BookBlock block) =>
     const {'h1', 'h2', 'h3'}.contains(block.kind);
@@ -25,7 +24,12 @@ TextStyle readerStyle(ThemeData theme, ReaderPreferences p, BookBlock block) {
     fontFamily: p.fontFamily,
     fontFamilyFallback: const [],
     fontSize: p.fontSize * scale,
-    fontWeight: heading ? FontWeight.bold : FontWeight.normal,
+    fontWeight: heading
+        ? FontWeight.bold
+        : p.strongText
+        ? FontWeight.w600
+        : FontWeight.normal,
+    wordSpacing: p.wordSpacing.em * p.fontSize * scale,
     height: heading ? 1.25 : p.lineSpacing.height,
     letterSpacing: p.letterSpacing.em * p.fontSize * scale,
     color: block.kind == 'image'
