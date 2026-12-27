@@ -57,13 +57,28 @@ Future<LocalEdition> inspectLocalEdition(
   final dir = p.join(root, remoteBookId(id));
   Future<File> asset(String path) async {
     final file = File(p.joinAll([dir, ...safeBookPath(path).split('/')]));
+    const missing = FormatException('A book file is missing or linked.');
     if (await FileSystemEntity.type(file.path, followLinks: false) !=
-            FileSystemEntityType.file ||
-        !p.equals(
-          await file.resolveSymbolicLinks(),
-          p.normalize(file.absolute.path),
-        )) {
-      throw const FormatException('A book file is missing or linked.');
+        FileSystemEntityType.file) {
+      throw missing;
+    }
+    if (Platform.isAndroid) {
+      // Android can expose the app's private files through /data/user/0
+      // and /data/data aliases. Check each component below the app root
+      // without following a link anywhere in the library.
+      for (var folder = file.parent; ; folder = folder.parent) {
+        if (await FileSystemEntity.type(folder.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          throw missing;
+        }
+        if (p.equals(folder.path, root)) break;
+        if (!p.isWithin(root, folder.path)) throw missing;
+      }
+    } else if (!p.equals(
+      await file.resolveSymbolicLinks(),
+      p.normalize(file.absolute.path),
+    )) {
+      throw missing;
     }
     return file;
   }
