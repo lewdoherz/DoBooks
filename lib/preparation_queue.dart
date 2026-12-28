@@ -12,6 +12,7 @@ import 'editions.dart';
 import 'import_planner.dart';
 import 'linked_preparation.dart';
 import 'preparation_runtime.dart';
+import 'preparation_pace.dart';
 import 'unified_shelf.dart';
 
 enum PreparationState { waiting, running, review, failed, cancelled, imported }
@@ -108,6 +109,13 @@ class PreparationJob {
   String message = 'Waiting', summary = '';
   String? digest, bookId;
   final log = <String>[];
+  final pace = PreparationPace();
+  bool get supportsRecovery =>
+      engine == 'Precision' &&
+      input.files.length > 2 &&
+      options['transcript'] == null &&
+      options['model'] is String &&
+      p.isAbsolute(options['model']);
   int attempt = 0;
   String get engine => switch (options['engine']) {
     'fast' => 'Fast',
@@ -120,6 +128,7 @@ class PreparationJob {
       state == PreparationState.failed || state == PreparationState.cancelled;
   void update(String text, [double? progress]) {
     message = text;
+    pace.update(text, progress);
     if (progress != null) fraction = progress.clamp(0, 1);
     if (text.isNotEmpty && log.lastOrNull != text) log.add(text);
     if (log.length > 40) log.removeAt(0);
@@ -154,7 +163,9 @@ class PreparationJob {
     if (state == PreparationState.running) {
       state = PreparationState.failed;
       update(
-        'Interrupted when DoBooks closed. Retry to start this book again.',
+        supportsRecovery
+            ? 'Interrupted when DoBooks closed. Retry to reuse saved tracks.'
+            : 'Interrupted when DoBooks closed. Retry to start this book again.',
       );
     }
   }
@@ -230,6 +241,17 @@ class PreparationQueue extends ChangeNotifier {
   final jobs = <PreparationJob>[];
   bool _closed = false, _working = false, paused = false, _cancelled = false;
   bool _unreadable = false;
+  bool _holding = false;
+  bool get pausing => _holding;
+  bool canPause(PreparationJob job) =>
+      !_closed &&
+      !_holding &&
+      !_cancelled &&
+      active == job &&
+      job.state == PreparationState.running &&
+      job.supportsRecovery &&
+      job.pace.current != null &&
+      _kill != null;
   String? storageError;
   PreparationJob? active;
   void Function()? _kill;
@@ -317,8 +339,25 @@ class PreparationQueue extends ChangeNotifier {
     return count;
   }
 
+  /// Stop active transcription while retaining the schedule. The worker
+  /// atomically saves only complete tracks. Resume revalidates every source.
+  Future<void> pauseNow(PreparationJob job) async {
+    if (!canPause(job)) return;
+    _holding = true;
+    paused = true;
+    // Persist a resumable state even if the window closes before the
+    // worker has finished draining its output. active still owns the slot.
+    job.state = PreparationState.waiting;
+    job.update(
+      'Paused. Resume the queue to reuse saved tracks and restart the unfinished recording.',
+    );
+    _kill!();
+    _notify();
+    await _save();
+  }
+
   Future<void> setPaused(bool value) async {
-    if (_unreadable) return;
+    if (_unreadable || _holding || _closed) return;
     paused = value;
     await _save();
     if (!paused) unawaited(_pump());
@@ -326,6 +365,7 @@ class PreparationQueue extends ChangeNotifier {
 
   Future<void> cancel(PreparationJob j) async {
     if (j == active) {
+      if (_holding) return;
       _cancelled = true;
       _kill?.call();
       j.update('Stopping…');
@@ -369,6 +409,7 @@ class PreparationQueue extends ChangeNotifier {
         _cancelled = false;
         j.state = PreparationState.running;
         j.attempt++;
+        j.pace.reset();
         j.fraction = null;
         j.update('Checking sources');
         await _save();
@@ -395,7 +436,7 @@ class PreparationQueue extends ChangeNotifier {
                 'output': file.path,
               },
               (message, value) {
-                if (!_cancelled && !_closed) {
+                if (!_cancelled && !_holding && !_closed) {
                   j.update(message, value);
                   _notify();
                 }
@@ -423,12 +464,17 @@ class PreparationQueue extends ChangeNotifier {
             }
           }
         } catch (e) {
-          j.state = PreparationState.failed;
-          j.update(
-            e is FormatException ? e.message : 'Could not prepare this book. Check the files, worker and free space.',
-          );
+          // A killed process reports a non-zero exit. Keep the resumable
+          // state, but a failed inspection of a completed file is an error.
+          if (!_holding || _kill == null) {
+            j.state = PreparationState.failed;
+            j.update(
+              e is FormatException ? e.message : 'Could not prepare this book. Check the files, worker and free space.',
+            );
+          }
         } finally {
           _kill = null;
+          _holding = false;
           if (_cancelled) {
             j.state = PreparationState.cancelled;
             j.update('Cancelled');

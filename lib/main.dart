@@ -1805,13 +1805,24 @@ class _LibraryScreenState extends State<LibraryScreen>
     String? ebook,
     List<String> recordings = const [],
   }) async {
-    final output = await Navigator.push<String>(
+    final output = await Navigator.push<Object>(
       context,
       MaterialPageRoute(
-        builder: (_) => PreparationScreen(ebook: ebook, recordings: recordings),
+        builder: (_) => PreparationScreen(
+          ebook: ebook,
+          recordings: recordings,
+          backgroundQueue: Platform.isWindows ? _preparations : null,
+        ),
       ),
     );
-    if (output != null && mounted) {
+    if (!mounted) return;
+    if (output is int) {
+      _message(
+        _preparations.paused
+            ? 'Queued. Resume in Synchronization.'
+            : 'Added to Synchronization. Keep DoBooks open.',
+      );
+    } else if (output is String) {
       await _import(
         () => widget.library.importPackage(output),
         prepared: output,

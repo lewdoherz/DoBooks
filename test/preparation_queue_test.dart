@@ -9,6 +9,7 @@ import 'package:audiosubs_reader/import_planner.dart';
 import 'package:audiosubs_reader/import_queue.dart';
 import 'package:audiosubs_reader/library.dart';
 import 'package:audiosubs_reader/preparation_queue.dart';
+import 'package:audiosubs_reader/preparation_pace.dart';
 import 'package:audiosubs_reader/synchronization_workspace.dart';
 import 'package:audiosubs_reader/unified_shelf.dart';
 import 'package:flutter/material.dart';
@@ -161,6 +162,104 @@ void main() {
       expect(q.count(PreparationState.review), 2);
     },
   );
+
+  test('transcription estimate ignores fast restores and warmup', () {
+    final pace = PreparationPace();
+    void sample(String message, double value, int seconds) =>
+        pace.update(message, value, elapsed: Duration(seconds: seconds));
+    sample('Transcribing track 1/4: first', .2, 0);
+    sample('Transcribing track 1/4', .3, 30);
+    expect(pace.estimate, isNull);
+    sample('Transcribing track 1/4', .4, 60);
+    expect(pace.remaining!.inSeconds, closeTo(120, 1));
+    sample('Restored track 2/4: two', .6, 61);
+    expect(pace.status, '1 track restored');
+    sample('Transcribing track 3/4: three', .6, 62);
+    sample('Transcribing track 3/4', .61, 107);
+    expect(pace.remaining!.inSeconds, closeTo(855, 1));
+    expect(pace.status, contains('15 min'));
+    sample('Aligning', .82, 250);
+    expect(pace.estimate, isNull);
+    expect(pace.current, isNull);
+    pace.reset();
+    expect(pace.status, isNull);
+  });
+
+  test(
+    'pause an active multi-track job, restart and resume before later books',
+    () async {
+      final pair = PreparationInput('Long', [...a.files, b.files.last]);
+      final started = Completer<void>(), stopped = Completer<void>();
+      var stops = 0;
+      final q = PreparationQueue(
+        library.root,
+        runner: (request, progress, register) async {
+          register(() {
+            stops++;
+            stopped.complete();
+          });
+          progress('Transcribing track 2/2', .56);
+          started.complete();
+          await stopped.future;
+          throw const FormatException('Stopped');
+        },
+      );
+      await q.add(
+        [pair, b],
+        {...options, 'model': p.join(root.path, 'small.en')},
+      );
+      await started.future;
+      final j = q.active!;
+      expect(q.canPause(q.jobs.last), false);
+      expect(q.canPause(j), true);
+      await Future.wait([q.pauseNow(j), q.pauseNow(j)]);
+      await settle(q);
+      expect(stops, 1);
+      expect(q.paused, true);
+      expect(j.state, PreparationState.waiting);
+      expect(j.message, contains('Paused'));
+      expect(q.jobs.last.attempt, 0);
+      q.dispose();
+      final order = <String>[];
+      final next = PreparationQueue(
+        library.root,
+        runner: (request, progress, _) async {
+          order.add(request['ebook']);
+          if (order.length == 1) progress('Restored track 1/2: Apple.mp3', .47);
+          await complete(request);
+        },
+      );
+      addTearDown(next.dispose);
+      await next.load();
+      expect(next.paused, true);
+      expect(next.jobs.first.state, PreparationState.waiting);
+      await next.setPaused(false);
+      await settle(next);
+      expect(next.jobs.first.pace.restored, 1);
+      expect(order, [pair.files.first.path, b.files.first.path]);
+      expect(next.count(PreparationState.review), 2);
+      expect(next.jobs.first.attempt, 2);
+    },
+  );
+
+  test('single-track jobs do not offer a misleading pause action', () async {
+    final q = PreparationQueue(library.root);
+    addTearDown(q.dispose);
+    final job = PreparationJob(a, {...options, 'model': root.path});
+    expect(job.supportsRecovery, false);
+    final pair = PreparationInput('Long', [...a.files, b.files.last]);
+    for (final type in ['fast', 'hybrid']) {
+      expect(
+        PreparationJob(pair, {
+          'engine': type,
+          'model': root.path,
+        }).supportsRecovery,
+        false,
+      );
+    }
+    await q.pauseNow(job);
+    expect(q.paused, false);
+  });
 
   test('interrupted jobs require retry, damaged state is preserved', () async {
     final q = PreparationQueue(library.root);

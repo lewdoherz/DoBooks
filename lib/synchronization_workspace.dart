@@ -84,7 +84,14 @@ class PreparationStrip extends StatelessWidget {
         return const SizedBox.shrink();
       }
       final summary = [
-        if (active != null) active.input.title,
+        if (active != null) ...[
+          active.input.title,
+          if (active.pace.current case final n?)
+            'Track $n/${active.pace.total}',
+          if (active.fraction case final progress?)
+            '${(100 * progress).toStringAsFixed(1)}%',
+          ?active.pace.estimate,
+        ],
         if (waiting > 0) '$waiting ${queue.paused ? "paused" : "waiting"}',
         if (review > 0) '$review to review',
         if (failed > 0) '$failed failed',
@@ -559,6 +566,14 @@ class _WorkspaceState extends State<SynchronizationWorkspace> {
                   ),
                 ],
               ),
+              if (j == q.active && j.pace.status != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    j.pace.status!,
+                    style: t.textTheme.labelLarge?.copyWith(color: c.primary),
+                  ),
+                ),
               if (j == q.active)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -588,9 +603,20 @@ class _WorkspaceState extends State<SynchronizationWorkspace> {
                           : () => run(() => q.retry(j)),
                       child: const Text('Retry'),
                     ),
+                  if (q.canPause(j))
+                    Tooltip(
+                      message: 'Pause the queue. Saved tracks are reused and this recording starts over on resume.',
+                      child: OutlinedButton.icon(
+                        onPressed: busy ? null : () => run(() => q.pauseNow(j)),
+                        icon: const Icon(Icons.pause_rounded),
+                        label: const Text('Pause now'),
+                      ),
+                    ),
                   if (j.active)
                     TextButton(
-                      onPressed: busy ? null : () => run(() => q.cancel(j)),
+                      onPressed: busy || (q.pausing && q.active == j)
+                          ? null
+                          : () => run(() => q.cancel(j)),
                       child: const Text('Cancel'),
                     ),
                   TextButton(
@@ -665,7 +691,9 @@ class _WorkspaceState extends State<SynchronizationWorkspace> {
         ),
       if (q.paused || q.active != null || waiting > 0)
         TextButton.icon(
-          onPressed: busy ? null : () => run(() => q.setPaused(!q.paused)),
+          onPressed: busy || q.pausing
+              ? null
+              : () => run(() => q.setPaused(!q.paused)),
           icon: Icon(q.paused ? Icons.play_arrow : Icons.pause),
           label: Text(q.paused ? 'Resume queue' : 'Pause after current'),
         ),

@@ -127,6 +127,14 @@ The online actions send titles and available author names to Open Library and re
 
 Linking keeps each format independent. The new [preparation workflow](#prepare-linked-books) can create a synchronized edition from two linked formats. [Library sync](REMOTE_LIBRARY.md#book-details-and-collections) shares links when both devices have matching editions.
 
+## Preparation queue preview on main
+
+The following controls are in development after the 0.36.0 release.
+
+- In **Add books → Ebook + audiobook**, expand a long recording list to check the order. Choose **Prepare in background** to send the pair to Synchronization. Keep the app open. **Create reading book** still lets you choose a destination for a portable copy.
+- In Synchronization, **Pause now** stops an active multi-track Precision transcription using a local model and holds the queue. **Resume queue** checks the files again, reuses available checkpoints and restarts the unfinished recording. **Pause after current** lets the whole book finish first.
+- After a sample of at least 45 seconds, an estimate shows the remaining transcription time. It excludes alignment and packaging. Restored tracks reset the estimate so that cache hits do not distort it.
+
 ## Synchronization workspace
 
 On Windows, open **Add books → Synchronization** or **Library tools → Synchronization**. The Reading desk has a shortcut with the sound wave icon. Close any active mini-player before starting a listening review.

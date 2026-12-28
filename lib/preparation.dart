@@ -1,5 +1,6 @@
 import 'preparation_runtime.dart';
 import 'preparation_queue.dart';
+import 'preparation_pace.dart';
 import 'import_planner.dart';
 import 'standalone.dart' show naturalFileOrder;
 
@@ -46,6 +47,9 @@ class PreparationLog {
 class PreparationScreen extends StatefulWidget {
   final String? chapter;
   final PreparationQueue? queue;
+
+  /// Offer the queue alongside the direct portable file workflow.
+  final PreparationQueue? backgroundQueue;
   final List<PreparationInput> batch;
   final LinkedPreparation? linked;
   final String? ebook;
@@ -55,6 +59,7 @@ class PreparationScreen extends StatefulWidget {
     this.chapter,
     this.linked,
     this.queue,
+    this.backgroundQueue,
     this.batch = const [],
     this.ebook,
     this.recordings = const [],
@@ -67,6 +72,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
   final _model = TextEditingController();
   final _language = TextEditingController(text: 'auto');
   final _logs = PreparationLog();
+  final _pace = PreparationPace();
   final _audio = <String>[];
   String? _ebook;
   PreparationModels? _models;
@@ -150,7 +156,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
     }
   }
 
-  Future<void> _start({required bool download}) async {
+  Future<void> _start({required bool download, bool background = false}) async {
     if (_busy) return;
     String? output;
     final model = _model.text.trim();
@@ -198,7 +204,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
         Navigator.pop(context, options);
         return;
       }
-      if (widget.queue case final queue?) {
+      final queue = background ? widget.backgroundQueue : widget.queue;
+      if (queue != null) {
         try {
           setState(() {
             _busy = true;
@@ -259,6 +266,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
       _completed = null;
       _progress = null;
       _logs.clear();
+      _pace.reset();
     });
     File? request;
     StreamSubscription<String>? diagnostics;
@@ -356,6 +364,10 @@ class _PreparationScreenState extends State<PreparationScreen> {
           final message = event['message'];
           if (event['type'] == 'progress' && message != null) {
             _logs.add(message.toString());
+            _pace.update(
+              message.toString(),
+              (event['progress'] as num?)?.toDouble(),
+            );
           }
           final progress = event['progress'];
           if (progress is num) _progress = progress.toDouble().clamp(0, 1);
@@ -387,6 +399,35 @@ class _PreparationScreenState extends State<PreparationScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Widget _trackTile(int index) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: Text('${index + 1}'),
+    title: Text(p.basename(_audio[index])),
+    subtitle: Text(_audio[index], maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Move earlier',
+          onPressed: _busy || index == 0
+              ? null
+              : () => setState(() {
+                  final value = _audio.removeAt(index);
+                  _audio.insert(index - 1, value);
+                }),
+          icon: const Icon(Icons.arrow_upward),
+        ),
+        IconButton(
+          tooltip: 'Remove audio',
+          onPressed: _busy
+              ? null
+              : () => setState(() => _audio.removeAt(index)),
+          icon: const Icon(Icons.close),
+        ),
+      ],
+    ),
+  );
 
   @override
   void dispose() {
@@ -498,40 +539,33 @@ class _PreparationScreenState extends State<PreparationScreen> {
                   ),
                 if (_audio.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  const Text('Audio order — adjust before preparing'),
-                  for (var index = 0; index < _audio.length; index++)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Text('${index + 1}'),
-                      title: Text(p.basename(_audio[index])),
+                  if (_audio.length > 5)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.queue_music_rounded),
+                      title: Text(
+                        '${_audio.length} recordings in playback order',
+                      ),
                       subtitle: Text(
-                        _audio[index],
-                        maxLines: 1,
+                        '${p.basename(_audio.first)} → ${p.basename(_audio.last)}',
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Move earlier',
-                            onPressed: _busy || index == 0
-                                ? null
-                                : () => setState(() {
-                                    final value = _audio.removeAt(index);
-                                    _audio.insert(index - 1, value);
-                                  }),
-                            icon: const Icon(Icons.arrow_upward),
+                      children: [
+                        SizedBox(
+                          height: 310,
+                          child: ListView.builder(
+                            primary: false,
+                            itemCount: _audio.length,
+                            itemBuilder: (_, index) => _trackTile(index),
                           ),
-                          IconButton(
-                            tooltip: 'Remove audio',
-                            onPressed: _busy
-                                ? null
-                                : () => setState(() => _audio.removeAt(index)),
-                            icon: const Icon(Icons.close),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      ],
+                    )
+                  else ...[
+                    const Text('Audio order — adjust before preparing'),
+                    for (var i = 0; i < _audio.length; i++) _trackTile(i),
+                  ],
                 ],
               ],
               const Divider(height: 40),
@@ -740,6 +774,10 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 ),
                 const SizedBox(height: 8),
                 LinearProgressIndicator(value: _progress),
+                if (_pace.status case final status?) ...[
+                  const SizedBox(height: 8),
+                  Text(status, style: Theme.of(context).textTheme.labelLarge),
+                ],
                 const SizedBox(height: 12),
                 OutlinedButton(
                   onPressed: _cancelled
@@ -777,6 +815,20 @@ class _PreparationScreenState extends State<PreparationScreen> {
                         : 'Add to queue',
                   ),
                 ),
+              if (!_busy &&
+                  _completed == null &&
+                  widget.backgroundQueue != null) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _start(download: false, background: true),
+                  icon: const Icon(Icons.playlist_add_rounded),
+                  label: const Text('Prepare in background'),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Keep DoBooks open. You can read or listen while the queue runs. Review and import the result in Synchronization.',
+                ),
+              ],
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
