@@ -4,7 +4,24 @@ Run `flutter test --no-pub -r expanded tool/shelf_benchmark_test.dart` from the 
 
 For each size the tool runs recent sorting, a three-term search, duplicate detection and edition suggestions in that order. It prints the elapsed microseconds for each initial call and the median of nine repetitions. Initial calls can reuse data produced by earlier operations. Run in the same Flutter environment when comparing commits. The figures measure catalog logic only. They exclude UI rendering, device storage and network requests.
 
-## Windows development run
+## Preview 0.36.0
+
+The benchmark also constructs five independent catalogs for each of the two first-use checks. Only the lookup is timed. No sorting, search or duplicate work has touched those rows. The process may have warmed up its code. These checks distinguish reuse of labels from improvements to the first lookup.
+
+The table shows the median of three paired Windows runs with 10,000 synthetic entries. Each pair used the same updated benchmark against the library code from commit `9119428` and the release code. All runs returned 402 search hits and 424 duplicate candidates. Numbers are milliseconds. Background build and preparation work varied during the runs, so treat small differences as noise.
+
+| Operation | Earlier 0.36 | Release |
+| --- | ---: | ---: |
+| Search on fresh rows | 23.4 | 10.1 |
+| Duplicate detection on fresh rows | 265.9 | 32.2 |
+| First recent sort | 25.3 | 28.0 |
+| First search after sorting | 24.4 | 5.4 |
+| Repeated search | 6.0 | 4.1 |
+| Repeated duplicate detection | 9.3 | 5.7 |
+
+The shelf checks individual title and author strings before building extra search fields. Duplicate detection uses the existing name rules with a fast path for Latin-1 and common punctuation. Other scripts use the Unicode matcher. Exact keys remain separate from suggested edition families. A matching independent copy flags all members of a linked group, regardless of shelf order.
+
+## Earlier Windows development run
 
 The table compares the 0.35.0 preview with the first 0.36 changes on the same workstation using 10,000 titles. Values are milliseconds.
 

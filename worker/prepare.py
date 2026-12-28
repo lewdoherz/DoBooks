@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left
 import json
 import math
 import os
@@ -12,6 +13,7 @@ import uuid
 import zipfile
 
 from alignment import align
+from checkpoints import Checkpoints
 from fast_alignment import align_fast
 from hybrid import fill_gaps
 from epub import read_epub
@@ -94,6 +96,39 @@ def normalize_words(words, duration_ms: int, label: str) -> list[dict]:
     return result
 
 
+def ordered_predictions(words: list[dict]) -> list[dict]:
+    """Keep a longest strictly increasing sequence of generated word starts.
+
+    Whisper can backtrack between clips, or emit a single early jump ahead.
+    Do not sort spoken text, invent times, or let one outlier discard a whole
+    phrase. Equal millisecond starts would collapse a cue during refinement.
+    External transcript input goes straight to strict normalize_words instead.
+    """
+    starts, tails, parents = [], [], []
+    for i, word in enumerate(words):
+        start = round(word["start"] * 1000)
+        if start >= round(word["end"] * 1000):
+            continue
+        slot = bisect_left(starts, start)
+        if slot < len(starts) and starts[slot] == start:
+            continue
+        parents.append((i, tails[slot - 1] if slot else -1))
+        if slot == len(starts):
+            starts.append(start)
+            tails.append(len(parents) - 1)
+        else:
+            starts[slot], tails[slot] = start, len(parents) - 1
+    if len(tails) == len(words):
+        return words
+    result = []
+    index = tails[-1] if tails else -1
+    while index >= 0:
+        i, index = parents[index]
+        result.append(words[i])
+    result.reverse()
+    return result
+
+
 def audio_chunks(path: Path, seconds: int = 90):
     """Yield bounded mono 16 kHz float32 chunks and sample-exact absolute offsets.
 
@@ -168,7 +203,8 @@ def chapter_chunks(path: Path, start_ms: int, end_ms: int, seconds: int):
 
 
 def transcribe(paths: list[Path], durations: list[int], request: dict,
-               secondary: list[list[dict]] | None = None) -> list[list[dict]]:
+               secondary: list[list[dict]] | None = None,
+               recovery: list[Checkpoints] | None = None) -> list[list[dict]]:
     transcript = request.get("transcript")
     if transcript:
         path = required_path(transcript, "transcript")
@@ -210,6 +246,11 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
         from faster_whisper import BatchedInferencePipeline
         batched = BatchedInferencePipeline(model=engine)
         timing = None
+    cache = None
+    if recovery is not None:
+        cache = Checkpoints.open(request, companion if timing_available else None, len(paths))
+        if cache is not None:
+            recovery.append(cache)
     transcripts = []
     total_ms = sum(durations)
     elapsed_ms = 0
@@ -219,6 +260,16 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
         def position(ms=0):
             return 0.2 + 0.6 * (elapsed_ms + min(durations[track], max(0, ms))) / total_ms
 
+        key = cache.key(path, durations[track]) if cache else None
+        saved = Checkpoints.read(key, durations[track])
+        if saved is not None:
+            words, acoustic_track = saved
+            transcripts.append(words)
+            if secondary is not None and timing_available:
+                secondary.append(acoustic_track)
+            progress(f"Restored track {track + 1}/{len(paths)}: {path.name}", position(durations[track]))
+            elapsed_ms += durations[track]
+            continue
         progress(f"Transcribing track {track + 1}/{len(paths)}: {path.name}", position())
         words = []
         acoustic_track = []
@@ -262,7 +313,12 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
                         chunk_words.append({"word": word.word, "start": start, "end": end})
                 progress(f"Transcribing track {track + 1}/{len(paths)}",
                          position(1000 * (offset + min(segment.end, chunk_duration))))
-            timed = normalize_words(chunk_words, durations[track], f"transcription track {track + 1}")
+            ordered = ordered_predictions(chunk_words)
+            omitted = len(chunk_words) - len(ordered)
+            if omitted:
+                progress(f"Track {track + 1} at {int(offset)} s · skipped {omitted} conflicting word timing(s)",
+                         position(1000 * (offset + chunk_duration)))
+            timed = normalize_words(ordered, durations[track], f"transcription track {track + 1}")
             stop_ms = min(durations[track], round((offset + chunk_duration) * 1000))
             offset_ms = round(offset * 1000)
             if precise:
@@ -272,6 +328,8 @@ def transcribe(paths: list[Path], durations: list[int], request: dict,
             elif timed:
                 refine_times(timed, frame_levels(samples), offset_ms, stop_ms)
             words.extend(timed)
+        if cache and not cache.write(key, words, acoustic_track):
+            progress(f"Could not save recovery data for track {track + 1}", position(durations[track]))
         transcripts.append(words)
         elapsed_ms += durations[track]
         if secondary is not None and timing_available:
@@ -389,10 +447,11 @@ def prepare(request_path: Path):
         progress(f"Reading audio duration {index + 1}/{len(audio)}", 0.05 + 0.08 * index / len(audio))
         durations.append(audio_duration(path))
     secondary = []
+    recovery = []
     if engine == "fast":
         cues, alignment = align_fast(ebook, audio, durations, request.get("language") or "auto", progress)
     else:
-        transcripts = transcribe(audio, durations, request, secondary)
+        transcripts = transcribe(audio, durations, request, secondary, recovery)
         progress("Aligning unique ebook anchors and timed words", 0.82)
         cues, alignment = align_transcripts(ebook.blocks, transcripts, secondary)
     if engine == "hybrid":
@@ -427,6 +486,8 @@ def prepare(request_path: Path):
             "blocks": ebook.blocks, "tracks": tracks, "cues": cues, "alignment": alignment}
     progress("Packaging portable book and original audio", 0.92)
     adjusted = publish_archive(output, book, audio, ebook.images)
+    for cache in recovery:
+        cache.finish()
     emit("done", output=str(output), engine=engine, mappedAudioFraction=alignment.get("mappedAudioFraction"),
          hybridAdded=alignment.get("hybridAdded"),
          matchedWords=alignment["matchedWords"], recognizedWords=alignment.get("recognizedWords"),

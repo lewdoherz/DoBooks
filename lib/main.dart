@@ -154,6 +154,24 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void>? _connecting;
   Timer? _timer;
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _shelfScroll = ScrollController();
+
+  void _focusSearch() {
+    if (!_searchFocus.canRequestFocus || !_shelfScroll.hasClients) return;
+    _shelfScroll.jumpTo(0);
+    _searchFocus.requestFocus();
+    _search.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _search.text.length,
+    );
+  }
+
+  void _clearSearch() {
+    setState(() => _search.clear());
+    _searchFocus.unfocus();
+  }
+
   ShelfFilter _filter = ShelfFilter.all;
   ShelfSort _sort = ShelfSort.recent;
   bool _busy = true, _managing = false, _foreground = true;
@@ -357,6 +375,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     _session?.finish();
     if (Platform.isWindows) _drop.setMethodCallHandler(null);
     _listening.onGoalChanged = null;
+    _searchFocus.dispose();
+    _shelfScroll.dispose();
     _search.dispose();
     unawaited(_shelf.suspend());
     unawaited(_remote?.close());
@@ -2454,7 +2474,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     openThemes: true,
   );
 
-  Widget _controls(bool desk) {
+  Widget _controls(bool desk, int matches) {
+    final searching = _search.text.trim().isNotEmpty;
+    final focused = searching || _filter == ShelfFilter.duplicates;
     final theme = Theme.of(context), remote = _remote;
     final paired = remote != null && remote.servers.isNotEmpty;
     final count = _shelf.items.length;
@@ -2496,6 +2518,25 @@ class _LibraryScreenState extends State<LibraryScreen>
             _search.text.isEmpty
         ? ShelfItem.duplicateItems(_shelf.items).length
         : 0;
+    final matchActions = <Widget>[
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          matches == 1 ? '1 match' : '$matches matches',
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontFamily: 'ReaderSerif',
+            fontWeight: FontWeight.bold,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      ),
+      if (searching)
+        TextButton.icon(
+          onPressed: () => _discover(false),
+          icon: const Icon(Icons.manage_search_rounded, size: 19),
+          label: const Text('Search inside books'),
+        ),
+    ];
     final inlineGroups =
         desk &&
         (_sideNavigation || MediaQuery.sizeOf(context).width >= 1150) &&
@@ -2510,7 +2551,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (desk && !_coverDesk)
+                if (desk && !_coverDesk && !focused)
                   IconButton(
                     tooltip: _hideRail ? 'Show library' : 'Hide library',
                     onPressed: () => setState(() => _hideRail = !_hideRail),
@@ -2643,20 +2684,22 @@ class _LibraryScreenState extends State<LibraryScreen>
           ],
         ),
         SizedBox(height: desk ? 10 : 4),
-        ShelfActivity(
-          books: _shelf.items,
-          log: _listening,
-          onHistory: _locked
-              ? null
-              : () => showActivity(context, _listening, _shelf.items),
-          onOffline: !_canManageQueue ? null : _offlineLibrary,
-        ),
+        if (!focused)
+          ShelfActivity(
+            books: _shelf.items,
+            log: _listening,
+            onHistory: _locked
+                ? null
+                : () => showActivity(context, _listening, _shelf.items),
+            onOffline: !_canManageQueue ? null : _offlineLibrary,
+          ),
         SizedBox(height: desk ? 12 : 8),
         Row(
           children: [
             Expanded(
               child: TextField(
                 controller: _search,
+                focusNode: _searchFocus,
                 textInputAction: TextInputAction.search,
                 onSubmitted: (q) {
                   if (q.trim().isNotEmpty) unawaited(_discover(false));
@@ -2665,6 +2708,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _selected = null;
                 }),
                 decoration: InputDecoration(
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide(
+                      color: theme.colorScheme.primary,
+                      width: 1.5,
+                    ),
+                  ),
                   hintText: 'Search your library',
                   isDense: true,
                   filled: true,
@@ -2679,17 +2729,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                       : IconButton(
                           tooltip: 'Clear search',
                           icon: const Icon(Icons.close_rounded),
-                          onPressed: () => setState(() => _search.clear()),
+                          onPressed: _clearSearch,
                         ),
                 ),
               ),
             ),
-            if (_search.text.trim().isNotEmpty)
-              IconButton(
-                tooltip: 'Search inside books',
-                onPressed: () => _discover(false),
-                icon: const Icon(Icons.manage_search_rounded),
-              ),
+
             const SizedBox(width: 6),
             PopupMenuButton<String>(
               tooltip: 'Filter and sort',
@@ -2729,13 +2774,29 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
               ],
             ),
-            if (inlineGroups) ...[
+            if (inlineGroups && focused) ...[
+              const SizedBox(width: 16),
+              ...matchActions,
+            ],
+            if (inlineGroups && !focused) ...[
               const SizedBox(width: 12),
               Flexible(flex: 2, child: _groups()),
             ],
           ],
         ),
-        if (!inlineGroups) ...[const SizedBox(height: 6), _groups()],
+        if (!inlineGroups && !focused) ...[
+          const SizedBox(height: 6),
+          _groups(),
+        ],
+        if (focused && !inlineGroups)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [...matchActions],
+            ),
+          ),
         if (possible > 0)
           Align(
             alignment: Alignment.centerLeft,
@@ -2769,7 +2830,8 @@ class _LibraryScreenState extends State<LibraryScreen>
               }),
             ),
           ),
-        if (_filter != ShelfFilter.all && _filter != ShelfFilter.favorites)
+        if (_filter != ShelfFilter.all &&
+            (focused || _filter != ShelfFilter.favorites))
           Align(
             alignment: Alignment.centerLeft,
             child: InputChip(
@@ -2846,6 +2908,12 @@ class _LibraryScreenState extends State<LibraryScreen>
             excluding: reading,
             child: CallbackShortcuts(
               bindings: {
+                if (_shelf.items.isNotEmpty && !_pickingBooks)
+                  const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+                      _focusSearch,
+                if (_search.text.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.escape):
+                      _clearSearch,
                 const SingleActivator(
                   LogicalKeyboardKey.keyF,
                   control: true,
@@ -2858,7 +2926,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ): () =>
                     _discover(true),
               },
-              child: Focus(
+              child: FocusScope(
                 autofocus: true,
                 child: HeroMode(enabled: !reading, child: _buildShelf(context)),
               ),
@@ -2943,8 +3011,31 @@ class _LibraryScreenState extends State<LibraryScreen>
         _locked || book.local != null || book.differentEdition
         ? null
         : () => _download(book);
+    Widget bookList(List<ShelfItem> books) => SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList.builder(
+        itemCount: books.length,
+        itemBuilder: (context, index) {
+          final book = books[index];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: ShelfBook(
+              key: ValueKey(book.key),
+              book: book,
+              onDownload: download(book),
+              onDetails: _locked ? null : () => _details(book),
+              onEdit: _locked ? null : () => _edit(book),
+              onFavorite: _locked ? null : () => _edit(book, star: true),
+              onTap: !_canRead ? null : () => _readItem(book),
+            ),
+          );
+        },
+      ),
+    );
     final width = MediaQuery.sizeOf(context).width;
-    final rail = _roomForActivity && !_hideActivity;
+    final focused =
+        _search.text.trim().isNotEmpty || _filter == ShelfFilter.duplicates;
+    final rail = !focused && _roomForActivity && !_hideActivity;
     final recent = RecentBooks(
       log: _listening,
       books: others,
@@ -3400,6 +3491,9 @@ class _LibraryScreenState extends State<LibraryScreen>
             child: LayoutBuilder(
               builder: (context, constraints) {
                 return CustomScrollView(
+                  controller: _shelfScroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
                   // The phone's outer scroll offset can hide the entire desk
                   // header after rotation. Each layout owns its scroll state.
                   key: PageStorageKey<String>(
@@ -3494,7 +3588,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                     else if (_shelf.items.isNotEmpty) ...[
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(20, desk ? 10 : 0, 20, 4),
-                        sliver: SliverToBoxAdapter(child: _controls(desk)),
+                        sliver: SliverToBoxAdapter(
+                          child: _controls(desk, results.length),
+                        ),
                       ),
                       if (current == null)
                         SliverToBoxAdapter(
@@ -3502,6 +3598,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                             padding: const EdgeInsets.all(32),
                             child: Column(
                               children: [
+                                Icon(
+                                  Icons.search_off_rounded,
+                                  size: 36,
+                                  color: colors.primary,
+                                ),
+                                const SizedBox(height: 12),
                                 const Text(
                                   'No books match your search or filter.',
                                 ),
@@ -3559,13 +3661,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (!_hideRail) ...[
+                              if (!_hideRail || focused) ...[
                                 DeskRail(
-                                  width: deskWidth,
+                                  key: ValueKey(
+                                    focused ? (_search.text, _filter) : null,
+                                  ),
+                                  heading: focused ? 'Matches' : 'My library',
+                                  width: focused ? maxRail : deskWidth,
                                   review: _locked || _mini
                                       ? null
                                       : _reviewLibrary,
-                                  navigation: _sideNavigation
+                                  navigation: _sideNavigation && !focused
                                       ? _deskLinks()
                                       : null,
                                   books: visible,
@@ -3574,7 +3680,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     setState(() => _selected = value.key);
                                   },
                                 ),
-                                if (screen >= 920)
+                                if (screen >= 920 && !focused)
                                   MouseRegion(
                                     cursor: SystemMouseCursors.resizeColumn,
                                     child: GestureDetector(
@@ -3678,6 +3784,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                             ],
                           ),
                         )
+                      else if (focused && visible.length > 1)
+                        bookList(visible)
                       else ...[
                         SliverPadding(
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
@@ -3809,33 +3917,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                             ),
                           )
                         else
-                          SliverPadding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            sliver: SliverList.builder(
-                              itemCount: others.length,
-                              itemBuilder: (context, index) {
-                                final book = others[index];
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 14),
-                                  child: ShelfBook(
-                                    key: ValueKey(book.key),
-                                    book: book,
-                                    onDownload: download(book),
-                                    onDetails: _locked
-                                        ? null
-                                        : () => _details(book),
-                                    onEdit: _locked ? null : () => _edit(book),
-                                    onFavorite: _locked
-                                        ? null
-                                        : () => _edit(book, star: true),
-                                    onTap: !_canRead
-                                        ? null
-                                        : () => _readItem(book),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
+                          bookList(others),
                       ],
                     ],
                   ],

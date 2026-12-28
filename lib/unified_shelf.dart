@@ -151,17 +151,36 @@ class ShelfItem {
   static Set<ShelfItem> duplicateItems(List<ShelfItem> items) {
     final first = <String, ShelfItem>{};
     final duplicates = <ShelfItem>{};
-    for (final item in items) {
-      for (final name in item._matchKeys) {
-        final previous = first.putIfAbsent(name, () => item);
-        if (previous != item &&
-            (item.details.editionGroup == null ||
-                item.details.editionGroup != previous.details.editionGroup)) {
+    // Only retain extra members for linked groups. If a separate copy
+    // turns up later, every member of the first group is also a match.
+    final linked = <String, List<ShelfItem>>{};
+    final mixed = <String>{};
+    void check(String key, ShelfItem item) {
+      final previous = first[key];
+      if (previous == null) {
+        first[key] = item;
+      } else if (previous != item) {
+        final group = item.details.editionGroup;
+        if (group != null && group == previous.details.editionGroup) {
+          (linked[key] ??= []).add(item);
+        } else {
+          if (previous.details.editionGroup != null) mixed.add(key);
           duplicates
-            ..add(item)
-            ..add(previous);
+            ..add(previous)
+            ..add(item);
         }
       }
+    }
+
+    for (final item in items) {
+      final labels = item._index;
+      check(labels.idKey, item);
+      if (labels.names.key case final name?) check(name, item);
+      if (labels.originalKey case final original?) check(original, item);
+    }
+    for (final entry in linked.entries) {
+      // A match on a different key must not implicate a linked sibling.
+      if (mixed.contains(entry.key)) duplicates.addAll(entry.value);
     }
     return duplicates;
   }
@@ -226,7 +245,7 @@ class ShelfItem {
       if (series != null && item._index.series != seriesName) {
         return false;
       }
-      return terms.isEmpty || terms.every(item._index.search.contains);
+      return terms.isEmpty || item._index.matches(terms);
     }).toList();
     visible.sort((a, b) {
       if (filter == ShelfFilter.upNext) return compareQueue(a, b);
@@ -276,21 +295,41 @@ class _ShelfLabels {
   String get normalizedTitle => names.normalizedTitle;
   String get normalizedAuthor => names.normalizedAuthor;
   String? get family => names.family;
-  late final keys = <String>{
-    'id:$id',
-    if (title != originalTitle || author != originalAuthor)
-      ?bookNameKey(originalTitle, originalAuthor),
-    ?names.key,
-  };
-  late final search = [
-    title,
-    author,
-    originalTitle,
-    originalAuthor,
-    details.seriesLabel,
-    details.narrator,
-    ...details.collections,
-  ].join(' ').toLowerCase();
+  late final idKey = 'id:$id';
+  late final originalKey = title == originalTitle && author == originalAuthor
+      ? null
+      : bookNameKey(originalTitle, originalAuthor);
+  late final keys = <String>{idKey, ?originalKey, ?names.key};
+
+  late final String? extra = _extra();
+  String? _extra() {
+    if (details.title == null &&
+        details.author == null &&
+        details.series.isEmpty &&
+        details.number == null &&
+        details.narrator.isEmpty &&
+        details.collections.isEmpty) {
+      return null;
+    }
+    return [
+      if (details.title != null) originalTitle,
+      if (details.author != null) originalAuthor,
+      details.seriesLabel,
+      details.narrator,
+      ...details.collections,
+    ].join(' ').toLowerCase();
+  }
+
+  bool matches(List<String> terms) {
+    for (final term in terms) {
+      if (!name.contains(term) &&
+          !writer.contains(term) &&
+          !(extra?.contains(term) ?? false)) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
 
 class UnifiedShelf {

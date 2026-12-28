@@ -15,6 +15,34 @@ import 'package:path_provider/path_provider.dart';
 import 'preparation_models.dart';
 import 'linked_preparation.dart';
 
+/// Keep the current file visible as the worker reports individual segments.
+class PreparationLog {
+  final _entries = <String>[];
+  static final _track = RegExp(r'^(Transcribing track \d+/\d+)(?:: .+)?$');
+  String? _currentTrack;
+  String get latest => _entries.lastOrNull ?? '';
+  bool get isNotEmpty => _entries.isNotEmpty;
+  String get history => _entries.reversed.join('\n');
+
+  void add(String message) {
+    final track = _track.firstMatch(message);
+    if (track != null) {
+      if (message != track[1]) _currentTrack = message;
+      if (_currentTrack?.startsWith('${track[1]}: ') == true) {
+        message = _currentTrack!;
+      }
+    }
+    if (message.isEmpty || latest == message) return;
+    if (_entries.length >= 12) _entries.removeAt(0);
+    _entries.add(message);
+  }
+
+  void clear() {
+    _currentTrack = null;
+    _entries.clear();
+  }
+}
+
 class PreparationScreen extends StatefulWidget {
   final String? chapter;
   final PreparationQueue? queue;
@@ -38,7 +66,7 @@ class PreparationScreen extends StatefulWidget {
 class _PreparationScreenState extends State<PreparationScreen> {
   final _model = TextEditingController();
   final _language = TextEditingController(text: 'auto');
-  final _logs = <String>[];
+  final _logs = PreparationLog();
   final _audio = <String>[];
   String? _ebook;
   PreparationModels? _models;
@@ -326,12 +354,11 @@ class _PreparationScreenState extends State<PreparationScreen> {
             }
           }
           final message = event['message'];
-          if (message != null) {
+          if (event['type'] == 'progress' && message != null) {
             _logs.add(message.toString());
-            if (_logs.length > 80) _logs.removeAt(0);
           }
           final progress = event['progress'];
-          _progress = progress is num ? progress.toDouble().clamp(0, 1) : null;
+          if (progress is num) _progress = progress.toDouble().clamp(0, 1);
         });
       }
       final code = await process.exitCode;
@@ -684,7 +711,34 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 ),
               ],
               const SizedBox(height: 24),
+              if (_engine == 'precision' &&
+                  widget.chapter == null &&
+                  _audio.length > 1) ...[
+                const Text(
+                  'Interrupted? Retry with the same audio and model settings. Completed tracks are kept encrypted on this PC for up to seven days and cleared after success.',
+                ),
+                const SizedBox(height: 12),
+              ],
               if (_busy) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _logs.latest,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (_progress case final fraction?) ...[
+                      const SizedBox(width: 12),
+                      Text(
+                        '${(fraction * 100).toStringAsFixed(1)}%',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
                 LinearProgressIndicator(value: _progress),
                 const SizedBox(height: 12),
                 OutlinedButton(
@@ -735,9 +789,18 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 ),
               if (_logs.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                SelectableText(
-                  _logs.join('\n'),
-                  style: Theme.of(context).textTheme.bodySmall,
+                if (!_busy && _error == null) Text(_logs.latest),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Recent activity'),
+                  leading: const Icon(Icons.history_rounded),
+                  expandedAlignment: Alignment.centerLeft,
+                  children: [
+                    SelectableText(
+                      _logs.history,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ),
               ],
               const SizedBox(height: 24),

@@ -6,6 +6,7 @@ import 'package:audiosubs_reader/bookshelf.dart';
 import 'package:audiosubs_reader/library.dart';
 import 'package:audiosubs_reader/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'server_fixtures.dart';
@@ -16,7 +17,8 @@ class _Shelf extends BookLibrary {
   Future<List<ReaderBook>> books() async => [
     for (final name in ['Aurora', 'Birch', 'Cliff'])
       ReaderBook.fromJson(
-        serverManifest(id: name, title: name)..['blocks'].removeLast(),
+        serverManifest(id: name, title: name, author: 'Author')
+          ..['blocks'].removeLast(),
         root.path,
       ),
   ];
@@ -64,6 +66,24 @@ void main() {
         expect(find.text('Listen'), findsOneWidget);
         expect(find.byType(DeskRail), desk ? findsOneWidget : findsNothing);
         expect(tester.takeException(), isNull);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        final search = tester.widget<TextField>(find.byType(TextField));
+        expect(search.focusNode!.hasFocus, true, reason: 'Ctrl+F at $width');
+        await tester.enterText(find.byType(TextField), 'i');
+        await tester.pumpAndSettle();
+        expect(search.focusNode!.hasFocus, true);
+        expect(find.text('2 matches'), findsOneWidget);
+        expect(find.text('Search inside books'), findsOneWidget);
+        if (!desk) expect(find.byType(ContinueBook), findsNothing);
+        await tester.enterText(find.byType(TextField), 'missing');
+        await tester.pumpAndSettle();
+        expect(find.text('0 matches'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.text('0 matches'), findsNothing);
         await tester.enterText(find.byType(TextField), '  cLIff ');
         await tester.pumpAndSettle();
         expect(find.text('Birch'), findsNothing);

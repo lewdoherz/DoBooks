@@ -60,6 +60,7 @@ __pycache__/
 
 # Private reading material, local deployments and signing inputs.
 /CHECK/
+/Check2/
 *.epub
 *.mobi
 *.m4b

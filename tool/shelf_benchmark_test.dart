@@ -27,7 +27,7 @@ List<ShelfItem> catalog(int count) => List.generate(count, (i) {
 void main() {
   test('measure catalog filtering, duplicate detection and related editions', () {
     for (final size in [1000, 10000]) {
-      final books = catalog(size);
+      var books = catalog(size);
       final expected = size ~/ 47 * 2;
       int sort() => ShelfItem.filter(
         books,
@@ -58,6 +58,7 @@ void main() {
         final count = task.value();
         cold.stop();
         if (task.key == 'duplicates') expect(count, expected);
+        if (task.key == 'query') expect(count, size == 1000 ? 39 : 402);
         if (task.key == 'sort') expect(count, size);
         final samples = <int>[];
         for (int repeat = 0; repeat < 9; repeat++) {
@@ -72,6 +73,29 @@ void main() {
         print(
           '$size ${task.key} count=$count first=${cold.elapsedMicroseconds} median=${samples[4]} us',
         );
+      }
+      // Measure each first use on its own set of rows as well. Do not
+      // charge fixture construction to the search or reuse sort labels.
+      for (final operation in ['query', 'duplicates']) {
+        final samples = <int>[];
+        for (var i = 0; i < 5; i++) {
+          books = catalog(size);
+          final sw = Stopwatch()..start();
+          final count = tasks[operation]!();
+          sw.stop();
+          expect(
+            count,
+            operation == 'duplicates'
+                ? expected
+                : size == 1000
+                ? 39
+                : 402,
+          );
+          samples.add(sw.elapsedMicroseconds);
+        }
+        samples.sort();
+        // ignore: avoid_print
+        print('$size $operation fresh median=${samples[2]} us');
       }
     }
   }, timeout: const Timeout(Duration(minutes: 3)));

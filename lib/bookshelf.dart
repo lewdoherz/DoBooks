@@ -314,7 +314,7 @@ class ShelfBook extends StatelessWidget {
                     if (book.details.series.isNotEmpty) _Series(book),
                     Text(
                       book.title,
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontFamily: 'ReaderSerif',
@@ -852,6 +852,7 @@ class ShelfMeter extends StatelessWidget {
 class DeskRail extends StatelessWidget {
   const DeskRail({
     super.key,
+    this.heading = 'My library',
     required this.books,
     required this.selected,
     required this.onSelect,
@@ -859,6 +860,7 @@ class DeskRail extends StatelessWidget {
     this.navigation,
     this.review,
   });
+  final String heading;
   final VoidCallback? review;
   final double? width;
   final Widget? navigation;
@@ -895,7 +897,7 @@ class DeskRail extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'My library',
+                              heading,
                               style: Theme.of(context).textTheme.titleMedium
                                   ?.copyWith(
                                     fontFamily: 'ReaderSerif',

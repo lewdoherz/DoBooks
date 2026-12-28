@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:audiosubs_reader/book.dart';
+import 'package:audiosubs_reader/book_names.dart';
 import 'package:audiosubs_reader/book_details.dart';
 import 'package:audiosubs_reader/details_store.dart';
 import 'package:audiosubs_reader/editions.dart';
@@ -14,6 +15,52 @@ import 'package:flutter_test/flutter_test.dart';
 import 'server_fixtures.dart';
 
 void main() {
+  test('catalog fast path has the same punctuation and Unicode rules', () {
+    final apostrophe = RegExp(r"['’‘]");
+    final separators = RegExp(r'[^\p{L}\p{N}\p{M}]+', unicode: true);
+    for (final input in [
+      for (var i = 0; i < 256; i++)
+        'A  ’ ${String.fromCharCode(i)}-B ${String.fromCharCode(i)}C',
+      for (var i = 0x2000; i <= 0x206f; i++) 'A${String.fromCharCode(i)}B',
+      '   ¡Mañana! — Vol. ²',
+      '‘L’Île’   d’Or’',
+      '東京 / 京',
+      'Καλοκαίρι',
+      'e\u0301té ٢',
+      'Óscar — Сказки',
+      'City 🎧 of dreams',
+      ' A ’B / C ’ ',
+    ]) {
+      final reference = input
+          .toLowerCase()
+          .replaceAll(apostrophe, '')
+          .replaceAll(separators, ' ')
+          .trim();
+      expect(catalogName(input), reference, reason: input);
+    }
+  });
+
+  test('a third independent edition identifies every matching linked copy', () {
+    ShelfItem make(String id) => ShelfItem(
+      local: ReaderBook.fromJson(
+        serverManifest(id: id, title: 'L’Île', author: 'Jules Verne'),
+        '.',
+      ),
+    );
+    final a = make('a'), b = make('b'), c = make('c');
+    a.record = b.record = const ShelfRecord(
+      value: BookDetails(editionGroup: 'together'),
+    );
+    expect(ShelfItem.duplicateItems([a, b]), isEmpty);
+    for (final books in [
+      [a, b, c],
+      [c, a, b],
+      [a, c, b],
+    ]) {
+      expect(ShelfItem.duplicateItems(books), unorderedEquals([a, b, c]));
+    }
+  });
+
   test('edits invalidate search, sort, duplicate and related edition keys immediately', () {
     ShelfItem make(String id, String title) => ShelfItem(
       local: ReaderBook.fromJson(
