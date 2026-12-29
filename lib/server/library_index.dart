@@ -22,6 +22,9 @@ class UploadConflict implements Exception {
   const UploadConflict();
 }
 
+/// Safe capacity causes for the upload API. Keep paths and parser errors private.
+enum CatalogLimit implements Exception { books, cache, metadata }
+
 class UploadSpace implements Exception {
   const UploadSpace();
 }
@@ -56,6 +59,7 @@ class ServerIndexLimits {
     this.cacheBytes = 128 * _gib,
     this.entries = 100000,
     this.packages = 10000,
+    // Retained index data only. Each file-backed manifest has its own cap.
     this.metadataBytes = 64 * 1024 * 1024,
   });
 }
@@ -67,7 +71,7 @@ class IndexedBook {
   final String manifestDigest;
   final List<int> durations;
   final Uint32List blockLengths;
-  final int packageBytes, expandedBytes, manifestBytes;
+  final int packageBytes, expandedBytes, manifestBytes, catalogBytes;
   final int readingBytes;
   final String? readingDigest;
   File get readingIndex => File(p.join(cache.path, 'reading-index.gz'));
@@ -84,6 +88,7 @@ class IndexedBook {
     this.packageBytes,
     this.expandedBytes,
     this.manifestBytes,
+    this.catalogBytes,
     this.source,
     this.package,
     this.manifest,
@@ -189,7 +194,7 @@ class LibraryIndex {
   ) async {
     await _scan();
     if (_sources.length >= limits.packages || _overflow) {
-      throw const FormatException('Catalog full');
+      throw CatalogLimit.books;
     }
     final target = File(p.join(uploads!.path, '$digest.abook'));
     final entry = await _load(
@@ -297,11 +302,10 @@ class LibraryIndex {
     String? expectedDigest,
     bool Function()? authorized,
   }) async {
-    if (stat.size <= 0 ||
-        stat.size > limits.packageBytes ||
-        _cacheBytes + stat.size > limits.cacheBytes) {
-      throw const FormatException('Package exceeds cache limits.');
+    if (stat.size <= 0 || stat.size > limits.packageBytes) {
+      throw const FormatException('Package exceeds size limits.');
     }
+    if (_cacheBytes + stat.size > limits.cacheBytes) throw CatalogLimit.cache;
     final cache = await cacheDirectory.createTemp('book-');
     final snapshot = File(p.join(cache.path, 'package.abook'));
     InputFileStream? input;
@@ -350,9 +354,6 @@ class LibraryIndex {
         }
         if (name == 'book.json') {
           manifestBytes = zip.uncompressedSize;
-          if (_metadataBytes + manifestBytes > limits.metadataBytes) {
-            throw const FormatException('Catalog metadata exceeds limits.');
-          }
         }
         // ZIP Zstandard can advertise an attacker-controlled decoder window.
         // Personal .abook packages use stored/deflate; bzip2 has a bounded block.
@@ -386,9 +387,11 @@ class LibraryIndex {
         expanded += zip.uncompressedSize;
         if (zip.uncompressedSize < 0 ||
             expanded > limits.expandedBytes ||
-            _cacheBytes + stat.size + expanded > limits.cacheBytes ||
             (name == 'book.json' && zip.uncompressedSize > 64 * 1024 * 1024)) {
           throw const FormatException('Expanded package exceeds limits.');
+        }
+        if (_cacheBytes + stat.size + expanded > limits.cacheBytes) {
+          throw CatalogLimit.cache;
         }
       }
       if (manifestBytes <= 0 || names['book.json'] != false) {
@@ -445,6 +448,22 @@ class LibraryIndex {
             .where((block) => block.image != null)
             .map((block) => block.image!),
       };
+      // book.json, cues and text are not kept in IndexedBook. They are
+      // already charged to the disk cache. Account for the compact catalog
+      // instead, with allowances for object/map overhead and UTF-16 strings.
+      final catalogBytes =
+          1024 +
+          2 *
+              (book.id.length +
+                  book.title.length +
+                  book.author.length +
+                  (publishTo ?? source).path.length) +
+          book.blocks.length * Uint32List.bytesPerElement +
+          book.tracks.length * 8 +
+          assets.fold<int>(0, (bytes, path) => bytes + 128 + 2 * path.length);
+      if (_metadataBytes + catalogBytes > limits.metadataBytes) {
+        throw CatalogLimit.metadata;
+      }
       final assetBytes = <String, int>{};
       for (final asset in assets) {
         final assetStat = await File(book.resolve(asset)).stat();
@@ -486,7 +505,7 @@ class LibraryIndex {
         stat = await source.stat();
       }
       _cacheBytes += stat.size + expanded + indexBytes;
-      _metadataBytes += manifestBytes;
+      _metadataBytes += catalogBytes;
       retained = true;
       return IndexedBook(
         book.id,
@@ -497,6 +516,7 @@ class LibraryIndex {
         stat.size,
         expanded,
         manifestBytes,
+        catalogBytes,
         source,
         snapshot,
         manifestFile,
@@ -520,7 +540,7 @@ class LibraryIndex {
 
   Future<void> _discard(IndexedBook? entry) async {
     if (entry == null) return;
-    _metadataBytes -= entry.manifestBytes;
+    _metadataBytes -= entry.catalogBytes;
     try {
       await entry.cache.delete(recursive: true);
       _cacheBytes -=

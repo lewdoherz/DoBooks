@@ -11,7 +11,8 @@ import 'library_index.dart';
 
 class UploadFailure implements Exception {
   final int status;
-  const UploadFailure(this.status);
+  final CatalogLimit? limit;
+  const UploadFailure(this.status, {this.limit});
 }
 
 class _Transfer {
@@ -287,6 +288,12 @@ class Uploads {
               /* Reclaim on restart. */
             }
             return {'published': true, 'revision': book.revision};
+          } on CatalogLimit catch (limit) {
+            // Keep the verified chunks so a retry can commit after space
+            // has been freed. Normal expiration and ownership still apply.
+            throw UploadFailure(507, limit: limit);
+          } on FileSystemException {
+            throw const UploadFailure(507);
           } on UploadConflict {
             await close();
             throw const UploadFailure(409);

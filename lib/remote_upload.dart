@@ -62,8 +62,13 @@ class RemoteUpload {
         413 => 'The book exceeds the upload size limit.',
         422 => 'The server rejected this book. Check the .abook package and try again.',
         423 => 'Another upload is active. Wait for it to finish and retry.',
-        507 =>
-          'The server needs more disk space before it can accept this book.',
+        507 => switch (response.headers.value('x-dobooks-limit')) {
+          'metadata' => 'The server catalog has reached its index limit. Free catalog space and retry this upload.',
+          'books' => 'The server has reached its book count limit. Free a slot and retry this upload.',
+          'cache' => 'The server library cache is full. Free cache space and retry this upload.',
+          _ =>
+            'The server needs more disk space before it can accept this book.',
+        },
         _ => null,
       };
       if (reason != null) {

@@ -15,13 +15,17 @@ void main() {
   late RemoteLibrary app;
   late RemoteServerConfig remote;
 
-  Future<void> start(bool enabled) async {
+  Future<void> start(
+    bool enabled, {
+    ServerIndexLimits limits = const ServerIndexLimits(),
+  }) async {
     server = await LibraryServer.start(
       LibraryServerOptions(
         libraryDirectory: books,
         configurationDirectory: config,
         port: 0,
         allowUploads: enabled,
+        limits: limits,
         syncProgress: true,
       ),
     );
@@ -154,6 +158,63 @@ void main() {
       expect((await app.refresh(remote)).length, 1);
     },
   );
+  test(
+    'large manifests share the catalog without crowding out uploads',
+    () async {
+      await server.stop();
+      const limits = ServerIndexLimits(metadataBytes: 8192);
+      await serverPackage(books, id: 'first', manifestPadding: 6000);
+      await start(true, limits: limits);
+      final file = await serverPackage(
+        root,
+        id: 'second',
+        manifestPadding: 6000,
+      );
+      expect(await app.uploadBook(remote, file), isTrue);
+      expect(app.cachedBooks(remote.id), hasLength(2));
+      await server.stop();
+      await start(true, limits: limits);
+      expect(
+        app.cachedBooks(remote.id).map((b) => b.id),
+        unorderedEquals(['first', 'second']),
+      );
+    },
+  );
+
+  test(
+    'full index reports capacity and keeps complete upload for retry',
+    () async {
+      await server.stop();
+      final existing = await serverPackage(books, id: 'first');
+      await start(true, limits: const ServerIndexLimits(metadataBytes: 2800));
+      final file = await serverPackage(root, id: 'second');
+      await expectLater(
+        app.uploadBook(remote, file),
+        throwsA(
+          isA<RemoteLibraryException>().having(
+            (e) => e.message,
+            'reason',
+            contains('index limit'),
+          ),
+        ),
+      );
+      expect((await app.refresh(remote)).single.id, 'first');
+      final partial = File(
+        '${server.privateDirectory.path}/uploads/.dobooks-partial',
+      );
+      expect(await partial.length(), await file.length());
+      await existing.delete();
+      final offsets = <int>[];
+      app.addListener(() {
+        if (app.upload?.phase == 'Uploading') offsets.add(app.upload!.sent);
+      });
+      expect(await app.uploadBook(remote, file), isTrue);
+      expect(offsets.first, await file.length());
+      expect(await partial.exists(), isFalse);
+      expect(app.cachedBooks(remote.id).single.id, 'second');
+    },
+  );
+
   for (final expired in [false, true]) {
     test(
       'server restores only confirmed upload bytes after restart, expired=$expired',

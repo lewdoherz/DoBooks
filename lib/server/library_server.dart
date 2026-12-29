@@ -757,6 +757,9 @@ class LibraryServer {
         await _error(response, 404, 'Unknown resource.');
       }
     } on UploadFailure catch (e) {
+      if (e.limit case final limit?) {
+        response.headers.set('x-dobooks-limit', limit.name);
+      }
       response.persistentConnection = false;
       await _tryError(response, e.status, 'Upload could not be accepted.');
     } on _BodyTooLarge {

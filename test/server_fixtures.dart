@@ -54,12 +54,16 @@ Future<File> serverPackage(
   String author = 'Public domain',
   String? extraPath,
   bool audio = true,
+  int manifestPadding = 0,
 }) async {
   final archive = Archive()
     ..add(
       ArchiveFile.string(
         'book.json',
-        jsonEncode(serverManifest(id: id, title: title, author: author)),
+        jsonEncode({
+          ...serverManifest(id: id, title: title, author: author),
+          if (manifestPadding > 0) 'extraPreservedField': 'x' * manifestPadding,
+        }),
       ),
     )
     ..add(ArchiveFile.bytes('images/cover.png', [137, 80, 78, 71]));
