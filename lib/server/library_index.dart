@@ -29,19 +29,29 @@ class UploadSpace implements Exception {
   const UploadSpace();
 }
 
-// Originals, snapshots and expanded media are on the same state filesystem.
-// Keep space available for positions and the other services on the VPS.
+// Stage uploads and their cache on the same state filesystem. Leave room
+// for progress, pending backups and the other services using this volume.
+const uploadReserveBytes = 2 * _gib;
+
+Future<int?> _freeBytes(Directory dir) async {
+  if (!Platform.isLinux) return null;
+  try {
+    final df = await Process.run(
+      '/usr/bin/df',
+      ['--output=avail', '-B1', '--', dir.path],
+      environment: {'LC_ALL': 'C'},
+    );
+    if (df.exitCode != 0) return null;
+    return int.tryParse(df.stdout.toString().trim().split('\n').last.trim());
+  } on ProcessException {
+    return null;
+  }
+}
+
 Future<void> reserveUploadSpace(Directory dir, int bytes) async {
   if (!Platform.isLinux) return;
-  final df = await Process.run(
-    '/usr/bin/df',
-    ['--output=avail', '-B1', '--', dir.path],
-    environment: {'LC_ALL': 'C'},
-  );
-  final free = int.tryParse(
-    df.stdout.toString().trim().split('\n').last.trim(),
-  );
-  if (df.exitCode != 0 || free == null || free < bytes + 2 * _gib) {
+  final free = await _freeBytes(dir);
+  if (free == null || free < bytes + uploadReserveBytes) {
     throw const UploadSpace();
   }
 }
@@ -79,6 +89,9 @@ class IndexedBook {
   final Directory cache;
   final FileStat sourceStat;
   final Map<String, int> assets;
+  // Only manifest-referenced stored assets may be served from the package.
+  final Map<String, int> assetOffsets;
+  final int cacheBytes;
   IndexedBook(
     this.id,
     this.title,
@@ -95,6 +108,8 @@ class IndexedBook {
     this.cache,
     this.sourceStat,
     this.assets,
+    this.assetOffsets,
+    this.cacheBytes,
     this.manifestDigest,
     this.durations,
     this.blockLengths,
@@ -118,8 +133,9 @@ class IndexedBook {
     'expandedBytes': expandedBytes,
     if (coverPath != null) 'coverPath': coverPath,
   };
-  File asset(String path) =>
-      File(p.joinAll([cache.path, 'content', ...path.split('/')]));
+  File asset(String path) => assetOffsets.containsKey(path)
+      ? package
+      : File(p.joinAll([cache.path, 'content', ...path.split('/')]));
 }
 
 class _SourceRecord {
@@ -141,6 +157,28 @@ class LibraryIndex {
   final List<String> _warnings = [];
   Future<void>? _refreshing;
   int _cacheBytes = 0;
+  Future<int?>? _capacity;
+  final _capacityAge = Stopwatch();
+
+  // Only the authenticated, upload-enabled catalog includes this estimate.
+  // Coalesce concurrent refreshes. Admission checks always read fresh values.
+  Future<Map<String, int>> storage() async {
+    if (_capacity == null || _capacityAge.elapsed.inSeconds >= 10) {
+      _capacity = _freeBytes(cacheDirectory);
+      _capacityAge
+        ..reset()
+        ..start();
+    }
+    final free = await _capacity;
+    return {
+      'cacheBytes': _cacheBytes,
+      if (free != null && free >= 0) ...{
+        'freeBytes': free,
+        'reserveBytes': uploadReserveBytes,
+      },
+    };
+  }
+
   int _metadataBytes = 0;
   bool _closed = false;
   LibraryIndex(
@@ -204,6 +242,7 @@ class LibraryIndex {
       expectedDigest: digest,
       authorized: authorized,
     );
+    _capacity = null;
     _sources[target.path] = _SourceRecord(entry.sourceStat, entry, null);
     _books[entry.id] = entry;
     _knownIds.add(entry.id);
@@ -305,21 +344,33 @@ class LibraryIndex {
     if (stat.size <= 0 || stat.size > limits.packageBytes) {
       throw const FormatException('Package exceeds size limits.');
     }
-    if (_cacheBytes + stat.size > limits.cacheBytes) throw CatalogLimit.cache;
+    // Private, content-addressed uploads have a single writer and are never
+    // replaced in place. User-managed books still require a stable snapshot.
+    final privateFile =
+        uploads != null && p.equals(p.dirname(source.path), uploads!.path);
+    final digestName = RegExp(r'^[0-9a-f]{64}\.abook$')
+        .hasMatch(p.basename(source.path));
+    final managed = privateFile && (publishTo != null || digestName);
+    var cacheBytes = managed ? 0 : stat.size;
+    if (_cacheBytes + cacheBytes > limits.cacheBytes) throw CatalogLimit.cache;
     final cache = await cacheDirectory.createTemp('book-');
-    final snapshot = File(p.join(cache.path, 'package.abook'));
+    final snapshot = managed
+        ? source
+        : File(p.join(cache.path, 'package.abook'));
     InputFileStream? input;
     var retained = false;
     var expanded = 0;
     var manifestBytes = 0;
     try {
       // Copy/hash with bounded streams, never readAsBytes on package or media.
-      final sink = snapshot.openWrite();
-      try {
-        await sink.addStream(source.openRead(0, stat.size));
-        await sink.flush();
-      } finally {
-        await sink.close();
+      if (!managed) {
+        final sink = snapshot.openWrite();
+        try {
+          await sink.addStream(source.openRead(0, stat.size));
+          await sink.flush();
+        } finally {
+          await sink.close();
+        }
       }
       if (await snapshot.length() != stat.size ||
           !_sameStat(stat, await source.stat())) {
@@ -327,10 +378,14 @@ class LibraryIndex {
       }
       final revision = (await sha256.bind(snapshot.openRead()).first)
           .toString();
-      if (expectedDigest != null && revision != expectedDigest) {
+      if ((expectedDigest != null && revision != expectedDigest) ||
+          (managed &&
+              publishTo == null &&
+              p.basename(source.path) != '$revision.abook')) {
         throw const FormatException('Upload checksum mismatch');
       }
-      await boundPackageDirectory(snapshot);
+      final offsets = await boundPackageDirectory(snapshot);
+      final stored = <String, ({int offset, int length})>{};
       input = InputFileStream(snapshot.path);
       final directory = ZipDirectory()..read(input);
       if (directory.fileHeaders.isEmpty ||
@@ -390,7 +445,18 @@ class LibraryIndex {
             (name == 'book.json' && zip.uncompressedSize > 64 * 1024 * 1024)) {
           throw const FormatException('Expanded package exceeds limits.');
         }
-        if (_cacheBytes + stat.size + expanded > limits.cacheBytes) {
+        final offset = offsets[header.localHeaderOffset];
+        if (!isDirectory && name != 'book.json' && offset != null) {
+          if (header.compressionMethod != 0 ||
+              zip.uncompressedSize != zip.compressedSize ||
+              offset > stat.size - zip.uncompressedSize) {
+            throw const FormatException('Inconsistent stored entry.');
+          }
+          stored[name] = (offset: offset, length: zip.uncompressedSize);
+        } else {
+          cacheBytes += zip.uncompressedSize;
+        }
+        if (_cacheBytes + cacheBytes > limits.cacheBytes) {
           throw CatalogLimit.cache;
         }
       }
@@ -407,11 +473,33 @@ class LibraryIndex {
           }
         }
       }
-      if (publishTo != null) await reserveUploadSpace(uploads!, expanded);
+      if (publishTo != null) await reserveUploadSpace(uploads!, cacheBytes);
       final content = await Directory(p.join(cache.path, 'content')).create();
       for (final header in directory.fileHeaders) {
         final zip = header.file!;
         if (zip.filename.endsWith('/')) continue;
+        final span = stored[zip.filename];
+        if (span != null) {
+          // Check the exact bytes that HTTP will serve, including unreferenced
+          // entries in the archive. Never allocate a whole audio track.
+          final raw = input.subset(position: span.offset, length: span.length);
+          var crc = 0;
+          var remaining = span.length;
+          while (remaining > 0) {
+            final bytes = raw
+                .readBytes(remaining > 65536 ? 65536 : remaining)
+                .toUint8List();
+            if (bytes.isEmpty) {
+              throw const FormatException('Short stored entry.');
+            }
+            crc = getCrc32(bytes, crc);
+            remaining -= bytes.length;
+          }
+          if (crc != zip.crc32) {
+            throw const FormatException('Invalid stored checksum.');
+          }
+          continue;
+        }
         final target = File(
           p.joinAll([content.path, ...zip.filename.split('/')]),
         );
@@ -427,6 +515,8 @@ class LibraryIndex {
           output.closeSync();
         }
       }
+      input.closeSync();
+      input = null;
       final book = await ReaderBook.load(content.path);
       if (book.title.trim().isEmpty ||
           book.title.length > 4096 ||
@@ -460,12 +550,26 @@ class LibraryIndex {
                   (publishTo ?? source).path.length) +
           book.blocks.length * Uint32List.bytesPerElement +
           book.tracks.length * 8 +
-          assets.fold<int>(0, (bytes, path) => bytes + 128 + 2 * path.length);
+          assets.fold<int>(
+            0,
+            (bytes, path) =>
+                bytes +
+                128 +
+                (stored.containsKey(path) ? 64 : 0) +
+                2 * path.length,
+          );
       if (_metadataBytes + catalogBytes > limits.metadataBytes) {
         throw CatalogLimit.metadata;
       }
       final assetBytes = <String, int>{};
+      final assetOffsets = <String, int>{};
       for (final asset in assets) {
+        final span = stored[asset];
+        if (span != null) {
+          assetBytes[asset] = span.length;
+          assetOffsets[asset] = span.offset;
+          continue;
+        }
         final assetStat = await File(book.resolve(asset)).stat();
         if (asset == 'book.json' ||
             asset.split('/').any((s) => s == '.' || s == '..') ||
@@ -486,8 +590,10 @@ class LibraryIndex {
       String? indexHash;
       final packed = ReadingIndex.encode(book);
       if (packed != null &&
-          _cacheBytes + stat.size + expanded + packed.length <=
-              limits.cacheBytes) {
+          _cacheBytes + cacheBytes + packed.length <= limits.cacheBytes) {
+        if (publishTo != null) {
+          await reserveUploadSpace(uploads!, packed.length);
+        }
         await File(p.join(cache.path, 'reading-index.gz')).writeAsBytes(packed);
         indexBytes = packed.length;
         indexHash = sha256.convert(packed).toString();
@@ -504,7 +610,8 @@ class LibraryIndex {
         source = await source.rename(publishTo.path);
         stat = await source.stat();
       }
-      _cacheBytes += stat.size + expanded + indexBytes;
+      cacheBytes += indexBytes;
+      _cacheBytes += cacheBytes;
       _metadataBytes += catalogBytes;
       retained = true;
       return IndexedBook(
@@ -518,11 +625,13 @@ class LibraryIndex {
         manifestBytes,
         catalogBytes,
         source,
-        snapshot,
+        managed ? source : snapshot,
         manifestFile,
         cache,
         stat,
         Map.unmodifiable(assetBytes),
+        Map.unmodifiable(assetOffsets),
+        cacheBytes,
         digest.toString(),
         List.unmodifiable(book.tracks.map((t) => t.durationMs)),
         Uint32List.fromList(book.blocks.map((b) => b.text.length).toList()),
@@ -543,8 +652,7 @@ class LibraryIndex {
     _metadataBytes -= entry.catalogBytes;
     try {
       await entry.cache.delete(recursive: true);
-      _cacheBytes -=
-          entry.packageBytes + entry.expandedBytes + entry.readingBytes;
+      _cacheBytes -= entry.cacheBytes;
     } on FileSystemException {
       // An open Windows response may retain a snapshot until stop. Its bytes
       // remain charged to the budget; never delete outside our owned cache.

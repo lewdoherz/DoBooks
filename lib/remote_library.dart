@@ -39,6 +39,8 @@ class RemoteLibrary extends ChangeNotifier {
   bool canSyncListening(RemoteServerConfig server) =>
       _listening.contains(server.serverId);
   final _writable = <String>{};
+  final _storage = <String, RemoteStorage>{};
+  RemoteStorage? storage(RemoteServerConfig server) => _storage[server.id];
   bool canUpload(RemoteServerConfig server) => _writable.contains(server.id);
   RemoteDownloadStatus? _download;
   HttpClient? _downloadClient;
@@ -334,6 +336,8 @@ class RemoteLibrary extends ChangeNotifier {
         _servers.where((server) => server.id != configId).toList(),
         catalogs,
       );
+      _storage.remove(configId);
+      _writable.remove(configId);
       await _forgetEbooks(configId);
       await _trimIndex(
         Directory(p.join(_directory.path, 'index')),
@@ -490,7 +494,10 @@ class RemoteLibrary extends ChangeNotifier {
       } else {
         _listening.remove(server.serverId);
       }
+      _storage.remove(server.id);
       if (response['uploads'] == 1) {
+        final storage = RemoteStorage.parse(response['storage']);
+        if (storage != null) _storage[server.id] = storage;
         _writable.add(server.id);
       } else {
         _writable.remove(server.id);
@@ -1322,5 +1329,24 @@ class RemoteLibrary extends ChangeNotifier {
     }
     _bridges.clear();
     super.dispose();
+  }
+}
+
+/// Optional, in-memory report from the last successful catalog refresh.
+class RemoteStorage {
+  final int cacheBytes;
+  final int? freeBytes;
+  final int? reserveBytes;
+  const RemoteStorage._(this.cacheBytes, this.freeBytes, this.reserveBytes);
+
+  static RemoteStorage? parse(Object? value) {
+    if (value case {'cacheBytes': int cache} when cache >= 0) {
+      if (value case {'freeBytes': int free, 'reserveBytes': int reserve}
+          when free >= 0 && reserve >= 0) {
+        return RemoteStorage._(cache, free, reserve);
+      }
+      return RemoteStorage._(cache, null, null);
+    }
+    return null;
   }
 }

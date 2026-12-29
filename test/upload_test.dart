@@ -53,18 +53,52 @@ void main() {
     await start(true);
   });
 
+  test('old or incomplete server reports leave capacity unknown', () {
+    expect(RemoteStorage.parse(null), isNull);
+    expect(RemoteStorage.parse({'cacheBytes': -1}), isNull);
+    expect(
+      RemoteStorage.parse({'cacheBytes': 99, 'freeBytes': 'unknown'})!
+          .freeBytes,
+      isNull,
+    );
+    final report = RemoteStorage.parse({
+      'cacheBytes': 234,
+      'freeBytes': 678,
+      'reserveBytes': 567,
+    })!;
+    expect(report.freeBytes, 678);
+    expect(report.reserveBytes, 567);
+  });
+
   test('publish validated package once, reopen after restart with uploads disabled', () async {
-    final file = await serverPackage(root);
+    final file = await serverPackage(root, storedAudio: true);
+    Future<void> verifyStorage() async {
+      final names = await server.privateDirectory
+          .list(recursive: true)
+          .where((e) => e is File)
+          .map((e) => e.uri.pathSegments.last)
+          .toList();
+      expect(names.where((n) => n.endsWith('.abook')), hasLength(1));
+      expect(names, isNot(contains('package.abook')));
+      expect(names, isNot(contains('one.mp3')));
+    }
+
     expect(app.canUpload(remote), isTrue);
+    expect(app.storage(remote)!.cacheBytes, 0);
     expect(await app.uploadBook(remote, file), isTrue);
     expect(await app.uploadBook(remote, file), isFalse);
+    await app.refresh(remote);
+    expect(app.storage(remote)!.cacheBytes, greaterThan(0));
     final book = app.cachedBooks(remote.id).single;
     expect(book.id, 'lan-book');
     expect(book.syncManifest, isNotNull);
     expect(await books.list().isEmpty, isTrue);
+    await verifyStorage();
     await server.stop();
     await start(false);
+    await verifyStorage();
     expect(app.canUpload(remote), isFalse);
+    expect(app.storage(remote), isNull);
     expect(app.cachedBooks(remote.id).single.revision, book.revision);
     await expectLater(
       app.uploadBook(remote, file),

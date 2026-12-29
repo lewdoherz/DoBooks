@@ -21,6 +21,83 @@ void main() {
     await temporary.delete(recursive: true);
   });
 
+  test('external media uses a bounded slice of the stable snapshot', () async {
+    final file = await serverPackage(source, storedAudio: true);
+    await index.refresh();
+    final entry = index.books.single;
+    const audio = 'audio/one.mp3';
+    expect(entry.asset(audio).path, entry.package.path);
+    expect(entry.package.path, isNot(file.path));
+    final offset = entry.assetOffsets[audio]!;
+    expect(await File('${entry.cache.path}/content/$audio').exists(), isFalse);
+    expect(await entry.asset('images/cover.png').readAsBytes(), [
+      137,
+      80,
+      78,
+      71,
+    ]);
+    expect(
+      entry.cacheBytes,
+      entry.packageBytes + entry.manifestBytes + 4 + entry.readingBytes,
+    );
+    await file.writeAsBytes([0]);
+    expect(
+      await entry.package
+          .openRead(offset, offset + 16)
+          .expand((b) => b)
+          .toList(),
+      List.generate(16, (i) => i),
+    );
+  });
+
+  test(
+    'payload damage in stored media fails validation without extraction',
+    () async {
+      final file = await serverPackage(source, storedAudio: true);
+      await index.refresh();
+      final offset = index.books.single.assetOffsets['audio/one.mp3']!;
+      final bytes = await file.readAsBytes();
+      bytes[offset + 7] ^= 1;
+      await file.writeAsBytes(bytes, flush: true);
+      await file.setLastModified(DateTime(2020));
+      await index.refresh();
+      expect(index.books, isEmpty);
+      expect(index.warnings, hasLength(1));
+    },
+  );
+
+  test('private cache budget excludes the original and charges extracted files once', () async {
+    final uploads = await Directory('${temporary.path}/uploads').create();
+    final partial = await serverPackage(
+      uploads,
+      filename: 'pending',
+      storedAudio: true,
+    );
+    final digest = (await sha256.bind(partial.openRead()).first).toString();
+    final privateIndex = LibraryIndex(source, cache, uploads: uploads);
+    final entry = await privateIndex.publish(partial, digest, () => true);
+    expect(entry.package.path, entry.source.path);
+    expect(entry.cacheBytes, entry.manifestBytes + 4 + entry.readingBytes);
+    await privateIndex.close();
+    expect(await entry.package.exists(), isTrue);
+    final reopened = LibraryIndex(
+      source,
+      cache,
+      uploads: uploads,
+      limits: ServerIndexLimits(cacheBytes: entry.cacheBytes),
+    );
+    await reopened.refresh();
+    expect(reopened.books.single.package.path, entry.package.path);
+    expect(reopened.books.single.cacheBytes, entry.cacheBytes);
+    await reopened.close();
+    await entry.package.rename('${uploads.path}/${'0' * 64}.abook');
+    final renamed = LibraryIndex(source, cache, uploads: uploads);
+    await renamed.refresh();
+    expect(renamed.books, isEmpty);
+    expect(renamed.warnings, hasLength(1));
+    await renamed.close();
+  });
+
   test(
     'stable ID and whole-package revision; unchanged refresh reuses snapshot',
     () async {

@@ -58,7 +58,11 @@ void main() {
       temporary = await Directory.systemTemp.createTemp('server-http-test-');
       addTearDown(() => temporary.delete(recursive: true));
       source = await Directory('${temporary.path}/books').create();
-      await serverPackage(source, extraPath: 'private-note.txt');
+      await serverPackage(
+        source,
+        extraPath: 'private-note.txt',
+        storedAudio: true,
+      );
       server = await LibraryServer.start(
         LibraryServerOptions(
           libraryDirectory: source,
@@ -302,7 +306,8 @@ void main() {
           .list(recursive: true, followLinks: false)
           .where(
             (entity) =>
-                entity is File && entity.uri.pathSegments.last == 'one.mp3',
+                entity is File &&
+                entity.uri.pathSegments.last == 'package.abook',
           )
           .toList();
       expect(cached, hasLength(1));

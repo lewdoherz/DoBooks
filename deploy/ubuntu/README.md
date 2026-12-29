@@ -17,7 +17,9 @@ sudo ss -ltn 'sport = :8765'
 command -v python3
 ```
 
-Budget for originals in /srv, private snapshots and expanded assets in /var, plus headroom. For packages containing compressed audio this can approach three times the uploaded size. The default shared snapshot cache limit is 128 GiB. Start with one book. Keep separate backups of originals.
+In 0.37.0 the server streams stored media directly from validated uploads. Budget for originals, extracted manifests, reading indexes, ZIP-compressed assets and separate backups. Books in /srv still require one snapshot in /var. Keep the private uploads directory exclusively under DoBooks control. Use the external library directory for files you manage yourself. On restart the service rebuilds its own cache. Existing book IDs, progress, invites and backup configuration need no migration.
+
+Check **Online library → Refresh** for server free space and library cache usage. The authenticated upload catalog may report `storage.cacheBytes`, `storage.freeBytes` and `storage.reserveBytes`. Linux keeps a 2 GiB reserve. Subtract that reserve from free space when planning uploads and leave additional room for the next backup. The shared cache limit is 128 GiB by default.
 
 ## 2 · Copy and start the service
 

@@ -453,7 +453,10 @@ class LibraryServer {
                 },
           ],
           'warnings': _index.warnings,
-          if (_uploads != null) 'uploads': 1,
+          if (_uploads != null) ...{
+            'uploads': 1,
+            'storage': await _index.storage(),
+          },
           if (options.syncProgress) 'listening': 1,
           if (options.syncProgress) 'activity': 1,
           if (options.syncProgress) 'appearance': 1,
@@ -752,6 +755,10 @@ class LibraryServer {
           book.revision,
           _mime(asset),
           book.assets[asset]!,
+          offset: book.assetOffsets[asset] ?? 0,
+          containerBytes: book.assetOffsets.containsKey(asset)
+              ? book.packageBytes
+              : null,
         );
       } else {
         await _error(response, 404, 'Unknown resource.');
@@ -857,16 +864,20 @@ class LibraryServer {
     File file,
     String revision,
     String mime,
-    int expectedLength,
-  ) async {
+    int length, {
+    int offset = 0,
+    int? containerBytes,
+  }) async {
     final epoch = _authEpoch;
     if (!_auth.accepts(_header(request, HttpHeaders.authorizationHeader))) {
       await _error(request.response, 401, 'Authentication required.');
       return;
     }
     final response = request.response;
-    final length = await file.length();
-    if (length != expectedLength) {
+    final size = await file.length();
+    if (size != (containerBytes ?? length) ||
+        offset < 0 ||
+        offset > size - length) {
       await _error(response, 500, 'Cached content is unavailable.');
       return;
     }
@@ -904,7 +915,10 @@ class LibraryServer {
     try {
       await response.addStream(
         file
-            .openRead(range?.start ?? 0, range == null ? length : range.end + 1)
+            .openRead(
+              offset + (range?.start ?? 0),
+              offset + (range == null ? length : range.end + 1),
+            )
             .map((chunk) {
               if (_stopping || epoch != _authEpoch) {
                 throw const HttpException('Transfer cancelled.');

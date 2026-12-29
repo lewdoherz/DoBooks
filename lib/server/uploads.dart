@@ -244,7 +244,7 @@ class Uploads {
             throw const UploadFailure(413);
           }
           if (current == null) {
-            await reserveUploadSpace(folder, size * 2);
+            await reserveUploadSpace(folder, size);
             final file = _partial;
             await file.create(exclusive: true);
             current = _pending = _Transfer(owner, digest, size, file);
@@ -276,7 +276,6 @@ class Uploads {
           return {'offset': offset + length};
         case 'POST':
           if (current == null || offset != size) throw const UploadFailure(409);
-          await reserveUploadSpace(folder, size);
           try {
             final book = await index.publish(current.file, digest, authorized);
             _pending = null;

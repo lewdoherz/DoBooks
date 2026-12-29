@@ -31,7 +31,7 @@ class ShelfActivity extends StatelessWidget {
           ? ActivityKind.listening
           : ActivityKind.combined;
       final target = log.target(kind);
-      final now = DateTime.now(), ms = log.activityDay(DateTime.now(), kind);
+      final now = DateTime.now(), ms = log.activityDay(now, kind);
       final ready = books.where((b) => b.readableOffline).length;
       final textOnly = books.any((b) => b.local == null && b.ebookOffline);
       final done = target > 0 && ms >= target * 60000;
@@ -49,18 +49,24 @@ class ShelfActivity extends StatelessWidget {
       Widget cell({
         required String title,
         required String caption,
+        required Color accent,
         required Widget leading,
         required VoidCallback? action,
         Widget? tail,
       }) => Material(
-        color: Colors.transparent,
+        color: Color.alphaBlend(accent.withValues(alpha: .055), colors.surface),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: accent.withValues(alpha: .16)),
+        ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: action,
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: large ? 20 : 10,
-              vertical: large ? 15 : 10,
+              horizontal: large ? 18 : 9,
+              vertical: large ? 12 : 9,
             ),
             child: Row(
               children: [
@@ -82,7 +88,7 @@ class ShelfActivity extends StatelessWidget {
                       Text(
                         caption,
                         style: TextStyle(
-                          color: ink,
+                          color: accent,
                           fontSize: large ? 20 : 15,
                           fontWeight: FontWeight.w700,
                           fontFamily: 'ReaderSerif',
@@ -96,7 +102,7 @@ class ShelfActivity extends StatelessWidget {
                 ?tail,
                 if (large) ...[
                   const SizedBox(width: 16),
-                  Icon(Icons.chevron_right_rounded, color: ink, size: 20),
+                  Icon(Icons.chevron_right_rounded, color: accent, size: 20),
                 ],
               ],
             ),
@@ -114,43 +120,73 @@ class ShelfActivity extends StatelessWidget {
               }
             : 'Activity today',
         caption: goalText,
+        accent: ink,
         leading: GoalRing(log, kind: kind, size: large ? 40 : 29),
         action: onHistory,
-        tail: large
-            ? ExcludeSemantics(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    for (final (index, time) in week.indexed)
-                      Container(
-                        width: 7,
-                        height: 4 + 30 * time / peak,
-                        margin: const EdgeInsets.only(left: 4),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(4),
-                          color: ink.withValues(
-                            alpha: index == 6
-                                ? 1
-                                : time == 0
-                                ? .13
-                                : .45,
+        tail: large && MediaQuery.textScalerOf(context).scale(14) <= 17
+            ? Tooltip(
+                message:
+                    'Last 7 days · ${listeningDuration(week.reduce((a, b) => a + b))}',
+                child: ExcludeSemantics(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final (index, time) in week.indexed)
+                        SizedBox(
+                          width: 17,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 4 + 21 * time / peak,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(4),
+                                  color: ink.withValues(
+                                    alpha: index == 6
+                                        ? 1
+                                        : time == 0
+                                        ? .13
+                                        : .42,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                MaterialLocalizations.of(context)
+                                    .narrowWeekdays[calendarDay(
+                                      now,
+                                      6 - index,
+                                    ).weekday %
+                                    7],
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: index == 6
+                                      ? ink
+                                      : colors.onSurfaceVariant,
+                                  fontWeight: index == 6
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               )
             : null,
       );
       final offline = cell(
         title: 'Offline library',
+        accent: colors.tertiary,
         caption: textOnly
             ? '$ready of ${books.length} readable'
             : '$ready of ${books.length} ready',
         leading: Icon(
           Icons.offline_pin_outlined,
           size: large ? 36 : 27,
-          color: ink,
+          color: colors.tertiary,
         ),
         action: onOffline,
         tail:
@@ -177,7 +213,7 @@ class ShelfActivity extends StatelessWidget {
                                   BookFormat.audiobook =>
                                     Icons.headphones_rounded,
                                 },
-                                color: ink,
+                                color: colors.tertiary,
                                 size: 18,
                               ),
                               const SizedBox(width: 5),
@@ -197,31 +233,20 @@ class ShelfActivity extends StatelessWidget {
                 ],
               ),
       );
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(ink.withValues(alpha: .055), colors.surface),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: ink.withValues(alpha: .12)),
-        ),
-        child: LayoutBuilder(
-          builder: (context, c) {
-            if (c.maxWidth < 270 ||
-                MediaQuery.textScalerOf(context).scale(14) > 19) {
-              return Column(children: [today, offline]);
-            }
-            return Row(
-              children: [
-                Expanded(child: today),
-                Container(
-                  height: large ? 44 : 34,
-                  width: 1,
-                  color: ink.withValues(alpha: .19),
-                ),
-                Expanded(child: offline),
-              ],
-            );
-          },
-        ),
+      return LayoutBuilder(
+        builder: (context, c) {
+          if (c.maxWidth < 270 ||
+              MediaQuery.textScalerOf(context).scale(14) > 19) {
+            return Column(spacing: 8, children: [today, offline]);
+          }
+          return Row(
+            spacing: large ? 14 : 8,
+            children: [
+              Expanded(child: today),
+              Expanded(child: offline),
+            ],
+          );
+        },
       );
     },
   );

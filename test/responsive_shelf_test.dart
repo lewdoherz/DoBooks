@@ -64,6 +64,15 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Listen'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ContinueBook),
+            matching: find.text('Hello world.'),
+          ),
+          findsOneWidget,
+          reason: 'The saved narration has an excerpt at width $width',
+        );
+        if (desk) expect(find.text('Last heard  ·  One'), findsOneWidget);
         expect(find.byType(DeskRail), desk ? findsOneWidget : findsNothing);
         expect(tester.takeException(), isNull);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

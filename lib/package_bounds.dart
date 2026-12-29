@@ -89,7 +89,9 @@ class _Span {
 /// honor a preceding ZIP64 locator even without classic EOCD sentinel values.
 /// An EOCD-like signature inside its comment is therefore rejected, rather than
 /// allowing the preflight and either parser to select different directories.
-Future<void> boundPackageDirectory(File source) async {
+/// Returns the data offset of each stored entry keyed by local header offset.
+/// Only fully checked, non-overlapping spans can be used for byte serving.
+Future<Map<int, int>> boundPackageDirectory(File source) async {
   final file = await source.open();
   try {
     final length = await file.length();
@@ -188,6 +190,7 @@ Future<void> boundPackageDirectory(File source) async {
     var position = directoryOffset;
     final offsets = <int>{};
     final spans = <_Span>[];
+    final storedOffsets = <int, int>{};
     for (var index = 0; index < count; index++) {
       final central = ByteData.sublistView(
         await _readAt(file, position, 46, directoryEnd),
@@ -262,6 +265,10 @@ Future<void> boundPackageDirectory(File source) async {
         ),
       );
       var end = _end(dataOffset, fields.compressed, directoryOffset);
+      if (method == 0) {
+        if (fields.compressed != fields.uncompressed) _invalid();
+        storedOffsets[fields.offset] = dataOffset;
+      }
       final crc = central.getUint32(16, Endian.little);
       if ((flags & 8) != 0) {
         final first = ByteData.sublistView(
@@ -301,6 +308,7 @@ Future<void> boundPackageDirectory(File source) async {
     for (var index = 1; index < spans.length; index++) {
       if (spans[index].start < spans[index - 1].end) _invalid();
     }
+    return storedOffsets;
   } finally {
     await file.close();
   }

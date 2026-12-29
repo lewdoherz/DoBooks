@@ -1109,6 +1109,7 @@ class _ModeBar extends StatelessWidget {
           );
           return Semantics(
             button: true,
+            selected: selected,
             child: Material(
               color: selected
                   ? colors.primary
@@ -1219,25 +1220,25 @@ class ContinueBook extends StatelessWidget {
       BookFormat.paired => preferred ?? ReaderMode.combined,
     };
     final place = book.plan.textPlace;
-    final reading = place == null || (!wide && primary != ReaderMode.read)
-        ? null
-        : local?.blocks.elementAtOrNull(place.block);
-    final cueIndex = wide && reading == null && local != null
+    // Keep the excerpt and its tap destination on the same timeline. A
+    // saved ebook bookmark can be far ahead of the current narration.
+    final reading = place != null && primary == ReaderMode.read
+        ? local?.blocks.elementAtOrNull(place.block)
+        : null;
+    final cueIndex =
+        primary != ReaderMode.read && local != null && (wide || book.started)
         ? local.cueIndexAtOrBefore(saved.track, saved.positionMs)
         : -1;
     final near = cueIndex >= 0 ? local!.cues[cueIndex] : null;
     final paragraph =
         reading ??
-        (wide
-            ? local?.blocks
-                  .where(
-                    (b) => near == null
-                        ? b.text.trim().isNotEmpty
-                        : b.id == near.blockId,
-                  )
-                  .firstOrNull
+        (near != null
+            ? local?.blocks.where((b) => b.id == near.blockId).firstOrNull
+            : wide && (primary == ReaderMode.read || !book.started)
+            ? local?.blocks.where((b) => b.text.trim().isNotEmpty).firstOrNull
             : null);
     final start = reading != null ? place!.offset : near?.start ?? 0;
+    final excerptInk = near == null ? colors.tertiary : colors.primary;
     final compact = MediaQuery.sizeOf(context).width < 360;
     final textOrigin = book.planRecord.base;
     final hasModes =
@@ -1633,11 +1634,12 @@ class ContinueBook extends StatelessWidget {
         if (paragraph != null && paragraph.text.trim().isNotEmpty) ...[
           SizedBox(height: wide ? 14 : 10),
           Material(
-            color: colors.surfaceContainerLow,
+            color: Color.alphaBlend(
+              excerptInk.withValues(alpha: .045),
+              colors.surface,
+            ),
             shape: RoundedRectangleBorder(
-              side: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: .48),
-              ),
+              side: BorderSide(color: excerptInk.withValues(alpha: .15)),
               borderRadius: BorderRadius.circular(18),
             ),
             clipBehavior: Clip.antiAlias,
@@ -1668,13 +1670,15 @@ class ContinueBook extends StatelessWidget {
                               ? Icons.graphic_eq_rounded
                               : Icons.menu_book_rounded,
                           size: 17,
-                          color: colors.primary,
+                          color: excerptInk,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             paragraph.chapter.isNotEmpty
-                                ? paragraph.chapter
+                                ? wide && (reading != null || near != null)
+                                      ? '${near == null ? 'Reading place' : 'Last heard'}  ·  ${paragraph.chapter}'
+                                      : paragraph.chapter
                                 : reading != null
                                 ? 'Your reading place'
                                 : near != null
@@ -1683,7 +1687,7 @@ class ContinueBook extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelLarge?.copyWith(
-                              color: colors.primary,
+                              color: excerptInk,
                             ),
                           ),
                         ),
@@ -1707,8 +1711,16 @@ class ContinueBook extends StatelessWidget {
                           ),
                       ],
                     ),
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
+                    Container(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: excerptInk.withValues(alpha: .56),
+                            width: 3,
+                          ),
+                        ),
+                      ),
+                      padding: const EdgeInsets.only(left: 13, right: 6),
                       child: Text(
                         _excerpt(paragraph.text, start),
                         maxLines: wide ? 4 : 2,

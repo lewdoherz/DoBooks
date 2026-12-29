@@ -54,6 +54,7 @@ Future<File> serverPackage(
   String author = 'Public domain',
   String? extraPath,
   bool audio = true,
+  bool storedAudio = false,
   int manifestPadding = 0,
 }) async {
   final archive = Archive()
@@ -69,7 +70,10 @@ Future<File> serverPackage(
     ..add(ArchiveFile.bytes('images/cover.png', [137, 80, 78, 71]));
   if (audio) {
     archive.add(
-      ArchiveFile.bytes('audio/one.mp3', List.generate(16, (i) => i)),
+      ArchiveFile.bytes('audio/one.mp3', List.generate(16, (i) => i))
+        ..compression = storedAudio
+            ? CompressionType.none
+            : CompressionType.deflate,
     );
   }
   if (extraPath != null) {

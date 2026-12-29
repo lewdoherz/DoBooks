@@ -577,6 +577,13 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                           ? 'Reading progress syncs across your devices. Tap a book to read.'
                                           : 'Tap a book to read. Use the book menu to keep an offline copy.',
                                     ),
+                                    if ((_error == null
+                                            ? remote?.storage(server)
+                                            : null)
+                                        case final RemoteStorage storage) ...[
+                                      const SizedBox(height: 12),
+                                      _ServerStorage(storage),
+                                    ],
                                     const SizedBox(height: 12),
                                     Wrap(
                                       spacing: 8,
@@ -739,7 +746,20 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                         ),
                                         style: OutlinedButton.styleFrom(
                                           alignment: Alignment.centerLeft,
-                                          padding: const EdgeInsets.all(20),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 16,
+                                            vertical: 14,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              18,
+                                            ),
+                                          ),
+                                          side: BorderSide(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .outlineVariant,
+                                          ),
                                         ),
                                         onPressed: _busy
                                             ? null
@@ -803,7 +823,13 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
                                                     entry.title,
                                                     style: Theme.of(context)
                                                         .textTheme
-                                                        .titleLarge,
+                                                        .titleLarge
+                                                        ?.copyWith(
+                                                          fontFamily:
+                                                              'ReaderSerif',
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
                                                   ),
                                                   if (entry.author.isNotEmpty)
                                                     Text(entry.author),
@@ -958,7 +984,68 @@ class _RemoteLibrariesScreenState extends State<RemoteLibrariesScreen> {
   );
 }
 
+class _ServerStorage extends StatelessWidget {
+  const _ServerStorage(this.storage);
+  final RemoteStorage storage;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final free = storage.freeBytes;
+    final reserve = storage.reserveBytes;
+    final low = free != null && reserve != null && free <= reserve;
+    final accent = low ? colors.error : colors.primary;
+    return Container(
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: .07),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+      child: Row(
+        children: [
+          Icon(
+            low ? Icons.warning_amber_rounded : Icons.dns_outlined,
+            color: accent,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  free == null
+                      ? 'Server storage'
+                      : '${_bytes(free)} free on server',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  [
+                    '${_bytes(storage.cacheBytes)} library cache',
+                    if (reserve != null)
+                      '${_bytes(reserve)} kept free for other services',
+                  ].join('  ·  '),
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (low)
+                  Text(
+                    'Free up server space before uploading another book.',
+                    style: TextStyle(color: accent),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 String _bytes(int count) {
+  if (count >= 1 << 30) return '${(count / (1 << 30)).toStringAsFixed(2)} GiB';
   if (count < 1024) return '$count B';
   if (count < 1024 * 1024) return '${(count / 1024).toStringAsFixed(1)} KiB';
   return '${(count / (1024 * 1024)).toStringAsFixed(1)} MiB';

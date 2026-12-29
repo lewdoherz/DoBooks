@@ -122,7 +122,15 @@ The existing reader's speed, whole-book jumps, following, fullscreen and first-B
 
 ## Bounds and storage
 
-The host builds session snapshots containing package copies plus expanded audio, not fresh extraction for every request. Shared snapshot storage is bounded at **128 GiB aggregate**, with **64 GiB per package** and **64 GiB expanded per book**, **100,000 entries/package**, **10,000 packages**, and **64 MiB per manifest** plus a **64 MiB shared budget for the compact catalog**. The catalog budget estimates retained titles, authors, asset names, durations, block lengths and entry overhead. Full text and word timings stay in the disk-backed manifest. If the catalog is full at upload verification, the server keeps the completed transfer under the normal resume rules. Free capacity and retry from the same paired client. These are rejection ceilings, not recommended device sizes or guaranteed free capacity. Keep room for source books and the separate cache. Covers are bounded to **8 MiB encoded**, with a **32 MiB / 128-entry** client cache. No arbitrary filesystem route is offered.
+## Server storage
+
+On a 0.37.0 host with uploads enabled, open **Online library → Refresh** for the library cache size. Linux servers also show free space on the state volume. The 2 GiB reserve is part of that free space. The figures may lag by ten seconds. Upload checks use fresh measurements. Leave room for the incoming package, extracted files, reading index and the next encrypted backup.
+
+The host validates the complete ZIP, including entry bounds, lengths and checksums. It reads stored audio and images directly by byte range. Seeking works even for the last few bytes of a track. Only assets named by the book are served. For ZIP-compressed entries the server expands the content once. Each book also retains its manifest and an optional reading index.
+
+The service owns immutable, checksum-named uploads. Files supplied by an external program in the library directory keep a private snapshot so an edit cannot change the bytes of a stream in progress. Upgrading rebuilds the disposable cache automatically. Keep the source packages.
+
+Shared cache storage is bounded at **128 GiB aggregate**, with **64 GiB per package** and **64 GiB expanded per book**, **100,000 entries/package**, **10,000 packages**, and **64 MiB per manifest** plus a **64 MiB shared budget for the compact catalog**. The catalog budget estimates retained titles, authors, asset names, durations, block lengths and entry overhead. Full text and word timings stay in the disk-backed manifest. If the catalog is full at upload verification, the server keeps the completed transfer under the normal resume rules. Free capacity and retry from the same paired client. These are rejection ceilings, not recommended device sizes or guaranteed free capacity. Keep room for source books and the separate cache. Covers are bounded to **8 MiB encoded**, with a **32 MiB / 128-entry** client cache. No arbitrary filesystem route is offered.
 
 ## Builds and local artifacts
 
